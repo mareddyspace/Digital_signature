@@ -159,6 +159,23 @@ def test_enforced_compliance_blocks_submission(client):
         client.put("/api/brand", headers=ADMIN, json=body)
 
 
+def test_enforced_compliance_blocks_any_error_even_with_a_high_score(client):
+    """With enforcement on, a check error blocks submitting whatever the score; with it off, nothing changes."""
+    brand = client.get("/api/brand", headers=ADMIN).json()
+    body = {k: brand[k] for k in brand if k not in ("fonts", "updated_by", "updated_at")}
+    no_email = '<table><tr><td style="font-family:Arial">{{name}}</td></tr></table>'  # "Missing {{email}}" is an error
+    try:
+        client.put("/api/brand", headers=ADMIN, json={**body, "enforce_compliance": True, "min_compliance_score": 0})
+        t = client.post("/api/templates", headers=ARJUN, json={"name": "No email enforced", "html": no_email}).json()
+        r = client.post(f"/api/templates/{t['id']}/submit", headers=ARJUN)
+        assert r.status_code == 422 and "Missing required field" in r.text
+        client.put("/api/brand", headers=ADMIN, json={**body, "enforce_compliance": False})
+        t2 = client.post("/api/templates", headers=ARJUN, json={"name": "No email not enforced", "html": no_email}).json()
+        assert client.post(f"/api/templates/{t2['id']}/submit", headers=ARJUN).status_code == 200
+    finally:
+        client.put("/api/brand", headers=ADMIN, json=body)
+
+
 def test_assignments_matrix(client):
     m = client.get("/api/assignments", headers=ADMIN).json()
     rows = {r["department"]: r["cells"] for r in m["rows"]}

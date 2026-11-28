@@ -205,6 +205,12 @@ Switching away from two admins asks for confirmation on the page. Every change i
 - The full backend suite (83 tests) passed against PostgreSQL 16 as well as SQLite. Postgres held 25 employees and signature events tagged `outlook` and `simulator` afterwards.
 - Not run yet: a Docker build, and a deployment on Render.
 
+### 4.7 Check errors block submitting when enforcement is on; fewer Render rebuilds (28 Nov 2026)
+
+**Check errors.** The plan said "block submitting a signature with check errors". Blocking always would have stopped internal signatures that leave out the email on purpose. Decision: with the brand kit's **Enforce compliance** switch on, a low score **or any check error** blocks submitting. With it off, nothing changes. Unsafe HTML was already always blocked. Files: `backend/app/routers/admin.py` (`submit_template`), `admin-web/src/pages/BrandKit.tsx` (switch label). Test: `test_enforced_compliance_blocks_any_error_even_with_a_high_score`. 85 backend tests passed in Claude's test copy.
+
+**Render rebuilds.** `render.yaml` gains `buildFilter.ignoredPaths` (`docs/**`, `**/*.md`), so pushing only documentation no longer rebuilds and redeploys the service. Waking after 15 minutes idle (about 50 s or more) is part of the free plan and only a paid plan removes it. Not tested yet: a docs-only push skipping the deploy.
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:

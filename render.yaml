@@ -20,6 +20,11 @@ services:
     # Same region as the shared database: Render's internal database address only works within a region.
     region: oregon
     healthCheckPath: /api/health
+    # Don't rebuild and redeploy (several minutes on the free plan) when only documentation changes.
+    buildFilter:
+      ignoredPaths:
+        - docs/**
+        - "**/*.md"
     envVars:
       # postgresql://USER:PASSWORD@HOST/signguard (Internal Database URL, database name "signguard").
       - key: DATABASE_URL

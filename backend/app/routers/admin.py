@@ -259,10 +259,13 @@ def submit_template(template_id: int, db: Session = Depends(get_db), user: Emplo
         raise HTTPException(422, {"problems": problems})
     brand = extras.get_brand(db)
     report = compliance.check(latest.html, extras.brand_dict(brand))
-    if brand.enforce_compliance and report["score"] < brand.min_compliance_score:
-        raise HTTPException(422, {"problems": [
-            f"Brand compliance score {report['score']} is below the required {brand.min_compliance_score}"
-        ] + [i["message"] for i in report["issues"] if i["severity"] in ("critical", "error")]})
+    errors = [i["message"] for i in report["issues"] if i["severity"] in ("critical", "error")]
+    # With enforcement on (brand kit), a low score or any check error blocks submitting.
+    if brand.enforce_compliance and (report["score"] < brand.min_compliance_score or errors):
+        low = report["score"] < brand.min_compliance_score
+        raise HTTPException(422, {"problems": (
+            [f"Brand compliance score {report['score']} is below the required {brand.min_compliance_score}"] if low else []
+        ) + errors})
     latest.status = "pending"
     audit.record(db, user.email, "template.submitted", "template", t.id, version=latest.number)
     if automation.approval_mode(db) == "off":

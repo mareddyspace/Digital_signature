@@ -99,7 +99,7 @@ export default function BrandKit({ me }: { me: Employee }) {
           <div className="card">
             <h2>Compliance rules</h2>
             <Toggle label="Every template must include the logo" checked={form.require_logo} disabled={!isAdmin} onChange={(v) => set("require_logo", v)} />
-            <Toggle label="Block submission below the minimum score" checked={form.enforce_compliance} disabled={!isAdmin} onChange={(v) => set("enforce_compliance", v)} />
+            <Toggle label="Block submitting signatures that score below the minimum or have a check error" checked={form.enforce_compliance} disabled={!isAdmin} onChange={(v) => set("enforce_compliance", v)} />
             <label className="field">Minimum score: {form.min_compliance_score}
               <input type="range" min={0} max={100} step={5} value={form.min_compliance_score} disabled={!isAdmin} onChange={(e) => set("min_compliance_score", Number(e.target.value))} />
             </label>
