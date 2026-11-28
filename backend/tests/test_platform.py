@@ -213,6 +213,10 @@ def test_deployments(client):
     assert all(i["status"] == "ok" for i in done["items"])
 
     m = client.post("/api/deployments", headers=ADMIN, json={"target": "microsoft_365"}).json()
+    # Microsoft 365 only produces an export for PowerShell; it never reports signatures as applied.
+    m_done = client.get(f"/api/deployments/{m['id']}", headers=ADMIN).json()
+    assert m_done["status"] == "exported" and m_done["mode"] == "script"
+    assert all(i["status"] == "exported" and "Nothing has changed in Outlook" in i["message"] for i in m_done["items"])
     export = client.get(f"/api/deployments/{m['id']}/export", headers=ADMIN).json()
     assert len(export) == 8 and all("SG-XXXX" not in e["html"] for e in export)
     assert client.post("/api/deployments", headers=SARA, json={"target": "microsoft_365"}).status_code == 403

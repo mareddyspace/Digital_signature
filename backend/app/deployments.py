@@ -1,9 +1,10 @@
 """Push signatures into mail systems.
 
 google_workspace: live when a service account is configured (Gmail API), otherwise simulated.
-microsoft_365:    the Outlook add-in already applies signatures per email with no push needed.
-                  A deployment additionally renders static signatures for Outlook on the web and
-                  mobile; workers/deploy-outlook-signatures.ps1 applies the export (mode "script").
+microsoft_365:    only an export for PowerShell (mode "script"): nothing changes in Outlook until an admin
+                  runs workers/deploy-outlook-signatures.ps1, which can't set signatures while roaming
+                  signatures are on. Items and the run are therefore "exported", never "ok"/"completed".
+                  The supported way to sign Outlook email is the add-in.
 """
 from __future__ import annotations
 
@@ -79,8 +80,10 @@ def run(deployment_id: int) -> None:
                 elif d.mode == "simulated":
                     msg = "Rendered (Google Workspace isn't connected, so nothing was sent)"
                 else:
-                    msg = "Ready for deploy-outlook-signatures.ps1; the Outlook add-in applies it per email"
-                db.add(DeploymentItem(deployment_id=d.id, employee_email=e.email, status="ok", message=msg,
+                    msg = ("Exported. Nothing has changed in Outlook: run deploy-outlook-signatures.ps1 "
+                           "(it can't apply while roaming signatures are on)")
+                db.add(DeploymentItem(deployment_id=d.id, employee_email=e.email,
+                                      status="exported" if d.mode == "script" else "ok", message=msg,
                                       template_name=r.template_name or "", html=r.html))
                 ok += 1
             except Exception as exc:  # one person's failure must not stop the run
@@ -90,7 +93,8 @@ def run(deployment_id: int) -> None:
                 failed += 1
             db.commit()
         d.succeeded, d.failed = ok, failed
-        d.status = "completed" if not failed else ("partial" if ok else "failed")
+        done = "exported" if d.mode == "script" else "completed"
+        d.status = done if not failed else ("partial" if ok else "failed")
         d.finished_at = utcnow()
         audit.record(db, "system", "deployment.finished", "deployment", d.id, status=d.status,
                      succeeded=ok, failed=failed)

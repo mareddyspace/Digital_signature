@@ -21,7 +21,7 @@ const TARGET_TEXT: Record<string, string> = { microsoft_365: "Microsoft 365", go
 const MODE_TEXT: Record<string, string> = {
   live: "Live: writes Gmail signatures",
   simulated: "Simulated: renders only (connect Google to send)",
-  script: "Export for PowerShell; the Outlook add-in applies signatures per email",
+  script: "Export for PowerShell only: nothing changes in Outlook until an admin runs the script",
 };
 const SOURCE_TEXT: Record<string, string> = { sample: "Sample data", graph: "Microsoft Graph (Entra ID)", google: "Google Workspace directory" };
 
@@ -39,7 +39,7 @@ export default function Integrations({ me }: { me: Employee }) {
     const d = await api<DeploymentRow>("/deployments", { body: { target, scope, scope_value: value } });
     // Deployments run in the background; fetch the result after a moment.
     setTimeout(async () => { setDetail(await api<Detail>(`/deployments/${d.id}`)); deps.reload(); }, 800);
-  }, "Deployment started.");
+  }, target === "microsoft_365" ? "Export started." : "Deployment started.");
 
   const s = status.data;
   const card = (key: "microsoft_365" | "google_workspace", p: Provider) => (
@@ -88,12 +88,12 @@ export default function Integrations({ me }: { me: Employee }) {
 
       {isAdmin && (
         <div className="card section">
-          <h2>Deploy signatures</h2>
+          <h2>{target === "microsoft_365" ? "Export signatures for PowerShell" : "Deploy signatures"}</h2>
           <div className="form-grid">
             <label className="field">Where
               <select value={target} onChange={(e) => setTarget(e.target.value)}>
                 <option value="google_workspace">Google Workspace (Gmail)</option>
-                <option value="microsoft_365">Microsoft 365 (Outlook on the web, mobile)</option>
+                <option value="microsoft_365">Microsoft 365: export for PowerShell</option>
               </select>
             </label>
             <label className="field">Who
@@ -107,8 +107,12 @@ export default function Integrations({ me }: { me: Employee }) {
               </label>
             )}
           </div>
-          <p className="sub">Each person gets the signature their external-email policy picks, with banner and disclaimers. Static signatures can't carry per-email verification codes; the Outlook add-in adds those.</p>
-          <button onClick={deploy} disabled={busy || (scope !== "all" && !value.trim())}>Deploy</button>
+          {target === "microsoft_365" ? (
+            <p className="note warn">This only creates a file. Signatures change in Outlook when an admin runs <code>workers/deploy-outlook-signatures.ps1</code> with it, and the script can't set them while roaming signatures are on (Microsoft 365's default). The Outlook add-in is the supported way to sign Outlook email.</p>
+          ) : (
+            <p className="sub">Each person gets the signature their external-email rule picks, with banner and disclaimers. Static signatures can't carry per-email verification codes; the Outlook add-in adds those.</p>
+          )}
+          <button onClick={deploy} disabled={busy || (scope !== "all" && !value.trim())}>{target === "microsoft_365" ? "Create export" : "Deploy"}</button>
         </div>
       )}
 
@@ -124,7 +128,7 @@ export default function Integrations({ me }: { me: Employee }) {
               <button className="link-button" onClick={() => setDetail(null)}>Close</button>
             </div>
           </div>
-          <p className="sub">{detail.succeeded} done · {detail.failed} failed · {MODE_TEXT[detail.mode]}</p>
+          <p className="sub">{detail.succeeded} {detail.mode === "script" ? "exported" : "done"} · {detail.failed} failed · {MODE_TEXT[detail.mode]}</p>
           {detail.target === "microsoft_365" && <p className="sub">Apply with <code>workers/deploy-outlook-signatures.ps1 -ExportFile signguard-deployment-{detail.id}.json</code></p>}
           <table>
             <thead><tr><th>Person</th><th>Result</th><th>Template</th><th>Details</th></tr></thead>
@@ -132,7 +136,7 @@ export default function Integrations({ me }: { me: Employee }) {
               {detail.items.map((i) => (
                 <tr key={i.employee_email}>
                   <td>{i.employee_email}</td>
-                  <td><Badge tone={i.status === "ok" ? "good" : i.status === "failed" ? "bad" : "neutral"}>{i.status}</Badge></td>
+                  <td><Badge tone={i.status === "ok" ? "good" : i.status === "failed" ? "bad" : "neutral"}>{i.status === "ok" ? "Done" : i.status.charAt(0).toUpperCase() + i.status.slice(1)}</Badge></td>
                   <td>{i.template_name || "–"}</td>
                   <td className="sub">{i.message}</td>
                 </tr>
@@ -151,7 +155,7 @@ export default function Integrations({ me }: { me: Employee }) {
               <td>{d.id}</td>
               <td>{TARGET_TEXT[d.target]}</td>
               <td>{d.scope === "all" ? "Everyone" : d.scope_value}</td>
-              <td>{d.mode}</td>
+              <td>{d.mode === "script" ? "Export" : d.mode === "simulated" ? "Simulated" : "Live"}</td>
               <td><StateBadge state={d.status} /> <span className="sub">{d.succeeded}/{d.total}</span></td>
               <td>{fmt(d.created_at)}<div className="sub">{d.created_by}</div></td>
               <td><button className="link-button" onClick={() => run(async () => setDetail(await api<Detail>(`/deployments/${d.id}`)))}>View</button></td>

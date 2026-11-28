@@ -128,5 +128,5 @@ def get_deployment(deployment_id: int, db: Session = Depends(get_db), _: Employe
 @router.get("/deployments/{deployment_id}/export")
 def export_deployment(deployment_id: int, db: Session = Depends(get_db), _: Employee = Depends(require_role(*ADMIN))):
     """Input for workers/deploy-outlook-signatures.ps1: [{email, html}]."""
-    items = db.scalars(select(DeploymentItem).where(DeploymentItem.deployment_id == deployment_id, DeploymentItem.status == "ok"))
+    items = db.scalars(select(DeploymentItem).where(DeploymentItem.deployment_id == deployment_id, DeploymentItem.status.in_(("ok", "exported"))))
     return [{"email": i.employee_email, "html": i.html} for i in items]

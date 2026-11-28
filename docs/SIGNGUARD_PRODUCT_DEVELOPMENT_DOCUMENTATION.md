@@ -211,6 +211,19 @@ Switching away from two admins asks for confirmation on the page. Every change i
 
 **Render rebuilds.** `render.yaml` gains `buildFilter.ignoredPaths` (`docs/**`, `**/*.md`), so pushing only documentation no longer rebuilds and redeploys the service. Waking after 15 minutes idle (about 50 s or more) is part of the free plan and only a paid plan removes it. Not tested yet: a docs-only push skipping the deploy.
 
+### 4.8 Microsoft 365 "Deploy signatures" renamed to "Export for PowerShell" (28 Nov 2026)
+
+**Why.** It looked like a deployment and reported people as "done". In fact it only builds a file for `workers/deploy-outlook-signatures.ps1`, and that script can't set signatures while roaming signatures are on (Microsoft 365's default).
+
+**What changed.**
+- Choosing Microsoft 365 now says **Export signatures for PowerShell**, with the button **Create export** and a warning that nothing changes in Outlook until the script runs and that the add-in is the supported way.
+- Each person's result is **Exported** (not "ok"), with the message "Exported. Nothing has changed in Outlook…", and the run is **Exported** (not "Completed").
+- The history shows the mode as Export, Simulated or Live.
+- The export file includes the exported people.
+- Google Workspace is unchanged.
+
+**Files.** `backend/app/deployments.py`, `backend/app/routers/integrations.py`, `admin-web/src/pages/Integrations.tsx`. **Tests:** `test_deployments` now checks for `exported`. 85 backend tests passed in Claude's test copy, and the type check passes on the PC.
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:
