@@ -174,14 +174,26 @@ function sgRequest(item) {
     });
 }
 
+/** Stop Outlook adding the user's own signature on top of ours (Mailbox 1.10). */
+function sgDisableClientSignature(item) {
+  if (!item.disableClientSignatureAsync) return Promise.resolve();
+  return sgAsync(function (cb) { item.disableClientSignatureAsync(cb); }).catch(function () {});
+}
+
 /** Put the HTML in Outlook's signature area. It replaces SignGuard's previous signature, never stacks. */
 function sgInsert(item, sig) {
   var steps = [sgSessionSet(item, "sgCode", sig.verification_code)];
-  if (sig.warnings && sig.warnings.length) steps.push(sgNotify(item, sig.warnings[0], false));
   if (sig.html) {
-    steps.push(sgAsync(function (cb) {
-      item.body.setSignatureAsync(sig.html, { coercionType: Office.CoercionType.Html }, cb);
+    if (sig.warnings && sig.warnings.length) steps.push(sgNotify(item, sig.warnings[0], false));
+    // Only now that SignGuard has a signature is the user's own Outlook signature switched off.
+    steps.push(sgDisableClientSignature(item).then(function () {
+      return sgAsync(function (cb) {
+        item.body.setSignatureAsync(sig.html, { coercionType: Office.CoercionType.Html }, cb);
+      });
     }));
+  } else {
+    // No rule matched: say so, and leave the user's own Outlook signature in place.
+    steps.push(sgNotify(item, "SignGuard has no signature for this email (" + (sig.reason || "no rule matches") + "). Your own Outlook signature is used.", false));
   }
   return Promise.all(steps);
 }
@@ -200,13 +212,7 @@ function sgApplySignature(event) {
 }
 
 function onNewMessageComposeHandler(event) {
-  var item = Office.context.mailbox.item;
-  // Stop Outlook adding the user's own signature on top of ours (Mailbox 1.10).
-  if (item.disableClientSignatureAsync) {
-    item.disableClientSignatureAsync(function () { sgApplySignature(event); });
-  } else {
-    sgApplySignature(event);
-  }
+  sgApplySignature(event);
 }
 
 function onMessageRecipientsChangedHandler(event) {
