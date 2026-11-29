@@ -287,6 +287,21 @@ def _make_live(db: Session, t: Template, version: TemplateVersion, actor: str, n
     audit.record(db, actor, "template.approved", "template", t.id, version=version.number, note=note)
 
 
+@router.post("/templates/{template_id}/withdraw")
+def withdraw_template(template_id: int, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN_OR_DEPT))):
+    """The author (or an admin) takes a waiting version back to draft so it can be edited again."""
+    t = db.get(Template, template_id) or _404()
+    latest = latest_version(db, t.id)
+    if not latest or latest.status != "pending":
+        raise HTTPException(409, "Nothing is waiting for approval")
+    if latest.created_by != user.email and user.role != "admin":
+        raise HTTPException(403, "Only the author or an admin can withdraw this change")
+    latest.status = "draft"
+    audit.record(db, user.email, "template.withdrawn", "template", t.id, version=latest.number)
+    db.commit()
+    return template_out(db, t)
+
+
 class Decision(BaseModel):
     decision: Literal["approve", "reject"]
     note: str = ""
@@ -318,9 +333,17 @@ def template_versions(template_id: int, db: Session = Depends(get_db), _: Employ
     rows = db.scalars(
         select(TemplateVersion).where(TemplateVersion.template_id == template_id).order_by(TemplateVersion.number.desc())
     )
+    # Rejection reasons live in the audit log (append-only), keyed by version number.
+    notes: dict[int, str] = {}
+    for ev in db.scalars(select(AuditEvent).where(
+            AuditEvent.action == "template.rejected", AuditEvent.target_id == str(template_id)).order_by(AuditEvent.id)):
+        d = json.loads(ev.details or "{}")
+        if d.get("note"):
+            notes[d.get("version")] = d["note"]
     return [
         {"id": v.id, "number": v.number, "status": v.status, "created_by": v.created_by,
-         "created_at": v.created_at, "decided_by": v.decided_by, "decided_at": v.decided_at}
+         "created_at": v.created_at, "decided_by": v.decided_by, "decided_at": v.decided_at,
+         "note": notes.get(v.number, "") if v.status == "rejected" else ""}
         for v in rows
     ]
 
@@ -370,14 +393,20 @@ class ApprovalIn(BaseModel):
 
 @router.get("/settings/approval")
 def get_approval(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
-    return {"mode": automation.approval_mode(db), "modes": automation.APPROVAL_MODES}
+    return _approval_out(db)
+
+
+def _approval_out(db: Session) -> dict:
+    # With fewer than two admins, "two_admins" means nobody can ever approve an admin's own change.
+    admins = db.scalar(select(func.count()).select_from(Employee).where(Employee.role == "admin", Employee.active))
+    return {"mode": automation.approval_mode(db), "modes": automation.APPROVAL_MODES, "admins": admins}
 
 
 @router.put("/settings/approval")
 def put_approval(body: ApprovalIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
     automation.set_approval_mode(db, body.mode, user.email)
     db.commit()
-    return {"mode": automation.approval_mode(db), "modes": automation.APPROVAL_MODES}
+    return _approval_out(db)
 
 
 # ---------- policies ----------

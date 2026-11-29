@@ -97,3 +97,28 @@ def test_approval_setting(client):
     events = client.get("/api/audit", headers=ADMIN, params={"action": "approval.mode_changed"}).json()
     text = str(events)
     assert "approval.mode_changed" in text
+
+
+def test_approval_setting_reports_admin_count(client):
+    # The UI warns when "two_admins" is a dead end (fewer than two active admins).
+    admins = client.get("/api/settings/approval", headers=ADMIN).json()["admins"]
+    assert isinstance(admins, int) and admins >= 1
+
+
+def test_author_can_withdraw_a_pending_change(client):
+    t = client.post("/api/templates", headers=ARJUN, json={"name": "Withdraw test", "html": "<table><tr><td>{{name}}</td></tr></table>"}).json()
+    assert client.post(f"/api/templates/{t['id']}/withdraw", headers=ARJUN).status_code == 409  # still a draft
+    client.post(f"/api/templates/{t['id']}/submit", headers=ARJUN)
+    assert client.post(f"/api/templates/{t['id']}/withdraw", headers=SARA).status_code == 403  # employee
+    back = client.post(f"/api/templates/{t['id']}/withdraw", headers=ARJUN).json()
+    assert back["latest"]["status"] == "draft" and back["live_version"] is None
+    assert client.post(f"/api/templates/{t['id']}/decide", headers=ADMIN, json={"decision": "approve"}).status_code == 409
+    assert "template.withdrawn" in str(client.get("/api/audit", headers=ADMIN, params={"action": "template.withdrawn"}).json())
+
+
+def test_rejection_reason_shows_in_version_history(client):
+    t = client.post("/api/templates", headers=ARJUN, json={"name": "Reject reason test", "html": "<table><tr><td>{{name}}</td></tr></table>"}).json()
+    client.post(f"/api/templates/{t['id']}/submit", headers=ARJUN)
+    client.post(f"/api/templates/{t['id']}/decide", headers=ADMIN, json={"decision": "reject", "note": "Logo is missing"})
+    v = client.get(f"/api/templates/{t['id']}/versions", headers=ARJUN).json()[0]
+    assert v["status"] == "rejected" and v["note"] == "Logo is missing"

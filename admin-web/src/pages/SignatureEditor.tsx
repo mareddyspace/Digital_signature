@@ -80,7 +80,7 @@ function useHistory(initial: Design | null) {
 // ---------------------------------------------------------------- page
 
 type Mode = "design" | "html" | "history";
-interface Version { id: number; number: number; status: string; created_by: string; created_at: string; decided_by: string | null; decided_at: string | null }
+interface Version { id: number; number: number; status: string; created_by: string; created_at: string; decided_by: string | null; decided_at: string | null; note?: string }
 
 export default function SignatureEditor({ me }: { me: Employee }) {
   const [ask, confirmDialog] = useConfirm();
@@ -91,8 +91,10 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [tpl, setTpl] = useState<TemplateRow | null>(null);
   const people = useLoad(() => api<Employee[]>("/employees"));
   const brand = useLoad(() => api<Brand>("/brand"));
-  const approval = useLoad(() => api<{ mode: string }>("/settings/approval").catch(() => ({ mode: "two_admins" })));
+  const approval = useLoad(() => api<{ mode: string; admins?: number }>("/settings/approval").catch(() => ({ mode: "two_admins", admins: undefined })));
   const approvalMode = approval.data?.mode ?? "two_admins";
+  // "Two admins" with only one admin: nobody can ever approve that admin's own change.
+  const soloAdmin = approvalMode === "two_admins" && approval.data?.admins !== undefined && approval.data.admins < 2;
   const hist = useHistory(null);
   const design = hist.design;
   const [html, setHtml] = useState("");
@@ -110,6 +112,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
 
   const canEdit = me.role === "admin" || me.role === "dept_admin";
   const latest = tpl?.latest;
@@ -185,7 +188,8 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   }, "Draft saved.");
   const submit = () => run(() => api(`/templates/${tid}/submit`, { body: {} }),
     approvalMode === "off" ? "Published: this version is now live." : approvalMode === "one_admin" ? "Submitted. An admin can now approve it." : "Submitted. Another admin must approve it before it goes live.");
-  const decide = (decision: "approve" | "reject") => run(() => api(`/templates/${tid}/decide`, { body: { decision } }), decision === "approve" ? "Approved: this version is now live." : "Rejected.");
+  const decide = (decision: "approve" | "reject") => run(() => api(`/templates/${tid}/decide`, { body: { decision, note: decision === "reject" ? rejectNote.trim() : "" } }).then(() => setRejectNote("")), decision === "approve" ? "Approved: this version is now live." : "Rejected.");
+  const withdraw = () => run(() => api(`/templates/${tid}/withdraw`, { body: {} }), "Withdrawn: this version is a draft again.");
 
   // ---- design mutations
   const update = (d: Design, key = "") => { if (!readOnly) hist.commit(d, key); };
@@ -290,8 +294,11 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         {canEdit && !pending && (
           <>
             <button className="secondary" disabled={!dirty || busy} onClick={save}>Save draft</button>
-            <button disabled={dirty || busy || latest?.status !== "draft"} onClick={submit} title={latest?.status !== "draft" ? "Save a draft first" : ""}>{approvalMode === "off" ? "Publish" : "Submit for approval"}</button>
+            <button disabled={dirty || busy || latest?.status !== "draft"} onClick={submit} title={dirty ? "Save your changes first" : latest?.status !== "draft" ? "Make a change and save it to start a new version" : ""}>{approvalMode === "off" ? "Publish" : "Submit for approval"}</button>
           </>
+        )}
+        {pending && (latest?.created_by === me.email || me.role === "admin") && (
+          <button className="secondary" disabled={busy} onClick={withdraw}>Withdraw</button>
         )}
         {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (
           <>
@@ -301,11 +308,18 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
       </header>
 
-      {(error || notice || pending || tpl.integrity === false) && (
+      {(error || notice || pending || tpl.integrity === false || (soloAdmin && canEdit) || latest?.status === "rejected") && (
         <div className="se-notes">
           {error && <div className="note bad">{error}</div>}
           {notice && <div className="note good">{notice}</div>}
-          {pending && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved or rejected.</div>}
+          {pending && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved, rejected or withdrawn.</div>}
+          {soloAdmin && canEdit && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
+          {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."} Make a change and save it to start a new version.</div>; })()}
+          {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (
+            <label className="field">Reason if you reject (the author sees it)
+              <input value={rejectNote} maxLength={500} placeholder="e.g. The logo is missing" onChange={(e) => setRejectNote(e.target.value)} />
+            </label>
+          )}
           {tpl.integrity === false && <div className="note bad">The live version doesn't match what was approved, so SignGuard is not using it. Save and submit a new version.</div>}
         </div>
       )}
@@ -362,7 +376,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
       {mode === "history" && (
         <div className="se-page">
           <table>
-            <thead><tr><th>Version</th><th>Status</th><th>Written by</th><th>Decided by</th></tr></thead>
+            <thead><tr><th>Version</th><th>Status</th><th>Written by</th><th>Decided by</th><th>Reason</th></tr></thead>
             <tbody>
               {versions.map((v) => (
                 <tr key={v.id}>
@@ -370,6 +384,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
                   <td><StateBadge state={v.status} /></td>
                   <td>{v.created_by}<div className="sub">{fmt(v.created_at)}</div></td>
                   <td>{v.decided_by ?? "–"}<div className="sub">{v.decided_at ? fmt(v.decided_at) : ""}</div></td>
+                  <td className="sub">{v.note || "–"}</td>
                 </tr>
               ))}
             </tbody>

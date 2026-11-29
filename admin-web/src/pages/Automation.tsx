@@ -13,7 +13,7 @@ interface Insight {
 interface Switch { key: string; label: string; enabled: boolean; locked: boolean }
 interface State { insights: Insight[]; switches: Switch[]; summary: Record<string, number> }
 
-interface Approval { mode: "two_admins" | "one_admin" | "off"; modes: Record<string, string> }
+interface Approval { mode: "two_admins" | "one_admin" | "off"; modes: Record<string, string>; admins?: number }
 const MODE_TITLE: Record<string, string> = { two_admins: "Two admins", one_admin: "One admin", off: "No approval" };
 
 export default function Automation({ me }: { me: Employee }) {
@@ -72,6 +72,11 @@ export default function Automation({ me }: { me: Employee }) {
               ))}
               {!approval.data && !approval.error && <Skeleton lines={3} height={40} />}
             </div>
+            {approval.data?.mode === "two_admins" && approval.data.admins !== undefined && approval.data.admins < 2 && (
+              <div className="note warn" style={{ marginTop: 12 }}>
+                There is only one admin, so that admin's own changes can never be approved. Add a second admin, or choose “One admin” until there is one.
+              </div>
+            )}
             {pendingMode && (
               <div className="note warn" role="alert" style={{ marginTop: 12 }}>
                 <strong>Switch to “{MODE_TITLE[pendingMode]}”?</strong> {pendingMode === "off"
