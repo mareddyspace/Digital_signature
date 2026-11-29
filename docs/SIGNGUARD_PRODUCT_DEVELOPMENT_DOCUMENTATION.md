@@ -224,6 +224,18 @@ Switching away from two admins asks for confirmation on the page. Every change i
 
 **Files.** `backend/app/deployments.py`, `backend/app/routers/integrations.py`, `admin-web/src/pages/Integrations.tsx`. **Tests:** `test_deployments` now checks for `exported`. 85 backend tests passed in Claude's test copy, and the type check passes on the PC.
 
+### 4.9 No more simulated Google Workspace deployments (28 Nov 2026)
+
+**Why.** Without a Google connection, "Deploy" ran a pretend deployment and listed people as done, which looked like a real result.
+
+**What changed.**
+- Deploying to Google Workspace without a connection is refused with 409 and "Google Workspace isn't connected…".
+- The page shows that message and disables **Deploy**.
+- The Google card says "Not connected: nothing can be sent to Gmail yet".
+- Earlier simulated runs stay in the history, labelled "Simulated". No records were deleted.
+
+**Files.** `backend/app/routers/integrations.py`, `admin-web/src/pages/Integrations.tsx`. **Tests:** `test_deployments` checks the refusal. 85 backend tests passed in Claude's test copy.
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:

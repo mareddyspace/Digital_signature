@@ -20,7 +20,7 @@ interface Detail extends DeploymentRow { items: { employee_email: string; status
 const TARGET_TEXT: Record<string, string> = { microsoft_365: "Microsoft 365", google_workspace: "Google Workspace" };
 const MODE_TEXT: Record<string, string> = {
   live: "Live: writes Gmail signatures",
-  simulated: "Simulated: renders only (connect Google to send)",
+  simulated: "Not connected: nothing can be sent to Gmail yet",
   script: "Export for PowerShell only: nothing changes in Outlook until an admin runs the script",
 };
 const SOURCE_TEXT: Record<string, string> = { sample: "Sample data", graph: "Microsoft Graph (Entra ID)", google: "Google Workspace directory" };
@@ -34,6 +34,7 @@ export default function Integrations({ me }: { me: Employee }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const { run, busy, Notes } = useAction(() => { status.reload(); deps.reload(); });
   const isAdmin = me.role === "admin";
+  const googleOff = target === "google_workspace" && status.data && !status.data.google_workspace.connected;
 
   const deploy = () => run(async () => {
     const d = await api<DeploymentRow>("/deployments", { body: { target, scope, scope_value: value } });
@@ -112,7 +113,8 @@ export default function Integrations({ me }: { me: Employee }) {
           ) : (
             <p className="sub">Each person gets the signature their external-email rule picks, with banner and disclaimers. Static signatures can't carry per-email verification codes; the Outlook add-in adds those.</p>
           )}
-          <button onClick={deploy} disabled={busy || (scope !== "all" && !value.trim())}>{target === "microsoft_365" ? "Create export" : "Deploy"}</button>
+          {googleOff && <p className="note warn">Google Workspace isn't connected, so nothing can be sent to Gmail. Connect it first (How to connect, above).</p>}
+          <button onClick={deploy} disabled={busy || !!googleOff || (scope !== "all" && !value.trim())}>{target === "microsoft_365" ? "Create export" : "Deploy"}</button>
         </div>
       )}
 

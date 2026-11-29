@@ -98,6 +98,10 @@ def start_deployment(body: DeploymentIn, background: BackgroundTasks, db: Sessio
                      user: Employee = Depends(require_role(*ADMIN))):
     if body.scope != "all" and not body.scope_value.strip():
         raise HTTPException(422, "Choose the departments or people to deploy to")
+    if body.target == "google_workspace" and not settings.google_configured:
+        # No pretend runs: a "simulated" deployment looked like a real result.
+        raise HTTPException(409, "Google Workspace isn't connected, so signatures can't be sent to Gmail. "
+                                 "Connect it first (see How to connect).")
     d = deployments.create(db, body.target, body.scope, body.scope_value, user.email)
     if d.total == 0:
         d.status, d.finished_at = "completed", utcnow()

@@ -206,11 +206,9 @@ def test_automation_finds_and_fixes_shadowed_policy(client):
 
 
 def test_deployments(client):
+    # Google Workspace isn't connected in tests: no pretend run, a clear refusal instead.
     g = client.post("/api/deployments", headers=ADMIN, json={"target": "google_workspace", "scope": "department", "scope_value": "Sales"})
-    assert g.status_code == 200 and g.json()["mode"] == "simulated"
-    done = client.get(f"/api/deployments/{g.json()['id']}", headers=ADMIN).json()
-    assert done["status"] == "completed" and done["succeeded"] == 2
-    assert all(i["status"] == "ok" for i in done["items"])
+    assert g.status_code == 409 and "Google Workspace isn't connected" in g.text
 
     m = client.post("/api/deployments", headers=ADMIN, json={"target": "microsoft_365"}).json()
     # Microsoft 365 only produces an export for PowerShell; it never reports signatures as applied.
@@ -221,7 +219,7 @@ def test_deployments(client):
     assert len(export) == 8 and all("SG-XXXX" not in e["html"] for e in export)
     assert client.post("/api/deployments", headers=SARA, json={"target": "microsoft_365"}).status_code == 403
     status = client.get("/api/integrations", headers=ADMIN).json()
-    assert status["google_workspace"]["connected"] is False and status["google_workspace"]["last_deployment"]
+    assert status["google_workspace"]["connected"] is False and status["google_workspace"]["last_deployment"] is None
 
 
 def test_analytics_and_trust_center(client):
