@@ -63,6 +63,7 @@ const NAV: { title?: string; items: Item[] }[] = [
     items: [
       { to: "/home", label: "Home", icon: "home", roles: READ },
       { to: "/my-trust", label: "My signature", icon: "mysig" },
+      { to: "/people", label: "People", icon: "people", roles: READ },
     ],
   },
   {
@@ -75,18 +76,17 @@ const NAV: { title?: string; items: Item[] }[] = [
     ],
   },
   {
-    title: "People & access",
+    title: "Security",
     items: [
-      { to: "/people", label: "People", icon: "people", roles: READ },
       { to: "/delegations", label: "Delegations", icon: "delegations", count: "pending_delegations" },
       { to: "/permissions", label: "Mailbox access", icon: "permissions", roles: AUDIT, count: "flagged_permissions" },
+      { to: "/integrity", label: "Integrity", icon: "integrity", roles: READ },
     ],
   },
   {
     title: "Insights",
     items: [
       { to: "/analytics", label: "Analytics", icon: "analytics", roles: READ },
-      { to: "/integrity", label: "Integrity", icon: "integrity", roles: READ },
       { to: "/audit", label: "Audit log", icon: "audit", roles: AUDIT },
     ],
   },
