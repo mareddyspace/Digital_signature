@@ -16,13 +16,6 @@ interface Integrations {
 }
 interface Matrix { rows: { department: string; cells: Record<string, { template: string | null }> }[] }
 
-const ALERT_TEXT: Record<string, string> = {
-  "verify.failed": "Someone checked a code SignGuard never issued",
-  "verify.wrong_recipient": "A real code was checked by the wrong recipient",
-  "signature.unapproved_send_as": "Email written from another person's mailbox without approval",
-  "integrity.template_tampered": "A template changed outside approval was blocked",
-  "integrity.signature_mismatch": "A received signature didn't match what was issued",
-};
 const AREA_LINK: Record<string, string> = {
   policies: "/rules", templates: "/signatures", campaigns: "/campaigns", directory: "/people", integrity: "/integrity",
 };
@@ -61,19 +54,24 @@ export default function Home({ me }: { me: Employee }) {
     { done: i.microsoft_365.auth_mode === "entra", title: "Turn on Entra ID sign-in", detail: i.microsoft_365.auth_mode === "entra" ? "On" : "Development sign-in is on: anyone can act as anyone", to: "/settings/integrations" },
   ] : [];
   const done = setup.filter((x) => x.done).length;
+  const canEdit = me.role === "admin" || me.role === "dept_admin";
+  const actions = [
+    ...(canEdit ? [{ to: "/signatures?new=layout", title: "New signature", detail: "Start from a layout, a description or a copy" }] : []),
+    { to: "/rules", title: "Rules", detail: "Decide who gets which signature" },
+    { to: "/rules?tab=tester", title: "Test a signature", detail: "See what one person gets, and why" },
+  ];
 
   return (
     <Page title={`Home`} intro={`Signed in as ${me.name}. What needs a decision, and how far your rollout has got.`}>
       <ErrorNote error={s.error} />
-      {d && (
-        <div className="stats">
-          <div className="stat"><div className="stat-label">Signatures served today</div><div className="stat-value">{d.signatures_today ?? 0}</div></div>
-          <div className="stat"><div className="stat-label">Verification checks today</div><div className="stat-value">{d.verifications_today}</div><div className="stat-note">{d.failed_verifications_today} failed</div></div>
-          <div className="stat"><div className="stat-label">Live signatures</div><div className="stat-value">{d.live_templates}</div></div>
-          <div className="stat"><div className="stat-label">Live campaigns</div><div className="stat-value">{d.live_campaigns ?? 0}</div></div>
-          <div className="stat"><div className="stat-label">People</div><div className="stat-value">{d.employees}</div><div className="stat-note">{d.employees_with_data_issues} with incomplete details</div></div>
-        </div>
-      )}
+      <div className="home-actions">
+        {actions.map((a) => (
+          <Link key={a.title} to={a.to} className="home-action">
+            <strong>{a.title}</strong>
+            <span className="sub">{a.detail}</span>
+          </Link>
+        ))}
+      </div>
       <div className="two-wide">
         <div className="card flush">
           <div className="card-head"><h2>Needs attention</h2><span className="sub">{items.length} item{items.length === 1 ? "" : "s"}</span></div>
@@ -104,23 +102,6 @@ export default function Home({ me }: { me: Employee }) {
         </div>
       </div>
 
-      <div className="section card flush">
-        <div className="card-head"><h2>Recent security alerts</h2><Link to="/audit">Audit log</Link></div>
-        {d && d.alerts.length === 0 ? <div className="card-body sub">No alerts. Unapproved send-as attempts and failed checks appear here.</div> : (
-          <table>
-            <thead><tr><th>When</th><th>What happened</th><th>Who or which code</th></tr></thead>
-            <tbody>
-              {d?.alerts.map((a) => (
-                <tr key={a.id}>
-                  <td className="nowrap">{fmt(a.created_at)}</td>
-                  <td>{ALERT_TEXT[a.action] ?? a.action}</td>
-                  <td className="sub">{a.actor !== "public" && a.actor !== "system" ? `${a.actor} → ${a.target_id}` : a.target_id}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
     </Page>
   );
 }
