@@ -1,6 +1,6 @@
 # SignGuard handover (read this first in a new chat)
 
-Last updated: 29 Nov 2026. Last commit: `06bd8fb`. Everything below that commit is pushed to GitHub.
+Last updated: 30 Nov 2026. Last code commit: `700910d` (pushed). Audit report of 29 Nov: section 9.
 
 In a new chat, connect the folder `C:\Users\Gayathri\OneDrive\Desktop\signature` and say:
 "Read CLAUDE.md and docs/HANDOVER.md, then continue with the next step."
@@ -81,7 +81,7 @@ cd ...\signature\admin-web; npx tsc --noEmit -p .;  npm test;  npm run build
 Outlook add-in locally: `cd ...\signature\outlook-addin; npm install; npm start` (https://localhost:3000).
 Online, the add-in manifest is https://signguard-7qwx.onrender.com/addin/manifest.xml.
 
-Database changes are Alembic migrations in `backend/migrations/versions/` (now 0001–0004). The server
+Database changes are Alembic migrations in `backend/migrations/versions/` (now 0001–0005). The server
 refuses to start until `python -m app.migrate` has been run.
 
 ## 5. Done (all committed)
@@ -104,29 +104,39 @@ refuses to start until `python -m app.migrate` has been run.
 | Microsoft 365 "Deploy" renamed "Export for PowerShell", status "Exported" | Tests (browser check pending) |
 | Google Workspace deploy refused when not connected (no simulated runs) | Tests (browser check pending) |
 | Render skips rebuilds for docs-only changes | Not yet observed |
+| Menu: Security group (Delegations, Mailbox access, Integrity); People under Overview (Step 4) | Browser (29 Nov) |
+| Approvals: one-admin warning, Withdraw, reason on Reject shown to the author, clearer Submit hint | 3 tests; browser (29 Nov) |
+| Outlook add-in keeps the user's own signature and explains when no rule matches | Syntax check; mocked Outlook run. **Not yet run in real Outlook** |
+| Simpler Home: 3 action tiles, Needs attention, Rollout (Step 5) | Browser at 3 widths (29 Nov) |
+| Details editor: admins fill in missing job title, phone, mobile; directory wins; kept through sync; audited; migration 0005 (Step 6) | 2 tests; browser (30 Nov) |
 
-Latest automated results: 85 backend tests pass on SQLite and PostgreSQL; type check passes.
-Frontend vitest and production build last confirmed on the PC on 26 Nov.
+Latest automated results (PC): 88 backend tests passed on 29 Nov (before Step 6; Step 6 adds 2);
+frontend vitest 17 passed and production build succeeded on 30 Nov; type check passes.
 
 ## 6. Next steps (in order)
 
-1. **Browser check of steps 1–3 above** (start the local backend in test mode first).
-2. **Step 4 (approved):** menu group "Security" with Delegations, Mailbox access and Integrity.
-3. **Step 5 (approved):** simpler Home: Needs attention, Rollout and 3 action tiles.
-4. **Step 6 (approved):** details editor: admins fill in missing phone, mobile or job title without
-   changing Entra ID; kept through directory sync; audited; needs a migration and tests.
-5. **Live Outlook test (needs the admin@vknowtech.ai sign-in code from the manager):**
-   - Manager adds two SPA redirects on the SignGuard admin web app:
+1. **Manifest check:** `cd outlook-addin; npm run validate` on the PC (needs internet). The audit flagged
+   events that need Mailbox 1.11–1.13 while the manifest declares 1.10, and an ItemRead form with a
+   compose-only rule. Fix only what the validator reports.
+2. **Tenant steps (manager, approval needed):**
+   - Add two SPA redirects on the SignGuard admin web app (5dc55dd6…):
      `https://signguard-7qwx.onrender.com/redirect.html` and `brk-multihub://signguard-7qwx.onrender.com`.
-   - Sign in at the live site; check people synced from Microsoft 365.
-   - In Outlook on the web for admin@vknowtech.ai only: Get Add-ins → My add-ins → Add a custom
-     add-in → from URL/file `https://signguard-7qwx.onrender.com/addin/manifest.xml`.
-   - Compose new, reply and forward; change recipients; send to an outside address; inspect the received
-     email (one signature, code verifies). Record every result in the documentation.
-6. Before 9 Dec 2026: upgrade or move the database (see section 3).
-7. Later, each needing its own approval: shared mailboxes (add-in permission `ReadWriteMailbox` +
-   `SupportsSharedFolders`), paid Render plans, add-in rollout to more people, Entra groups and photos
-   (`GroupMember.Read.All`), server-side signatures (not built; client-side add-in only today).
+   - Confirm the SPA has consent for the API scope `access_as_user` (events can only sign in silently).
+   - Deploy the add-in to admin@vknowtech.ai only, from Microsoft 365 admin center → Integrated Apps,
+     manifest `https://signguard-7qwx.onrender.com/addin/manifest.xml`. Microsoft: event-based add-ins only
+     launch automatically when an admin deploys them; a self-added add-in may show the button only.
+3. **Live Outlook test (needs the admin@vknowtech.ai sign-in code from the manager):** sign in at the live
+   site; check people synced; in Outlook on the web compose new, reply and forward; change recipients; send
+   to an outside address; inspect the received email (one signature, code verifies). If events don't fire,
+   use the task pane's **Refresh signature**. Record every result in the documentation.
+4. **Before 9 Dec 2026:** upgrade or move the database (see section 3).
+5. **Approval in the tenant:** with one admin and "two admins" mode, an admin's own change can never be
+   approved. Add a second admin or choose "One admin" while testing.
+6. **Later, each needing its own approval** (see the audit's roadmap, Phase E–F): assign shortcuts
+   (signature → people, person → signature, both writing rules); image upload and Entra photos
+   (`GroupMember.Read.All` etc.); employee self-service details; server-side signatures via Exchange
+   connectors; approval notifications; shared mailboxes (`ReadWriteMailbox` + `SupportsSharedFolders`);
+   paid Render plans; add-in rollout to more people.
 
 ## 7. Decisions already made (don't ask again)
 
@@ -137,6 +147,10 @@ Frontend vitest and production build last confirmed on the PC on 26 Nov.
 - Google simulated deployments removed (old ones kept in history).
 - Render free plans for testing; share nexusai-db via a separate `signguard` database; nothing deleted.
 - Shared mailboxes postponed until there is a shared mailbox to test and a decision on the wider permission.
+- Menu: People under Overview; Security = Delegations, Mailbox access, Integrity (29 Nov).
+- Home: tiles New signature, Rules, Test a signature; stats strip and alerts table removed (29 Nov).
+- Details editor: the directory (Entra ID) wins once it has a value; the admin value only fills gaps (29 Nov).
+- Emoji element kept (29 Nov).
 
 ## 8. Known limitations
 
@@ -144,6 +158,8 @@ Frontend vitest and production build last confirmed on the PC on 26 Nov.
 - Server-side signatures (phones, non-Outlook apps) are not built.
 - The free Render service sleeps after 15 minutes idle (about 50 s to wake).
 - Copy-to-Outlook signatures have no per-email verification code.
+- No "delete signature" in the app; test signatures are removed with SQL on the PC (see the 29 Nov chat).
+- Logo and photos are URL-only (no image upload or hosting).
 
 ## 9. Documents (claude.ai artifacts)
 
@@ -151,3 +167,5 @@ Frontend vitest and production build last confirmed on the PC on 26 Nov.
 - Outlook integration audit and plan (decisions ticked): https://claude.ai/artifact/PTJb85sUppxjzHGg9BLW6B
 - Product review, design system and roadmap: https://claude.ai/artifact/9DWRoXXPr144NDay4Mhoor
 - Project overview: https://claude.ai/artifact/QgrQTg1oUrg8kPTBJ4VAZk
+- Audit: workflow, Outlook delivery, comparison with Exclaimer and CodeTwo, roadmap (29 Nov):
+  https://claude.ai/artifact/Tyjy6nzecicB1jAqGrbzZz

@@ -3,9 +3,9 @@
 Living record of what SignGuard does, what was added or changed, how each part was tested and what is still open.
 Update it with every change: add the feature, the tests you actually ran and their real results.
 
-- Last updated: 28 Nov 2026
+- Last updated: 30 Nov 2026
 - Repository: `mareddyspace/Digital_signature`
-- Last pushed commit: `f51d62a` (Phase 1: Microsoft Entra ID sign-in). Everything under "Changes since f51d62a" is on the development PC but not yet committed.
+- Last pushed commit: `700910d` (details editor). Everything in section 4 is committed and pushed.
 
 **Status words used in this document**
 
@@ -80,7 +80,7 @@ Database changes are applied with an explicit step before the server starts: `py
 | Low | Use `Skeleton`/`EmptyState` on every list page | — |
 | Low | Signature designer on phones (works, but cramped; Exclaimer and CodeTwo are desktop-only too) | — |
 
-## 4. Changes since f51d62a (not committed yet)
+## 4. Changes since f51d62a
 
 ### 4.1 Rule conditions: named people, exceptions, recipient domains, dates
 
@@ -236,6 +236,53 @@ Switching away from two admins asks for confirmation on the page. Every change i
 
 **Files.** `backend/app/routers/integrations.py`, `admin-web/src/pages/Integrations.tsx`. **Tests:** `test_deployments` checks the refusal. 85 backend tests passed in Claude's test copy.
 
+### 4.10 Audit of the whole product (29 Nov 2026)
+
+A full audit compared SignGuard with Exclaimer and CodeTwo and traced the signature from creation to Outlook. Report: https://claude.ai/artifact/Tyjy6nzecicB1jAqGrbzZz. Main findings:
+- The signature engine works end to end locally (create → submit → approve → rule → add-in API returns the right HTML and a code).
+- It never reaches Outlook because the tenant steps are not done: SPA redirects, API consent unknown, add-in not deployed. No code fault was found in the Outlook path, but it has never run.
+- "Approve" seemed broken because the default "two admins" mode can't work with one admin (both locally and in the tenant).
+- The largest gap against both competitors is server-side signatures (phones, other apps).
+
+### 4.11 Menu: Security group (Step 4, 29 Nov 2026)
+
+Overview: Home, My signature, People. Signatures: unchanged. Security: Delegations, Mailbox access, Integrity. Insights: Analytics, Audit log. Links, roles, Ctrl+K and counts unchanged. **File:** `admin-web/src/App.tsx`. **Tests:** type check; browser (menu groups read from the page).
+
+### 4.12 Approvals no longer dead-end (Phase A, 29 Nov 2026)
+
+**Why.** With "two admins" and one admin, an admin's own submission could never be approved, rejected or taken back, and nothing said why.
+
+**What changed.**
+- `GET/PUT /api/settings/approval` also return `admins` (active admins). The editor and Automation & approvals warn when the mode is "two admins" and there are fewer than two.
+- `POST /api/templates/{id}/withdraw`: the author or an admin takes a waiting version back to draft. Audited as `template.withdrawn`.
+- Reject asks for a reason (optional). It's stored in the audit log as before. `GET /templates/{id}/versions` now returns it as `note`, shown to the author in the editor and in History.
+- Submit's tooltip: "Make a change and save it to start a new version" (was "Save a draft first").
+
+**Files.** `backend/app/routers/admin.py`, `admin-web/src/pages/SignatureEditor.tsx`, `admin-web/src/pages/Automation.tsx`. **Tests:** `test_approval_setting_reports_admin_count`, `test_author_can_withdraw_a_pending_change`, `test_rejection_reason_shows_in_version_history`; browser (6.6).
+
+### 4.13 Outlook add-in: no empty signature (Phase B, 29 Nov 2026)
+
+**Why.** When no rule matched, the add-in switched off the user's own Outlook signature and inserted nothing, so the email went out unsigned.
+
+**What changed.** The user's own signature is switched off only once SignGuard returns HTML. With no HTML, Outlook shows "SignGuard has no signature for this email (reason). Your own Outlook signature is used." **File:** `outlook-addin/src/launchevent.js`. **Tests:** `node --check`; a mocked-Outlook run (no HTML → message only; HTML → message for warnings, disable, then insert). **Not run in real Outlook.**
+
+### 4.14 Simpler Home (Step 5, 29 Nov 2026)
+
+Three tiles at the top: New signature (hidden for auditors), Rules, Test a signature (Rules tester). Needs attention and Rollout stay. Removed: the five-number stats strip and the Recent security alerts table (alerts remain in Needs attention and the Audit log). **Files:** `admin-web/src/pages/Home.tsx`, `admin-web/src/styles.css`. **Tests:** type check, vitest, build; browser at 1366 px, ~800 px and 375 px; each tile's link.
+
+### 4.15 Details editor (Step 6, 30 Nov 2026)
+
+**Why.** A missing phone or job title in Entra ID left a gap in the signature, and the only fix was in Microsoft 365.
+
+**How it works.**
+- Migration `0005_local_details` adds `local_job_title`, `local_phone`, `local_mobile` to employees.
+- `PUT /api/employees/{id}/details` (admins only) sets them. A field the directory already fills is refused with 409. Spaces are tidied, and an empty value clears the field.
+- Directory sync uses the directory's value when it has one, otherwise the admin's value. The admin value stays stored as a fallback.
+- `employee_out` returns `local_fields`, and the People panel marks those values "Added in SignGuard".
+- Each change is audited as `employee.details_edited` with old and new values. Nothing is written to Entra ID.
+
+**Files.** `backend/migrations/versions/0005_local_details.py`, `backend/app/models.py`, `backend/app/directory.py`, `backend/app/routers/admin.py`, `admin-web/src/api.ts`, `admin-web/src/pages/People.tsx`. **Tests:** `test_admin_fills_in_missing_details_and_sync_keeps_them`, `test_admin_can_clear_a_value_they_filled_in`; browser (6.7).
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:
@@ -265,6 +312,10 @@ npm run build
 | 28 Nov | Backend pytest on PostgreSQL 16 (all 83 tests, incl. 4 new add-in hosting tests) | Claude's Linux test copy, PC's psycopg 3.3.9 | **83 passed** |
 | 28 Nov | Backend pytest on the PC | Development PC | Not reported yet |
 | 28 Nov | Frontend vitest and production build | Development PC | **Not run yet** (they can't run in Claude's environment: the PC's `node_modules` only has the Windows build of esbuild) |
+| 29 Nov | Backend pytest (incl. Phase A tests) | Development PC | **88 passed** |
+| 30 Nov | Frontend vitest and production build | Development PC | **17 passed**; build succeeded (one chunk over 500 kB: existing warning) |
+| 30 Nov | Backend pytest after Step 6 (90 expected) | Development PC | Not reported in chat |
+| 29 Nov | Outlook manifest validator (`npm run validate`) | Development PC | **Not run yet** (needs internet; Claude's environment can't reach the service) |
 
 ### 6.2 App tests: rule conditions (28 Nov 2026, dev mode, PC backend after migration 0003)
 
@@ -312,6 +363,22 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 | Shared mailbox / send-as | Not run | Only tested with sample data (Delegations, Mailbox access); the test tenant has one mailbox |
 | Outlook add-in | Not run | Tenant change on hold until the manager approves |
 
+### 6.6 App tests: approvals (29 Nov 2026, dev mode)
+
+- Meera (the only admin) submitted "QA flow A". No Approve, Reject or Withdraw was shown before Phase A, which confirmed the dead end.
+- Arjun submitted "QA flow B". Self-approval was refused (403), Meera approved it, and a rule for Kiran returned it from `/api/addin/signature` with code SG-2JUT-TKCJ.
+- After Phase A, the one-admin warning showed in the editor and on Automation & approvals. Withdraw returned "QA phase A" to draft. Reject with "Please add the company website" showed the reason to the author and in History.
+- Every page loaded as admin with no failed API calls.
+- The QA signatures were removed afterwards with SQL on the PC. Audit entries were kept.
+
+### 6.7 App tests: details editor (30 Nov 2026, dev mode, after migration 0005)
+
+- On Kiran Patel, the job title (from the directory) was locked, while phone and mobile could be edited.
+- A phone was saved through the form: "Added in SignGuard" was shown, and both signature previews included it.
+- After a directory sync (8 updated), the phone was kept and his test signature still included it.
+- Sara (employee) got 403. Overriding the directory job title got 409. Arjun (department admin) saw no edit link.
+- The phone was cleared again through the form. Both changes are in the audit log with old and new values.
+
 ## 7. Known limitations
 
 - Signature links (verification page, banner click counting) point to `localhost` until SignGuard is hosted on a public HTTPS address.
@@ -319,3 +386,5 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 - Dev sign-in lets anyone act as anyone. It is refused on a public URL unless explicitly allowed.
 - Approval mode "off" removes the human check. Seals and automatic checks still run, but nobody reviews the content.
 - Rule dates are compared in UTC. The editor shows and accepts local time and converts.
+- "Two admins" approval can't work with one admin. The app now warns about it, but a second admin (or "One admin") is needed.
+- There is no "delete signature" in the app.
