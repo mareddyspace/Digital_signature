@@ -4,7 +4,7 @@ import pytest
 from app import directory
 from app.db import SessionLocal
 from app.models import Employee
-from conftest import ADMIN
+from conftest import ADMIN, SARA
 
 
 def person(oid, email, name="Test Person", **extra):
@@ -109,3 +109,44 @@ def test_rename_onto_the_address_of_someone_who_left(directory_of):
         assert result["renamed"] == 1 and result["deactivated"] == 1
         assert emp(db, "oid-mover").email == "taken@contoso.com"
         assert not emp(db, "oid-left").active
+
+
+def test_admin_fills_in_missing_details_and_sync_keeps_them(client, directory_of):
+    directory_of([person("oid-local-1", "gap.person@contoso.com", job_title="Analyst", phone="+91 80 1000 0001")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        eid = emp(db, "oid-local-1").id
+
+    # Only admins edit, and a field the directory fills can't be overridden.
+    assert client.put(f"/api/employees/{eid}/details", headers=SARA, json={"mobile": "+91 98000 00001"}).status_code == 403
+    assert client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"phone": "+91 1"}).status_code == 409
+
+    r = client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"mobile": " +91  98000 00001 "})
+    assert r.status_code == 200, r.text
+    assert r.json()["mobile"] == "+91 98000 00001" and r.json()["local_fields"] == ["mobile"]
+
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)  # the directory still has no mobile
+        assert emp(db, "oid-local-1").mobile == "+91 98000 00001"
+
+    # Once the directory has its own value, it wins; the admin's value stays as a fallback.
+    directory_of([person("oid-local-1", "gap.person@contoso.com", job_title="Analyst", phone="+91 80 1000 0001", mobile="+91 99999 99999")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        e = emp(db, "oid-local-1")
+        assert e.mobile == "+91 99999 99999" and e.local_mobile == "+91 98000 00001"
+    out = next(p for p in client.get("/api/employees", headers=ADMIN).json() if p["id"] == eid)
+    assert out["local_fields"] == []
+
+    events = client.get("/api/audit", headers=ADMIN, params={"action": "employee.details_edited"}).json()
+    assert any("gap.person@contoso.com" in str(ev) for ev in events)
+
+
+def test_admin_can_clear_a_value_they_filled_in(client, directory_of):
+    directory_of([person("oid-local-2", "gap.two@contoso.com")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        eid = emp(db, "oid-local-2").id
+    client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"job_title": "Intern"})
+    r = client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"job_title": ""}).json()
+    assert r["job_title"] == "" and r["local_fields"] == []

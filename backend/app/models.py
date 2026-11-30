@@ -32,6 +32,10 @@ class Employee(Base):
     scope_department: Mapped[str] = mapped_column(String(200), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Filled in by an admin in SignGuard; used only while the directory's own field is empty.
+    local_job_title: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    local_phone: Mapped[str] = mapped_column(String(50), default="", server_default="")
+    local_mobile: Mapped[str] = mapped_column(String(50), default="", server_default="")
 
 
 class Template(Base):

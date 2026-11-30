@@ -82,12 +82,32 @@ export default function People({ me }: { me: Employee }) {
           </tbody>
         </table>
       </div>
-      {open && <PersonDrawer person={open} everyone={data ?? []} onClose={() => setOpen(null)} />}
+      {open && <PersonDrawer person={open} everyone={data ?? []} canEdit={me.role === "admin"} onClose={() => setOpen(null)}
+        onSaved={(p) => { setOpen(p); reload(); }} />}
     </Page>
   );
 }
 
-function PersonDrawer({ person, everyone, onClose }: { person: Employee; everyone: Employee[]; onClose: () => void }) {
+const EDITABLE: [keyof Pick<Employee, "job_title" | "phone" | "mobile">, string][] = [["job_title", "Job title"], ["phone", "Phone"], ["mobile", "Mobile"]];
+
+function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
+  person: Employee; everyone: Employee[]; canEdit: boolean; onClose: () => void; onSaved: (p: Employee) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const local = person.local_fields ?? [];
+  // A field the directory fills can't be changed here; one that is empty, or was filled in SignGuard, can.
+  const fromDirectory = (f: string) => !!person[f as keyof Employee] && !local.includes(f);
+  const startEdit = () => { setForm(Object.fromEntries(EDITABLE.map(([f]) => [f, String(person[f] ?? "")]))); setError(null); setEditing(true); };
+  const save = async () => {
+    const body = Object.fromEntries(EDITABLE.filter(([f]) => !fromDirectory(f) && form[f] !== person[f]).map(([f]) => [f, form[f]]));
+    if (Object.keys(body).length === 0) { setEditing(false); return; }
+    setSaving(true); setError(null);
+    try { onSaved(await api<Employee>(`/employees/${person.id}/details`, { method: "PUT", body })); setEditing(false); }
+    catch (e) { setError((e as Error).message); }
+    finally { setSaving(false); }
+  };
   const [external, setExternal] = useState<SignatureResult | null>(null);
   const [internal, setInternal] = useState<SignatureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +120,9 @@ function PersonDrawer({ person, everyone, onClose }: { person: Employee; everyon
       .catch((e: Error) => setError(e.message));
   }, [person, everyone]);
 
-  const field = (label: string, value: string, missing?: boolean) => (
-    <div><dt>{label}</dt><dd>{value || <span className={missing ? "missing" : "sub"}>{missing ? "Missing: left out of the signature" : "–"}</span>}</dd></div>
+  const field = (label: string, value: string, missing?: boolean, key?: string) => (
+    <div><dt>{label}</dt><dd>{value || <span className={missing ? "missing" : "sub"}>{missing ? "Missing: left out of the signature" : "–"}</span>}
+      {value && key && local.includes(key) && <> <Badge>Added in SignGuard</Badge></>}</dd></div>
   );
   const sig = (label: string, r: SignatureResult | null) => (
     <div className="section">
@@ -114,16 +135,37 @@ function PersonDrawer({ person, everyone, onClose }: { person: Employee; everyon
   return (
     <Drawer title={person.name} onClose={onClose} width={680}>
       <ErrorNote error={error} />
-      <dl className="facts">
-        {field("Email", person.email)}
-        {field("Job title", person.job_title, true)}
-        {field("Department", person.department, true)}
-        {field("Phone", person.phone, true)}
-        {field("Mobile", person.mobile)}
-        {field("Manager", person.manager_email)}
-        {field("Last synced", fmt(person.synced_at))}
-      </dl>
-      <p className="hint">These come from your directory. To change them, update the person in Microsoft 365 or Google Workspace and sync.</p>
+      {editing ? (
+        <div className="section">
+          {EDITABLE.map(([f, label]) => (
+            <label key={f} className="field">{label}
+              <input value={form[f] ?? ""} maxLength={f === "job_title" ? 200 : 50} disabled={fromDirectory(f) || saving}
+                onChange={(e) => setForm((x) => ({ ...x, [f]: e.target.value }))} />
+              {fromDirectory(f) && <small className="sub">From your directory. Change it in Microsoft 365 or Google Workspace.</small>}
+            </label>
+          ))}
+          <p className="hint">Used only while your directory has no value for the field. Nothing changes in Microsoft 365 or Google Workspace.</p>
+          <div className="row tight">
+            <button className="secondary" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
+            <button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save details"}</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <dl className="facts">
+            {field("Email", person.email)}
+            {field("Job title", person.job_title, true, "job_title")}
+            {field("Department", person.department, true)}
+            {field("Phone", person.phone, true, "phone")}
+            {field("Mobile", person.mobile, false, "mobile")}
+            {field("Manager", person.manager_email)}
+            {field("Last synced", fmt(person.synced_at))}
+          </dl>
+          <p className="hint">These come from your directory. {canEdit
+            ? <>If a job title, phone or mobile is missing there, you can <button className="link-button" onClick={startEdit}>fill it in here</button>.</>
+            : "To change them, update the person in Microsoft 365 or Google Workspace and sync."}</p>
+        </>
+      )}
       {sig("To people outside the company", external)}
       {sig("To colleagues", internal)}
       <p className="hint"><Link to="/rules?tab=tester">Open the rules tester</Link> to try other recipients or delegated mailboxes.</p>

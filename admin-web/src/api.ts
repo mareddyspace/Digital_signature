@@ -90,6 +90,8 @@ export interface Employee {
   role: string;
   data_issues: string[];
   synced_at: string;
+  /** Editable fields (job_title, phone, mobile) currently showing a value an admin filled in. */
+  local_fields?: string[];
 }
 
 /** GET /api/me: the signed-in person, plus where their role came from. */

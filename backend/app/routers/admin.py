@@ -43,7 +43,43 @@ def employee_out(e: Employee) -> dict:
         "department": e.department, "phone": e.phone, "mobile": e.mobile,
         "manager_email": e.manager_email, "role": e.role, "active": e.active,
         "synced_at": e.synced_at, "data_issues": [f"missing {i}" for i in issues],
+        # Which of the editable fields currently show a value filled in by an admin.
+        "local_fields": [f for f in directory.LOCAL_FIELDS if _shows_local(e, f)],
     }
+
+
+def _shows_local(e: Employee, field: str) -> bool:
+    local = getattr(e, f"local_{field}")
+    return bool(local) and getattr(e, field) == local
+
+
+class DetailsIn(BaseModel):
+    job_title: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=50)
+    mobile: str | None = Field(default=None, max_length=50)
+
+
+@router.put("/employees/{employee_id}/details")
+def edit_details(employee_id: int, body: DetailsIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    """Fill in a phone, mobile or job title the directory leaves empty. Nothing changes in the directory."""
+    e = db.get(Employee, employee_id) or _404()
+    changes = {}
+    for f in directory.LOCAL_FIELDS:
+        value = getattr(body, f)
+        if value is None:
+            continue
+        value = " ".join(value.split())
+        current = getattr(e, f)
+        if current and not _shows_local(e, f):
+            raise HTTPException(409, f"The {f.replace('_', ' ')} comes from the directory; change it there")
+        setattr(e, f"local_{f}", value)
+        setattr(e, f, value)
+        if value != current:
+            changes[f] = {"old": current, "new": value}
+    if changes:
+        audit.record(db, user.email, "employee.details_edited", "employee", e.id, email=e.email, changes=changes)
+    db.commit()
+    return employee_out(e)
 
 
 @router.get("/me")

@@ -115,6 +115,8 @@ SYNCED_FIELDS = (
     "entra_object_id", "name", "job_title", "department", "phone", "mobile",
     "manager_email", "photo_url",
 )
+# Fields an admin may fill in SignGuard when the directory leaves them empty (see local_* columns).
+LOCAL_FIELDS = ("job_title", "phone", "mobile")
 
 
 def sync(db: Session, actor: str = "system", force: bool = False) -> dict[str, int]:
@@ -196,6 +198,10 @@ def sync(db: Session, actor: str = "system", force: bool = False) -> dict[str, i
         for f in SYNCED_FIELDS:
             if f in p:
                 setattr(emp, f, p[f] or ("" if f != "entra_object_id" else None))
+        for f in LOCAL_FIELDS:
+            # The directory wins when it has a value; otherwise keep what an admin filled in.
+            if not getattr(emp, f) and getattr(emp, f"local_{f}", ""):
+                setattr(emp, f, getattr(emp, f"local_{f}"))
         if p.get("manager_email"):
             emp.manager_email = p["manager_email"].lower()
         if "scope_department" in p:
