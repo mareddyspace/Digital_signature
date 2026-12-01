@@ -8,6 +8,8 @@ interface Policy {
   id: number; name: string; priority: number; departments: string; recipient_type: string;
   message_type: string; template_id: number; template_name: string | null; enabled: boolean;
   people: string; exclude_people: string; recipient_domains: string; starts_at: string | null; ends_at: string | null;
+  /** Made by "Assign" on a signature or a person. */
+  assignment?: boolean;
 }
 type Form = Omit<Policy, "id" | "template_name"> & { id?: number };
 
@@ -171,6 +173,7 @@ function RuleList({ me }: { me: Employee }) {
                   </td>
                   <td>
                     <button className="link-button rule-name" onClick={() => setEditing({ ...p })}>{p.name}</button>
+                    {p.assignment && <> <Badge tone="info">Assigned</Badge></>}
                     {scheduleText(p) && <div className="sub">{scheduleText(p)} {scheduleState(p) === "upcoming" && <Badge tone="info">Not started</Badge>}{scheduleState(p) === "ended" && <Badge>Ended</Badge>}</div>}
                   </td>
                   <td>{(() => { const t = sendersText(p); return <>{t.main === "Everyone" ? <span className="sub">Everyone</span> : t.main}{t.except > 0 && <div className="sub">except {t.except}</div>}</>; })()}</td>
@@ -376,7 +379,7 @@ function RuleEditor({ form, templates, people, readOnly, onClose, onSave }: {
   );
 }
 
-function PeoplePicker({ label, hint, people, chosen, onAdd, onRemove }: {
+export function PeoplePicker({ label, hint, people, chosen, onAdd, onRemove }: {
   label: string; hint?: string; people: Employee[]; chosen: string[]; onAdd: (email: string) => void; onRemove: (email: string) => void;
 }) {
   const [q, setQ] = useState("");

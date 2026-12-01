@@ -122,3 +122,36 @@ def test_rejection_reason_shows_in_version_history(client):
     client.post(f"/api/templates/{t['id']}/decide", headers=ADMIN, json={"decision": "reject", "note": "Logo is missing"})
     v = client.get(f"/api/templates/{t['id']}/versions", headers=ARJUN).json()[0]
     assert v["status"] == "rejected" and v["note"] == "Logo is missing"
+
+
+def test_assign_signature_to_people(client):
+    full, short = _template_id(client, "Full external"), _template_id(client, "Finance external")
+    # Employees and unknown people are refused.
+    assert client.post("/api/policies/assign", headers=SARA, json={"emails": ["sara.khan@contoso.com"], "template_id": short}).status_code == 403
+    assert client.post("/api/policies/assign", headers=ADMIN, json={"emails": ["nobody@contoso.com"], "template_id": short}).status_code == 422
+    try:
+        r = client.post("/api/policies/assign", headers=ADMIN, json={"emails": ["Sara.Khan@contoso.com"], "template_id": short, "recipient_type": "external"})
+        assert r.status_code == 200, r.text
+        rule = r.json()["rule"]
+        assert rule["assignment"] and rule["people"] == "sara.khan@contoso.com" and r.json()["live"] is True
+        top = min(p["priority"] for p in client.get("/api/policies", headers=ADMIN).json())
+        assert rule["priority"] == top  # above the department rules
+        assert sig(client, "sara.khan@contoso.com", ["x@fabrikam.com"])["policy_name"] == rule["name"]
+        assert sig(client, "sara.khan@contoso.com", ["meera.iyer@contoso.com"])["policy_name"] != rule["name"]  # internal unaffected
+
+        # A new assignment moves her: the old rule is left with nobody, so it is removed.
+        r2 = client.post("/api/policies/assign", headers=ADMIN, json={"emails": ["sara.khan@contoso.com"], "template_id": full, "recipient_type": "external"}).json()
+        assert r2["removed_from"] == [rule["name"]]
+        names = [p["name"] for p in client.get("/api/policies", headers=ADMIN).json()]
+        assert rule["name"] not in names and r2["rule"]["name"] in names
+        assert sig(client, "sara.khan@contoso.com", ["x@fabrikam.com"])["template_name"] == "Full external"
+
+        # Unassigning hands her back to the ordinary rules.
+        r3 = client.post("/api/policies/assign", headers=ADMIN, json={"emails": ["sara.khan@contoso.com"], "template_id": None, "recipient_type": "external"}).json()
+        assert r3["rule"] is None and r3["removed_from"] == [r2["rule"]["name"]]
+        assert not any(p["assignment"] for p in client.get("/api/policies", headers=ADMIN).json())
+        assert "policy.assigned" in str(client.get("/api/audit", headers=ADMIN, params={"action": "policy.assigned"}).json())
+    finally:
+        for p in client.get("/api/policies", headers=ADMIN).json():
+            if p["assignment"]:
+                _drop(client, p)

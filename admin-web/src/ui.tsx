@@ -248,3 +248,9 @@ export function useConfirm(): [(o: ConfirmOptions) => Promise<boolean>, ReactNod
   );
   return [ask, dialog];
 }
+
+/** An email address that may wrap before the @ when its column is narrow (use in .addr-table). */
+export function breakable(email: string): ReactNode {
+  const i = email.indexOf("@");
+  return i < 0 ? email : <>{email.slice(0, i)}<wbr />{email.slice(i)}</>;
+}

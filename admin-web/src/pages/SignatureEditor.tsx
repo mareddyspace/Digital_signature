@@ -106,6 +106,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [rendered, setRendered] = useState("");
   const [report, setReport] = useState<ComplianceReport | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
   const [showPreview, setShowPreview] = useState(true);
   const [sidePanel, setSidePanel] = useState<"props" | "checks">("props");
   const [versions, setVersions] = useState<Version[]>([]);
@@ -148,12 +149,13 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           source = c.html;
           setHtml(c.html);
         }
-        const r = await api<{ html: string; compliance: ComplianceReport }>("/templates/preview", {
+        const r = await api<{ html: string; compliance: ComplianceReport; problems?: string[] }>("/templates/preview", {
           body: { html: source, employee_email: previewAs, with_code: audience === "external", with_extras: audience === "external", on_behalf_of_email: onBehalf || null },
         });
         if (mine !== renderSeq.current) return;
         setRendered(r.html);
         setReport(r.compliance);
+        setProblems(r.problems ?? []);
       } catch (e) {
         if (mine === renderSeq.current) setError((e as Error).message);
       }
@@ -189,6 +191,14 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const submit = () => run(() => api(`/templates/${tid}/submit`, { body: {} }),
     approvalMode === "off" ? "Published: this version is now live." : approvalMode === "one_admin" ? "Submitted. An admin can now approve it." : "Submitted. Another admin must approve it before it goes live.");
   const decide = (decision: "approve" | "reject") => run(() => api(`/templates/${tid}/decide`, { body: { decision, note: decision === "reject" ? rejectNote.trim() : "" } }).then(() => setRejectNote("")), decision === "approve" ? "Approved: this version is now live." : "Rejected.");
+  // The same checks the server runs on Submit, shown before anyone clicks.
+  const blockers = [
+    ...problems,
+    ...(brand.data?.enforce_compliance && report ? [
+      ...(report.score < brand.data.min_compliance_score ? [`Brand score ${report.score} is below the required ${brand.data.min_compliance_score}`] : []),
+      ...report.issues.filter((i) => i.severity === "critical" || i.severity === "error").map((i) => i.message),
+    ] : []),
+  ];
   const withdraw = () => run(() => api(`/templates/${tid}/withdraw`, { body: {} }), "Withdrawn: this version is a draft again.");
 
   // ---- design mutations
@@ -294,7 +304,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         {canEdit && !pending && (
           <>
             <button className="secondary" disabled={!dirty || busy} onClick={save}>Save draft</button>
-            <button disabled={dirty || busy || latest?.status !== "draft"} onClick={submit} title={dirty ? "Save your changes first" : latest?.status !== "draft" ? "Make a change and save it to start a new version" : ""}>{approvalMode === "off" ? "Publish" : "Submit for approval"}</button>
+            <button disabled={dirty || busy || latest?.status !== "draft" || blockers.length > 0} onClick={submit} title={dirty ? "Save your changes first" : latest?.status !== "draft" ? "Make a change and save it to start a new version" : blockers.length ? `Fix first: ${blockers.join("; ")}` : ""}>{approvalMode === "off" ? "Publish" : "Submit for approval"}</button>
           </>
         )}
         {pending && (latest?.created_by === me.email || me.role === "admin") && (
@@ -308,11 +318,14 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
       </header>
 
-      {(error || notice || pending || tpl.integrity === false || (soloAdmin && canEdit) || latest?.status === "rejected") && (
+      {(error || notice || pending || tpl.integrity === false || (soloAdmin && canEdit) || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
         <div className="se-notes">
           {error && <div className="note bad">{error}</div>}
           {notice && <div className="note good">{notice}</div>}
           {pending && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved, rejected or withdrawn.</div>}
+          {canEdit && !pending && latest?.status === "draft" && blockers.length > 0 && (
+            <div className="note warn">This version can't be submitted yet. Fix: {blockers.join("; ")}{brand.data?.enforce_compliance ? " (the brand kit enforces compliance)" : ""}.</div>
+          )}
           {soloAdmin && canEdit && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
           {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."} Make a change and save it to start a new version.</div>; })()}
           {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (

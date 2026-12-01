@@ -78,6 +78,13 @@ export function fmt(date?: string | null): string {
   return d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Date only, for dense tables (the full time is in the cell's tooltip). */
+export function fmtDate(date?: string | null): string {
+  if (!date) return "–";
+  const d = new Date(date.endsWith("Z") ? date : `${date}Z`);
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 export interface Employee {
   id: number;
   name: string;

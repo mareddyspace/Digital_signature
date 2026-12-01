@@ -717,3 +717,12 @@ button.danger-solid:hover:not(:disabled) { background: #a62d24; border-color: #a
 .home-action strong { color: var(--accent); }
 .home-action:hover { border-color: var(--accent-line); background: var(--accent-soft); }
 .home-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* People: assign a signature (30 Nov 2026) */
+.assign-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+
+/* Table action links that may wrap onto two lines in narrow tables (1 Dec 2026) */
+.row-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 120px; }
+/* Mailbox access, Delegations: long addresses break instead of widening the table */
+.addr-table td .sub { overflow-wrap: break-word; }
+.addr-table td code { overflow-wrap: anywhere; }

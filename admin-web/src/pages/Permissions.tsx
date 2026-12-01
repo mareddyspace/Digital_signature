@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { api, fmt, type Employee, type Permission } from "../api";
-import { Badge, ErrorNote, Page, PERMISSION_TEXT, flagText, useLoad } from "../ui";
+import { api, fmt, fmtDate, type Employee, type Permission } from "../api";
+import { Badge, ErrorNote, Page, PERMISSION_TEXT, breakable, flagText, useConfirm, useLoad } from "../ui";
 
 export default function Permissions({ me }: { me: Employee }) {
   const list = useLoad(() => api<Permission[]>("/permissions"));
+  const [ask, confirmDialog] = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
@@ -58,27 +59,30 @@ export default function Permissions({ me }: { me: Employee }) {
       <ErrorNote error={list.error ?? error} />
       {notice && <div className="note good">{notice}</div>}
       <p className="summary"><strong>{flagged}</strong> of {rows.length} grants need a decision. <label className="inline"><input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> Show removed</label></p>
-      <div className="card flush table-wrap"><table>
+      <div className="card flush table-wrap"><table className="addr-table">
         <thead><tr><th>Mailbox</th><th>Who has access</th><th>Access</th><th>Granted</th><th>Last used</th><th>Flags</th>{isAdmin && <th>Decision</th>}</tr></thead>
         <tbody>
           {rows.map((p) => (
             <tr key={p.id} className={p.review_state === "removed" ? "muted" : ""}>
-              <td><strong>{p.mailbox_name}</strong><div className="sub">{p.mailbox}</div></td>
-              <td><strong>{p.trustee_name}</strong><div className="sub">{p.trustee}</div></td>
-              <td>{PERMISSION_TEXT[p.type] ?? p.type}</td>
-              <td className="nowrap">{fmt(p.granted_at)}</td>
-              <td className="nowrap">{p.last_used ? fmt(p.last_used) : "Never"}</td>
+              <td><strong>{p.mailbox_name}</strong><div className="sub">{breakable(p.mailbox)}</div></td>
+              <td><strong>{p.trustee_name}</strong><div className="sub">{breakable(p.trustee)}</div></td>
+              <td className="nowrap">{PERMISSION_TEXT[p.type] ?? p.type}</td>
+              <td className="nowrap" title={fmt(p.granted_at)}>{fmtDate(p.granted_at)}</td>
+              <td className="nowrap" title={p.last_used ? fmt(p.last_used) : ""}>{p.last_used ? fmtDate(p.last_used) : "Never"}</td>
               <td>
                 {p.review_state === "removed" ? <Badge>Removed</Badge> : p.flags.length ? p.flags.map((f) => <Badge key={f} tone="bad">{flagText(f)}</Badge>) : <Badge tone="good">OK</Badge>}
               </td>
               {isAdmin && (
-                <td className="nowrap">
+                <td>
                   {p.review_state !== "removed" && p.flags.length > 0 && (
-                    <>
+                    <div className="row-actions">
                       {p.type !== "full_access" && <button className="link-button" onClick={() => act(p, "convert")}>Make time-limited</button>}
                       <button className="link-button" onClick={() => act(p, "accept")}>Accept</button>
-                      <button className="link-button danger" onClick={() => act(p, "remove")}>Remove</button>
-                    </>
+                      <button className="link-button danger" onClick={async () => {
+                        if (await ask({ title: `Mark ${p.trustee_name}'s access to ${p.mailbox_name} for removal?`, detail: "SignGuard records the decision. The access is removed in Exchange when an admin runs workers/apply-delegation.ps1.", confirm: "Mark for removal", danger: true }))
+                          act(p, "remove");
+                      }}>Remove</button>
+                    </div>
                   )}
                 </td>
               )}
@@ -87,6 +91,7 @@ export default function Permissions({ me }: { me: Employee }) {
         </tbody>
       </table></div>
       <p className="sub">Sample data is shown until you import real grants with <code>workers/export-mailbox-permissions.ps1</code>.</p>
+      {confirmDialog}
     </Page>
   );
 }

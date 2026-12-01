@@ -500,7 +500,7 @@ def policy_out(db: Session, p: SignaturePolicy) -> dict:
         "recipient_type": p.recipient_type, "message_type": p.message_type,
         "template_id": p.template_id, "template_name": t.name if t else None, "enabled": p.enabled,
         "people": p.people, "exclude_people": p.exclude_people, "recipient_domains": p.recipient_domains,
-        "starts_at": p.starts_at, "ends_at": p.ends_at,
+        "starts_at": p.starts_at, "ends_at": p.ends_at, "assignment": p.assignment,
     }
 
 
@@ -539,6 +539,77 @@ def delete_policy(policy_id: int, db: Session = Depends(get_db), user: Employee 
     db.delete(p)
     db.commit()
     return {"ok": True}
+
+
+class AssignIn(BaseModel):
+    emails: list[str] = Field(min_length=1, max_length=500)
+    # None takes the people out of their assignment for this audience (rules decide again).
+    template_id: int | None = None
+    recipient_type: Literal["internal", "external", "any"] = "external"
+
+
+AUDIENCE = {"external": "people outside", "internal": "colleagues", "any": "everyone"}
+
+
+def _people(value: str) -> list[str]:
+    return [x.strip().lower() for x in (value or "").split(",") if x.strip()]
+
+
+@router.post("/policies/assign")
+def assign_signature(body: AssignIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    """Give named people a signature, as a rule above the department rules.
+
+    Each signature and audience has one assignment rule listing its people. Assigning someone
+    takes them out of any other assignment for an overlapping audience, so exactly one applies;
+    an assignment rule left with nobody is removed (a rule with no people would match everyone).
+    """
+    emails = list(dict.fromkeys(e.strip().lower() for e in body.emails if e.strip()))
+    known = set(db.scalars(select(Employee.email).where(Employee.email.in_(emails), Employee.active)))
+    unknown = [e for e in emails if e not in known]
+    if unknown:
+        raise HTTPException(422, f"Not an active SignGuard user: {', '.join(unknown[:5])}")
+    template = (db.get(Template, body.template_id) or _404()) if body.template_id else None
+
+    overlapping = lambda rt: rt == body.recipient_type or "any" in (rt, body.recipient_type)  # noqa: E731
+    removed_from: list[str] = []
+    for p in list(db.scalars(select(SignaturePolicy).where(SignaturePolicy.assignment))):
+        if not overlapping(p.recipient_type) or (template and p.template_id == template.id and p.recipient_type == body.recipient_type):
+            continue
+        current = _people(p.people)
+        left = [e for e in current if e not in emails]
+        if len(left) == len(current):
+            continue
+        removed_from.append(p.name)
+        if left:
+            p.people = ", ".join(left)
+        else:
+            audit.record(db, user.email, "policy.deleted", "policy", p.id, name=p.name, reason="assignment emptied")
+            db.delete(p)
+
+    rule = None
+    if template:
+        rule = db.scalar(select(SignaturePolicy).where(
+            SignaturePolicy.assignment, SignaturePolicy.template_id == template.id,
+            SignaturePolicy.recipient_type == body.recipient_type))
+        if rule is None:
+            top = db.scalar(select(func.min(SignaturePolicy.priority)))
+            rule = SignaturePolicy(
+                name=f"Assigned: {template.name} ({AUDIENCE[body.recipient_type]})"[:200],
+                priority=(top - 1) if top is not None else 0, recipient_type=body.recipient_type,
+                message_type="any", template_id=template.id, enabled=True, people="", assignment=True)
+            db.add(rule)
+            db.flush()
+        rule.people = ", ".join(dict.fromkeys(_people(rule.people) + emails))
+        rule.enabled = True
+    audit.record(db, user.email, "policy.assigned" if template else "policy.unassigned", "template",
+                 template.id if template else "", people=emails, audience=body.recipient_type, removed_from=removed_from)
+    db.commit()
+    return {
+        "rule": policy_out(db, rule) if rule else None,
+        "removed_from": removed_from,
+        # Rules skip a signature that isn't live yet, so nobody gets it until it's approved.
+        "live": bool(template and template.live_version_id) if template else None,
+    }
 
 
 class PolicyOrder(BaseModel):

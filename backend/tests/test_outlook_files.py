@@ -22,6 +22,8 @@ def test_manifest_points_at_this_deployment(client):
     assert f"{settings.base_url}/addin/commands.html" in xml
     assert f"{settings.base_url}/addin/launchevent.js" in xml
     assert "<AppDomain>http://localhost:8000</AppDomain>" in xml or "<AppDomain>https://" in xml
+    # Events used: OnMessageRecipientsChanged (1.11), OnMessageSend (1.12), OnMessageFromChanged (1.13).
+    assert '<bt:Sets DefaultMinVersion="1.13">' in xml
 
 
 def test_event_script_is_one_file_with_msal_and_origin(client, tmp_path):

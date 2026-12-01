@@ -1,7 +1,7 @@
 """Database tables. All timestamps are naive UTC (see utcnow)."""
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -88,6 +88,9 @@ class SignaturePolicy(Base):
     # Optional schedule (UTC). Outside it the rule is skipped.
     starts_at: Mapped[datetime | None] = mapped_column(DateTime)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Created by "Assign" (a signature for named people). Kept separate so a new assignment
+    # can take people out of their previous one.
+    assignment: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
 
 class Delegation(Base):

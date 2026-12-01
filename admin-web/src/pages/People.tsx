@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, fmt, type Employee, type SignatureResult } from "../api";
 import { Badge, Drawer, ErrorNote, Page, SignaturePreview, useLoad } from "../ui";
+import { assign, AUDIENCE_TEXT, type AssignPolicy, type Audience } from "./Assign";
 
 const ROLE_TEXT: Record<string, string> = { admin: "Administrator", dept_admin: "Department admin", auditor: "Auditor", employee: "Employee" };
 
@@ -111,6 +112,7 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
   const [external, setExternal] = useState<SignatureResult | null>(null);
   const [internal, setInternal] = useState<SignatureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const colleague = everyone.find((e) => e.email !== person.email)?.email ?? person.email;
     setExternal(null); setInternal(null); setError(null);
@@ -118,7 +120,7 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
     Promise.all([test(["someone@customer.example"]), test([colleague])])
       .then(([x, i]) => { setExternal(x); setInternal(i); })
       .catch((e: Error) => setError(e.message));
-  }, [person, everyone]);
+  }, [person, everyone, refresh]);
 
   const field = (label: string, value: string, missing?: boolean, key?: string) => (
     <div><dt>{label}</dt><dd>{value || <span className={missing ? "missing" : "sub"}>{missing ? "Missing: left out of the signature" : "–"}</span>}
@@ -166,9 +168,48 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
             : "To change them, update the person in Microsoft 365 or Google Workspace and sync."}</p>
         </>
       )}
+      {canEdit && <AssignPanel person={person} onChanged={() => setRefresh((n) => n + 1)} />}
       {sig("To people outside the company", external)}
       {sig("To colleagues", internal)}
       <p className="hint"><Link to="/rules?tab=tester">Open the rules tester</Link> to try other recipients or delegated mailboxes.</p>
     </Drawer>
+  );
+}
+
+/** Pick a signature for this person directly (an "Assign" rule), or leave it to the rules. */
+function AssignPanel({ person, onChanged }: { person: Employee; onChanged: () => void }) {
+  const templates = useLoad(() => api<{ id: number; name: string; live_version: number | null }[]>("/templates"));
+  const policies = useLoad(() => api<AssignPolicy[]>("/policies"));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ good: boolean; text: string } | null>(null);
+  const me = person.email.toLowerCase();
+  const current = (a: Audience) => (policies.data ?? []).find((p) => p.assignment && p.recipient_type === a
+    && p.people.split(",").map((x) => x.trim().toLowerCase()).includes(me))?.template_id ?? 0;
+  const change = async (a: Audience, templateId: number) => {
+    setBusy(true); setMsg(null);
+    try {
+      await assign([me], templateId || null, a);
+      const t = templates.data?.find((x) => x.id === templateId);
+      setMsg({ good: true, text: t ? `${person.name} now gets “${t.name}” for ${AUDIENCE_TEXT[a].toLowerCase()}.${t.live_version ? "" : " It isn't live yet, so it applies once approved."}`
+        : `${person.name} is back on the ordinary rules for ${AUDIENCE_TEXT[a].toLowerCase()}.` });
+      policies.reload(); onChanged();
+    } catch (e) { setMsg({ good: false, text: (e as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="section">
+      <h3 style={{ margin: "0 0 8px" }}>Assign a signature</h3>
+      <div className="assign-grid">
+        {(["external", "internal"] as Audience[]).map((a) => (
+          <label key={a} className="field">{AUDIENCE_TEXT[a]}
+            <select value={current(a)} disabled={busy || !templates.data || !policies.data} onChange={(e) => change(a, Number(e.target.value))}>
+              <option value={0}>Decided by the rules</option>
+              {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.live_version ? "" : " (not live)"}</option>)}
+            </select>
+          </label>
+        ))}
+      </div>
+      {msg && <div className={`note ${msg.good ? "good" : "bad"}`}>{msg.text}</div>}
+    </div>
   );
 }

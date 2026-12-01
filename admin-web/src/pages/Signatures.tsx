@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
 import { Badge, ErrorNote, Page, ScoreBadge, SignatureThumb, StateBadge, useLoad } from "../ui";
+import AssignDialog from "./Assign";
 
 export interface TemplateRow {
   id: number;
@@ -12,7 +13,7 @@ export interface TemplateRow {
   integrity: boolean | null;
   latest: { id: number; number: number; status: string; html: string; created_by: string; created_at: string; design: Design | null } | null;
 }
-interface Policy { id: number; name: string; template_id: number; enabled: boolean; priority: number }
+interface Policy { id: number; name: string; template_id: number; enabled: boolean; priority: number; recipient_type: string; people: string; assignment?: boolean }
 interface Score { template_id: number; score: number; grade: string }
 
 type Filter = "all" | "live" | "draft" | "pending";
@@ -27,7 +28,11 @@ export default function Signatures({ me }: { me: Employee }) {
   const [view, setView] = useState<"large" | "compact">("large");
   const [params, setParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [assigning, setAssigning] = useState<TemplateRow | null>(null);
+  const employees = useLoad(() => api<Employee[]>("/employees").catch(() => [] as Employee[]));
   const canEdit = me.role === "admin" || me.role === "dept_admin";
+  const canAssign = me.role === "admin";
   const creating = params.get("new");
   const navigate = useNavigate();
 
@@ -78,6 +83,7 @@ export default function Signatures({ me }: { me: Employee }) {
       actions={canEdit && <button onClick={() => setParams({ new: "layout" })}>New signature</button>}
     >
       <ErrorNote error={templates.error ?? error} />
+      {notice && <div className="note good">{notice}</div>}
       {pending > 0 && filter !== "pending" && (
         <div className="note warn">{pending} signature change{pending > 1 ? "s are" : " is"} waiting for approval. <button className="link-button" onClick={() => setFilter("pending")}>Show</button></div>
       )}
@@ -132,6 +138,7 @@ export default function Signatures({ me }: { me: Employee }) {
                 </div>
                 <div className="sig-row-actions">
                   <Link to={`/signatures/${t.id}`} className="btn secondary small">{canEdit ? "Edit" : "View"}</Link>
+                  {canAssign && <button className="ghost small" aria-label={`Assign ${t.name}`} onClick={() => { setNotice(null); setAssigning(t); }}>Assign</button>}
                   {canEdit && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={() => duplicate(t)}>Duplicate</button>}
                   <Link to={`/rules?template=${t.id}`} className="btn ghost small" aria-label={`Rules using ${t.name}`}>Rules</Link>
                 </div>
@@ -159,6 +166,12 @@ export default function Signatures({ me }: { me: Employee }) {
             })}
           </tbody>
         </table>
+      )}
+
+      {assigning && (
+        <AssignDialog template={assigning} people={employees.data ?? []} policies={policies.data ?? []}
+          onClose={() => setAssigning(null)}
+          onDone={(m) => { setAssigning(null); setNotice(m); policies.reload(); }} />
       )}
 
       {creating && canEdit && (

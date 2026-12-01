@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { api, fmt, type Delegation, type Employee } from "../api";
-import { ErrorNote, Page, StateBadge, useLoad } from "../ui";
+import { api, fmt, fmtDate, type Delegation, type Employee } from "../api";
+import { ErrorNote, Page, StateBadge, breakable, useConfirm, useLoad } from "../ui";
 
 function localInput(d: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -9,13 +9,15 @@ function localInput(d: Date) {
 
 const EXCHANGE_TEXT: Record<string, string> = {
   not_granted: "Not granted",
-  simulated: "Granted (simulated in dev)",
+  // SignGuard records the approval; nothing runs in Exchange until workers/apply-delegation.ps1 does.
+  simulated: "Not applied in Exchange yet",
   granted: "Granted in Exchange",
   removed: "Removed",
 };
 
 export default function Delegations({ me }: { me: Employee }) {
   const list = useLoad(() => api<Delegation[]>("/delegations"));
+  const [ask, confirmDialog] = useConfirm();
   const people = useLoad(() => api<{ email: string; name: string }[]>("/dev/users"));
   const now = new Date();
   const [form, setForm] = useState({
@@ -76,16 +78,16 @@ export default function Delegations({ me }: { me: Employee }) {
         <label>Ends (max 90 days)<input type="datetime-local" value={form.ends_at} onChange={(e) => setForm({ ...form, ends_at: e.target.value })} /></label>
         <div className="row span"><button onClick={request} disabled={!form.owner_email || form.reason.trim().length < 3}>Send request</button></div>
       </div>
-      <div className="card flush table-wrap"><table>
+      <div className="card flush table-wrap"><table className="addr-table">
         <thead><tr><th>Who sends</th><th>For whom</th><th>Reason</th><th>When</th><th>Status</th><th>Exchange</th><th /></tr></thead>
         <tbody>
           {list.data?.length === 0 && <tr><td colSpan={7} className="empty">No delegations yet.</td></tr>}
           {list.data?.map((d) => (
             <tr key={d.id}>
-              <td><strong>{d.delegate_name}</strong><div className="sub">{d.delegate_email}</div></td>
-              <td><strong>{d.owner_name}</strong><div className="sub">{d.owner_email}</div></td>
-              <td>{d.reason}<div className="sub">requested by {d.requested_by}{d.decided_by ? `, decided by ${d.decided_by}` : ""}</div></td>
-              <td className="nowrap">{fmt(d.starts_at)}<div className="sub">until {fmt(d.ends_at)}</div></td>
+              <td><strong>{d.delegate_name}</strong><div className="sub">{breakable(d.delegate_email)}</div></td>
+              <td><strong>{d.owner_name}</strong><div className="sub">{breakable(d.owner_email)}</div></td>
+              <td>{d.reason}<div className="sub">requested by {breakable(d.requested_by)}{d.decided_by ? <>, decided by {breakable(d.decided_by)}</> : ""}</div></td>
+              <td className="nowrap" title={`${fmt(d.starts_at)} until ${fmt(d.ends_at)}`}>{fmtDate(d.starts_at)}<div className="sub">until {fmtDate(d.ends_at)}</div></td>
               <td><StateBadge state={d.state} /></td>
               <td className="sub">{EXCHANGE_TEXT[d.exchange_state] ?? d.exchange_state}</td>
               <td className="nowrap">
@@ -96,13 +98,17 @@ export default function Delegations({ me }: { me: Employee }) {
                   </>
                 )}
                 {canRevoke(d) && !canDecide(d) && (
-                  <button className="link-button danger" onClick={() => act(() => api(`/delegations/${d.id}/revoke`, { body: {} }), "Revoked.")}>Revoke</button>
+                  <button className="link-button danger" onClick={async () => {
+                    if (await ask({ title: `Revoke ${d.delegate_name || d.delegate_email}'s access?`, detail: `They stop sending for ${d.owner_name || d.owner_email} and the "on behalf of" line goes. This can't be undone; a new request is needed.`, confirm: "Revoke", danger: true }))
+                      act(() => api(`/delegations/${d.id}/revoke`, { body: {} }), "Revoked.");
+                  }}>Revoke</button>
                 )}
               </td>
             </tr>
           ))}
         </tbody>
       </table></div>
+      {confirmDialog}
     </Page>
   );
 }
