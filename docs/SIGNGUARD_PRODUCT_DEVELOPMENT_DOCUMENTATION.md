@@ -3,9 +3,9 @@
 Living record of what SignGuard does, what was added or changed, how each part was tested and what is still open.
 Update it with every change: add the feature, the tests you actually ran and their real results.
 
-- Last updated: 30 Nov 2026
+- Last updated: 1 Dec 2026
 - Repository: `mareddyspace/Digital_signature`
-- Last pushed commit: `700910d` (details editor). Everything in section 4 is committed and pushed.
+- Last pushed commit: `bc2d53f` (docs). Sections 4.16–4.19 are on the development PC, not yet committed.
 
 **Status words used in this document**
 
@@ -283,6 +283,49 @@ Three tiles at the top: New signature (hidden for auditors), Rules, Test a signa
 
 **Files.** `backend/migrations/versions/0005_local_details.py`, `backend/app/models.py`, `backend/app/directory.py`, `backend/app/routers/admin.py`, `admin-web/src/api.ts`, `admin-web/src/pages/People.tsx`. **Tests:** `test_admin_fills_in_missing_details_and_sync_keeps_them`, `test_admin_can_clear_a_value_they_filled_in`; browser (6.7).
 
+### 4.16 Outlook add-in manifest: requirement set 1.13 (30 Nov 2026)
+
+**Why.** The manifest declared Mailbox 1.10 but uses events that need newer versions: recipients changed (1.11), send (1.12) and From changed (1.13). Microsoft's guidance is to declare the lowest version that supports the events used, and its sensitivity-label sample declares 1.13 for the same events. The legacy rule said `FormType="Edit"` next to a reading form. Microsoft's set-signature sample pairs the reading form with `FormType="Read"`, and modern Outlook ignores this legacy part anyway.
+
+**What changed.** `VersionOverrides` → `bt:Sets DefaultMinVersion="1.13"`, and the legacy rule now uses `FormType="Read"`. **File:** `outlook-addin/manifest.xml`. **Tests:** `test_manifest_points_at_this_deployment` checks 1.13; the XML parses. **Not run yet:** Microsoft's validator (`npm run validate`, needs internet), and admin deployment in the tenant.
+
+### 4.17 Assign a signature to people (30 Nov 2026)
+
+**Why.** The only way to give someone a signature was writing a rule, and a hand-made rule could sit below a catch-all and never apply. The local "Kiran audit test" rule is below "Everyone to outside" for exactly this reason.
+
+**How it works.**
+- `POST /api/policies/assign` (admins) takes `{emails, template_id | null, recipient_type}`. Each signature and audience has one assignment rule, "Assigned: <signature> (<audience>)", listing its people.
+- A new assignment rule is placed above every other rule.
+- Assigning someone removes them from any other assignment for an overlapping audience. An assignment rule left with nobody is deleted, because a rule with no people would match everyone.
+- `template_id: null` hands the people back to the ordinary rules.
+- Unknown or inactive people are refused (422).
+- A signature that isn't live is allowed, but rules skip it until it's approved, and the UI says so.
+- Audited as `policy.assigned` / `policy.unassigned`, with the rules people were moved from.
+- Migration `0006_assignment_rules` adds `signature_policies.assignment` (false for all existing rules).
+
+**UI.** An "Assign" button on each signature (admins) opens a dialog with an audience choice and a people picker. Each person's panel has an "Assign a signature" choice for outside emails and for colleagues, including "Decided by the rules". The Rules list marks these rules "Assigned".
+
+**Files.** `backend/migrations/versions/0006_assignment_rules.py`, `backend/app/models.py`, `backend/app/routers/admin.py`, `admin-web/src/pages/Assign.tsx` (new), `admin-web/src/pages/Signatures.tsx`, `admin-web/src/pages/People.tsx`, `admin-web/src/pages/Rules.tsx` (`PeoplePicker` exported, badge), `admin-web/src/styles.css`. **Tests:** `test_assign_signature_to_people`; browser (6.8).
+
+### 4.18 Fixes from the interaction sweep (1 Dec 2026)
+
+- **Delegations.** Approving never changes Exchange: the server records `exchange_state = "simulated"` everywhere, and `workers/apply-delegation.ps1` does the real change. The page said "Granted (simulated in dev)", which was wrong on the live site. It now says "Approved in SignGuard; not yet applied in Exchange".
+- **Confirmations.** Revoke (Delegations) and Remove (Mailbox access) now ask first, like the other destructive actions.
+- **Audit filters.** New groups: "People details" (`employee.`), "Sign-in and roles" (`auth.`), "Emails sent" (`email.`). "Rules" is renamed "Rules and assignments". Assignment events are `policy.*`, so they no longer appear under "Signature warnings".
+- **Submit shows its blockers before the click.** The editor uses the preview's `problems` and, when the brand kit enforces compliance, the score and check errors. Submit is disabled with the reason, and a note lists what to fix.
+
+**Files.** `admin-web/src/pages/Delegations.tsx`, `Permissions.tsx`, `AuditLog.tsx`, `SignatureEditor.tsx`, `backend/app/routers/admin.py` (action names).
+
+### 4.19 Layout: wide tables and readable audit details (1 Dec 2026)
+
+A scan of every page at 1366 px found three tables wider than the page: Mailbox access (Decision buttons hidden behind a scrollbar), Delegations and Audit log.
+- Dates in Mailbox access and Delegations show without the time (the full time is in the tooltip). This uses the new `fmtDate` in `api.ts`.
+- Email addresses break before the "@" (`breakable` in `ui.tsx`, tables with class `addr-table`).
+- Long action names in the Audit log may wrap, and the Mailbox access actions wrap (`.row-actions`).
+- Audit details printed objects as "[object Object]". They now read as lists, "old → new" pairs or `key: value`.
+
+All pages were rescanned: none is wider than its container at 1366 px. The People-details audit filter shows "phone: (empty) → +91 80 4000 3003". **Files:** `admin-web/src/api.ts`, `ui.tsx`, `pages/Permissions.tsx`, `pages/Delegations.tsx`, `pages/AuditLog.tsx`, `styles.css`.
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:
@@ -316,6 +359,9 @@ npm run build
 | 30 Nov | Frontend vitest and production build | Development PC | **17 passed**; build succeeded (one chunk over 500 kB: existing warning) |
 | 30 Nov | Backend pytest after Step 6 (90 expected) | Development PC | Not reported in chat |
 | 29 Nov | Outlook manifest validator (`npm run validate`) | Development PC | **Not run yet** (needs internet; Claude's environment can't reach the service) |
+| 1 Dec | Backend pytest after migration 0006, assignment and audit rename | Development PC | **91 passed** |
+| 1 Dec | TypeScript check after 4.16–4.19 | Development PC folder | Passed |
+| 1 Dec | Frontend vitest and production build | Development PC | **17 passed**; build succeeded (existing >500 kB chunk warning) |
 
 ### 6.2 App tests: rule conditions (28 Nov 2026, dev mode, PC backend after migration 0003)
 
@@ -379,6 +425,29 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 - Sara (employee) got 403. Overriding the directory job title got 409. Arjun (department admin) saw no edit link.
 - The phone was cleared again through the form. Both changes are in the audit log with old and new values.
 
+### 6.8 App tests: assignment and interaction sweep (30 Nov – 1 Dec 2026, dev mode, migration 0006)
+
+**Assignment.** "Finance external" was assigned to Sara Khan for outside emails through the dialog. The note confirmed it, "Used by" listed "Assigned: Finance external (people outside)", and the rules tester gave her that signature through that rule. In her People panel the choice showed "Finance external". Choosing "Decided by the rules" removed the rule, and her previews returned to "Full external via Everyone to outside".
+
+**Sweep** (every action was undone afterwards unless it creates history by design):
+
+| Page | Tested | Result |
+|---|---|---|
+| Campaigns | Create "QA banner" → served in David's signature → edit headline → delete via confirm | Works |
+| Disclaimers | Create from the "Data protection" preset → served in signature → edit → delete via confirm | Works (see the incident below) |
+| Delegations | Request Meera→Kiran; self-approval 403; Kiran approves; signature says on behalf of Kiran; revoke | Works; revoke had no confirm → fixed (4.18) |
+| Mailbox access | "Make time-limited" (request #3, then rejected as Rahul) | Works; Remove had no confirm → fixed. Remove is covered by `test_flows` |
+| Brand kit | Turn on "require logo" and "enforce", save, then restore | Works; restored exactly |
+| Signature editor | Submit of "Audit test signature" with enforcement on | Blocked: missing `{{email}}`, logo required. With enforcement off it can be submitted. (An earlier chat message wrongly said it could never be submitted.) |
+| Integrations | Google deploy disabled with an explanation; Microsoft 365 "Create export" → 8/8 Exported; "Download export" JSON with 8 signatures | Works |
+| My signature | Copy signature → one HTML clipboard item, "✓ Copied" | Works |
+| Outlook simulator | Internal recipient → "Short internal" via "Everyone to colleagues" | Works |
+| Public verification | Right recipient → verified; wrong recipient → "Code issued to someone else"; fake code → warning; loosely typed code accepted | Works |
+| Rules | Switch off/on, move up/down, duplicate (opens a pre-filled copy), tester, coverage | Works (moving renumbers priorities to 10…50; order unchanged) |
+| Other | Ctrl+K "audit" → Audit log; Run jobs now; an automation switch off/on; Analytics 7/30/90 days and table; Audit CSV export | Works; no failed API calls |
+
+**Incident.** During the Disclaimers test, a script deleted the seeded "External confidentiality" disclaimer instead of the QA one. It was re-created through the API with the same name, text, priority (50), audience (external) and state (on), and confirmed in signatures again. Its ID changed from 1 to 3, and the audit log keeps both events.
+
 ## 7. Known limitations
 
 - Signature links (verification page, banner click counting) point to `localhost` until SignGuard is hosted on a public HTTPS address.
@@ -388,3 +457,5 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 - Rule dates are compared in UTC. The editor shows and accepts local time and converts.
 - "Two admins" approval can't work with one admin. The app now warns about it, but a second admin (or "One admin") is needed.
 - There is no "delete signature" in the app.
+- Delegation approvals and Mailbox access removals are recorded in SignGuard only. Exchange changes need `workers/apply-delegation.ps1` (or a future worker with Exchange.ManageAsApp and a certificate).
+- Directory sync runs only when an admin starts it. Exclaimer and CodeTwo sync on a schedule.

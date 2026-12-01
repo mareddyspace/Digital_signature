@@ -1,6 +1,6 @@
 # SignGuard handover (read this first in a new chat)
 
-Last updated: 30 Nov 2026. Last code commit: `700910d` (pushed). Audit report of 29 Nov: section 9.
+Last updated: 1 Dec 2026. Last pushed commit: `bc2d53f`; assignment, manifest 1.13 and sweep fixes are on the PC (see the development documentation, 4.16–4.18). Audit report of 29 Nov: section 9.
 
 In a new chat, connect the folder `C:\Users\Gayathri\OneDrive\Desktop\signature` and say:
 "Read CLAUDE.md and docs/HANDOVER.md, then continue with the next step."
@@ -81,7 +81,7 @@ cd ...\signature\admin-web; npx tsc --noEmit -p .;  npm test;  npm run build
 Outlook add-in locally: `cd ...\signature\outlook-addin; npm install; npm start` (https://localhost:3000).
 Online, the add-in manifest is https://signguard-7qwx.onrender.com/addin/manifest.xml.
 
-Database changes are Alembic migrations in `backend/migrations/versions/` (now 0001–0005). The server
+Database changes are Alembic migrations in `backend/migrations/versions/` (now 0001–0006). The server
 refuses to start until `python -m app.migrate` has been run.
 
 ## 5. Done (all committed)
@@ -109,6 +109,9 @@ refuses to start until `python -m app.migrate` has been run.
 | Outlook add-in keeps the user's own signature and explains when no rule matches | Syntax check; mocked Outlook run. **Not yet run in real Outlook** |
 | Simpler Home: 3 action tiles, Needs attention, Rollout (Step 5) | Browser at 3 widths (29 Nov) |
 | Details editor: admins fill in missing job title, phone, mobile; directory wins; kept through sync; audited; migration 0005 (Step 6) | 2 tests; browser (30 Nov) |
+| Assign a signature to people (from a signature or a person), above department rules; migration 0006 | 1 test; browser (30 Nov) |
+| Manifest declares Mailbox 1.13 (events need 1.11–1.13) | Test; **validator not run** |
+| Sweep fixes: honest delegation label, confirms on Revoke/Remove, audit filters, Submit blockers shown before click | Browser (1 Dec) |
 
 Latest automated results (PC): 88 backend tests passed on 29 Nov (before Step 6; Step 6 adds 2);
 frontend vitest 17 passed and production build succeeded on 30 Nov; type check passes.
