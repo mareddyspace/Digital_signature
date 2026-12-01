@@ -287,7 +287,7 @@ Three tiles at the top: New signature (hidden for auditors), Rules, Test a signa
 
 **Why.** The manifest declared Mailbox 1.10 but uses events that need newer versions: recipients changed (1.11), send (1.12) and From changed (1.13). Microsoft's guidance is to declare the lowest version that supports the events used, and its sensitivity-label sample declares 1.13 for the same events. The legacy rule said `FormType="Edit"` next to a reading form. Microsoft's set-signature sample pairs the reading form with `FormType="Read"`, and modern Outlook ignores this legacy part anyway.
 
-**What changed.** `VersionOverrides` → `bt:Sets DefaultMinVersion="1.13"`, and the legacy rule now uses `FormType="Read"`. **File:** `outlook-addin/manifest.xml`. **Tests:** `test_manifest_points_at_this_deployment` checks 1.13; the XML parses. **Not run yet:** Microsoft's validator (`npm run validate`, needs internet), and admin deployment in the tenant.
+**What changed.** `VersionOverrides` → `bt:Sets DefaultMinVersion="1.13"`, and the legacy rule now uses `FormType="Read"`. **File:** `outlook-addin/manifest.xml`. **Tests:** `test_manifest_points_at_this_deployment` checks 1.13; the XML parses. Microsoft's validator: **"The manifest is valid."** (1 Dec, local `manifest.xml`; the live copy at `/addin/manifest.xml` is the same file with the Render address substituted). **Not run yet:** admin deployment in the tenant.
 
 ### 4.17 Assign a signature to people (30 Nov 2026)
 
@@ -358,7 +358,7 @@ npm run build
 | 29 Nov | Backend pytest (incl. Phase A tests) | Development PC | **88 passed** |
 | 30 Nov | Frontend vitest and production build | Development PC | **17 passed**; build succeeded (one chunk over 500 kB: existing warning) |
 | 30 Nov | Backend pytest after Step 6 (90 expected) | Development PC | Not reported in chat |
-| 29 Nov | Outlook manifest validator (`npm run validate`) | Development PC | **Not run yet** (needs internet; Claude's environment can't reach the service) |
+| 1 Dec | Outlook manifest validator (`npm run validate`, Microsoft's service) | Development PC | **"The manifest is valid."** Schema, launch events, send modes and the minimum requirement for VersionOverrides all passed |
 | 1 Dec | Backend pytest after migration 0006, assignment and audit rename | Development PC | **91 passed** |
 | 1 Dec | TypeScript check after 4.16–4.19 | Development PC folder | Passed |
 | 1 Dec | Frontend vitest and production build | Development PC | **17 passed**; build succeeded (existing >500 kB chunk warning) |

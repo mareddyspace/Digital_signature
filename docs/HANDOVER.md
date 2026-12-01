@@ -110,7 +110,7 @@ refuses to start until `python -m app.migrate` has been run.
 | Simpler Home: 3 action tiles, Needs attention, Rollout (Step 5) | Browser at 3 widths (29 Nov) |
 | Details editor: admins fill in missing job title, phone, mobile; directory wins; kept through sync; audited; migration 0005 (Step 6) | 2 tests; browser (30 Nov) |
 | Assign a signature to people (from a signature or a person), above department rules; migration 0006 | 1 test; browser (30 Nov) |
-| Manifest declares Mailbox 1.13 (events need 1.11–1.13) | Test; **validator not run** |
+| Manifest declares Mailbox 1.13 (events need 1.11–1.13) | Test; Microsoft validator: "The manifest is valid." (1 Dec) |
 | Sweep fixes: honest delegation label, confirms on Revoke/Remove, audit filters, Submit blockers shown before click | Browser (1 Dec) |
 
 Latest automated results (PC): 88 backend tests passed on 29 Nov (before Step 6; Step 6 adds 2);
