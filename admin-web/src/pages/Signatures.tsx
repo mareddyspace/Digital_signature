@@ -127,7 +127,7 @@ export default function Signatures({ me }: { me: Employee }) {
                         <Link key={r.id} to={`/rules?edit=${r.id}`} className={`rule-chip ${r.enabled ? "" : "off"}`}>{r.name}</Link>
                       )) : <span className="sub">No rule sends this signature</span>}
                     </dd></div>
-                    <div><dt>Editor</dt><dd>{t.latest?.design ? "Designer" : "HTML"}</dd></div>
+                    <div><dt>Editor</dt><dd>{t.latest?.design ? "Designer" : "Older HTML (preview only)"}</dd></div>
                     <div><dt>Last change</dt><dd>{t.latest ? <>{t.latest.created_by} · {fmt(t.latest.created_at)}</> : "–"}</dd></div>
                     <div><dt>Checks</dt><dd>
                       {sc ? <ScoreBadge score={sc.score} grade={sc.grade} /> : <span className="sub">{t.live_version ? "–" : "Scored once live"}</span>}
@@ -139,7 +139,7 @@ export default function Signatures({ me }: { me: Employee }) {
                 <div className="sig-row-actions">
                   <Link to={`/signatures/${t.id}`} className="btn secondary small">{canEdit ? "Edit" : "View"}</Link>
                   {canAssign && <button className="ghost small" aria-label={`Assign ${t.name}`} onClick={() => { setNotice(null); setAssigning(t); }}>Assign</button>}
-                  {canEdit && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={() => duplicate(t)}>Duplicate</button>}
+                  {canEdit && t.latest?.design && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={() => duplicate(t)}>Duplicate</button>}
                   <Link to={`/rules?template=${t.id}`} className="btn ghost small" aria-label={`Rules using ${t.name}`}>Rules</Link>
                 </div>
               </article>
@@ -155,12 +155,12 @@ export default function Signatures({ me }: { me: Employee }) {
               const sc = scoreOf(t.id);
               return (
                 <tr key={t.id} className="clickable" onClick={() => navigate(`/signatures/${t.id}`)}>
-                  <td><strong>{t.name}</strong><div className="sub">{t.latest?.design ? "Designer" : "HTML"}</div></td>
+                  <td><strong>{t.name}</strong><div className="sub">{t.latest?.design ? "Designer" : "Older HTML (preview only)"}</div></td>
                   <td><Status t={t} /></td>
                   <td>{(usedBy[t.id] ?? []).length || <span className="sub">None</span>}</td>
                   <td>{sc ? <ScoreBadge score={sc.score} grade={sc.grade} /> : "–"}</td>
                   <td className="sub">{t.latest ? fmt(t.latest.created_at) : "–"}</td>
-                  <td className="actions">{canEdit && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={(e) => { e.stopPropagation(); duplicate(t); }}>Duplicate</button>}</td>
+                  <td className="actions">{canEdit && t.latest?.design && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={(e) => { e.stopPropagation(); duplicate(t); }}>Duplicate</button>}</td>
                 </tr>
               );
             })}
@@ -192,7 +192,7 @@ function Status({ t }: { t: TemplateRow }) {
   );
 }
 
-type Start = "layout" | "ai" | "copy" | "html";
+type Start = "layout" | "ai" | "copy";
 
 function NewSignature({ me, start, templates, onClose, onCreated }: {
   me: Employee; start: Start; templates: TemplateRow[]; onClose: () => void; onCreated: (id: number) => void;
@@ -205,7 +205,9 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
   const [variants, setVariants] = useState<(AiVariant & { preview?: string })[]>([]);
   const [pickedAi, setPickedAi] = useState(0);
   const [engine, setEngine] = useState("");
-  const [copyFrom, setCopyFrom] = useState<number>(templates[0]?.id ?? 0);
+  // Only designer signatures can be copied: a copy of an older HTML one couldn't be edited.
+  const copyable = templates.filter((t) => t.latest?.design);
+  const [copyFrom, setCopyFrom] = useState<number>(copyable[0]?.id ?? 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -249,11 +251,9 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
       } else if (mode === "ai") {
         const v = variants[pickedAi];
         body = { name, html: v.html, design: v.design, description: `Created from: ${prompt.slice(0, 200)}` };
-      } else if (mode === "copy") {
-        const t = templates.find((x) => x.id === copyFrom)!;
-        body = { name, html: (t.latest?.html ?? t.live_html)!, design: t.latest?.design ?? undefined, description: t.description };
       } else {
-        body = { name, html: '<table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#1d2733;">\n<tr><td><b>{{name}}</b></td></tr>\n<tr><td>{{job_title}} | {{company}}</td></tr>\n<tr><td><a href="mailto:{{email}}">{{email}}</a></td></tr>\n</table>' };
+        const t = copyable.find((x) => x.id === copyFrom)!;
+        body = { name, html: (t.latest?.html ?? t.live_html)!, design: t.latest?.design ?? undefined, description: t.description };
       }
       const t = await api<TemplateRow>("/templates", { body });
       onCreated(t.id);
@@ -263,7 +263,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     }
   };
 
-  const ready = name.trim() && (mode === "layout" ? starters.length > 0 : mode === "ai" ? variants.length > 0 : mode === "copy" ? !!copyFrom : true);
+  const ready = name.trim() && (mode === "layout" ? starters.length > 0 : mode === "ai" ? variants.length > 0 : !!copyFrom);
 
   return (
     <>
@@ -273,7 +273,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
         <div className="drawer-body">
           <label className="field">Name<input autoFocus value={name} placeholder="e.g. Sales external" onChange={(e) => setName(e.target.value)} /></label>
           <div className="tabs" style={{ marginTop: 16 }} role="tablist">
-            {([["layout", "Start from a layout"], ["ai", "Describe it (AI)"], ["copy", "Copy a signature"], ["html", "Write HTML"]] as [Start, string][]).map(([k, label]) => (
+            {([["layout", "Start from a layout"], ["ai", "Describe it (AI)"], ...(copyable.length ? [["copy", "Copy a signature"]] : [])] as [Start, string][]).map(([k, label]) => (
               <button key={k} role="tab" aria-selected={mode === k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>{label}</button>
             ))}
           </div>
@@ -309,11 +309,10 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
           {mode === "copy" && (
             <label className="field">Signature to copy
               <select value={copyFrom} onChange={(e) => setCopyFrom(Number(e.target.value))}>
-                {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {copyable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </label>
           )}
-          {mode === "html" && <p className="sub">Starts a minimal table-based template in the HTML editor. You can convert it to a designer layout later.</p>}
         </div>
         <div className="drawer-foot">
           <button className="secondary" onClick={onClose}>Cancel</button>

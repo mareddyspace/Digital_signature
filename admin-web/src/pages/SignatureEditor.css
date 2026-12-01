@@ -118,3 +118,12 @@
 .emoji-pick button span { font-size: 22px; line-height: 1; }
 .emoji-pick button small { font-size: 12px; color: var(--quiet); font-weight: 500; }
 .emoji-pick button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--accent-soft, #eef4fd); }
+
+/* Conditional elements say when they appear; the reason a button is disabled is visible (1 Dec 2026) */
+.cv-when { display: inline-block; margin: 2px 0 4px; padding: 1px 6px; font: 600 10.5px/16px var(--font); color: #7a5300; background: #fdf3e1; border-radius: 3px; }
+.se-hint { font-size: 12px; color: var(--quiet); white-space: nowrap; }
+/* Guides off: the canvas shows the design as recipients see it */
+.cv-wrap.no-guides .cv-el, .cv-wrap.no-guides .cv-el.rule { border-color: transparent; }
+.cv-wrap.no-guides .cv-when, .cv-wrap.no-guides .cv-tag, .cv-wrap.no-guides .cv-empty { display: none !important; }
+.cv-wrap.no-guides .cv-el.sel { border-color: var(--accent); border-style: solid; }
+.se-guides { font-size: 13px; margin: 0 8px; white-space: nowrap; }

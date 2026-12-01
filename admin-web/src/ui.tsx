@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "./api";
 
 /** Load data from the API; reload() refetches. */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
@@ -253,4 +254,81 @@ export function useConfirm(): [(o: ConfirmOptions) => Promise<boolean>, ReactNod
 export function breakable(email: string): ReactNode {
   const i = email.indexOf("@");
   return i < 0 ? email : <>{email.slice(0, i)}<wbr />{email.slice(i)}</>;
+}
+
+/** Upload a PNG, JPEG or GIF to SignGuard; calls onUploaded with its public address (/img/...). */
+export function ImageUpload({ onUploaded, disabled }: { onUploaded: (url: string) => void; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pick = async (file: File) => {
+    setBusy(true); setError(null);
+    try {
+      if (file.size > 512 * 1024) throw new Error("Images must be 512 KB or smaller");
+      const data = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
+        r.onerror = () => reject(new Error("The file couldn't be read"));
+        r.readAsDataURL(file);
+      });
+      const a = await api<{ url: string }>("/assets", { body: { filename: file.name, data_base64: data } });
+      onUploaded(a.url);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="image-upload">
+      <label className={`file-button small ${disabled || busy ? "disabled" : ""}`}>
+        {busy ? "Uploading…" : "Upload image"}
+        <input type="file" accept="image/png,image/jpeg,image/gif" disabled={disabled || busy}
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pick(f); }} />
+      </label>
+      {error && <span className="field-error">{error}</span>}
+    </span>
+  );
+}
+
+type SortValue = string | number | null | undefined;
+
+/** Sortable table columns: click a header to sort, click again to reverse. Headers carry aria-sort. */
+export function useSort<T>(rows: T[], getters: Record<string, (r: T) => SortValue>, initial: { key: string; dir: "asc" | "desc" }) {
+  const [sort, setSort] = useState(initial);
+  const get = getters[sort.key];
+  const sorted = get ? [...rows].sort((a, b) => {
+    const x = get(a) ?? "", y = get(b) ?? "";
+    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" });
+    return sort.dir === "asc" ? c : -c;
+  }) : rows;
+  const th = (key: string, label: string, className?: string) => (
+    <th className={className} aria-sort={sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" className="th-sort" onClick={() => setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }))}>
+        {label}<span aria-hidden="true" className="th-arrow">{sort.key === key ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}</span>
+      </button>
+    </th>
+  );
+  return { sorted, th };
+}
+
+/** Text filter over the given fields of each row (case-insensitive, every word must match). */
+export function matches(query: string, ...fields: (string | null | undefined)[]): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fields.filter(Boolean).join(" ").toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/** A search box with the "x of y" count, for list pages. */
+export function ListSearch({ value, onChange, placeholder, shown, total, children }: {
+  value: string; onChange: (v: string) => void; placeholder: string; shown: number; total: number; children?: ReactNode;
+}) {
+  return (
+    <div className="toolbar">
+      <input className="search" type="search" placeholder={placeholder} aria-label={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+      {children}
+      <span className="spacer" />
+      <span className="sub nowrap" aria-live="polite">{shown === total ? `${total}` : `${shown} of ${total}`}</span>
+    </div>
+  );
 }

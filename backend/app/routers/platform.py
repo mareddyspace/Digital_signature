@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import ai, audit, automation, compliance, designer, extras, integrity, verification
 from ..auth import ADMIN, ADMIN_OR_DEPT, CAN_READ_AUDIT, require_role
+from ..config import settings
 from ..db import get_db
 from ..models import (
     AuditEvent,
@@ -119,6 +120,8 @@ def put_brand(body: BrandIn, db: Session = Depends(get_db), user: Employee = Dep
 class DesignIn(BaseModel):
     design: dict
     employee_email: str | None = None
+    # Also return editor_html: the same signature with each block marked, for the editor's canvas.
+    editor: bool = False
 
 
 @router.post("/designer/compile")
@@ -128,7 +131,10 @@ def compile_design(body: DesignIn, db: Session = Depends(get_db), _: Employee = 
     except designer.DesignError as exc:
         raise HTTPException(422, str(exc)) from exc
     brand = extras.brand_dict(extras.get_brand(db))
-    return {"html": html, "compliance": compliance.check(html, brand)}
+    out = {"html": html, "compliance": compliance.check(html, brand)}
+    if body.editor:
+        out["editor_html"] = designer.compile_design(body.design, marks=True)
+    return out
 
 
 @router.get("/designer/starters")
@@ -205,7 +211,8 @@ class CampaignIn(BaseModel):
     @classmethod
     def _urls(cls, v: str, info) -> str:
         v = _check_url(v, info.field_name)
-        if info.field_name == "image_url" and v.lower().startswith("http://"):
+        # SignGuard's own uploads count as safe even on a local http:// address.
+        if info.field_name == "image_url" and v.lower().startswith("http://") and not v.startswith(f"{settings.base_url}/img/"):
             raise ValueError("Banner images must use https://")
         return v
 

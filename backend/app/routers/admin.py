@@ -20,6 +20,7 @@ from ..models import (
     Employee,
     Campaign,
     MailboxPermission,
+    Setting,
     SignatureEvent,
     SignaturePolicy,
     Template,
@@ -59,15 +60,16 @@ class DetailsIn(BaseModel):
     mobile: str | None = Field(default=None, max_length=50)
 
 
-@router.put("/employees/{employee_id}/details")
-def edit_details(employee_id: int, body: DetailsIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
-    """Fill in a phone, mobile or job title the directory leaves empty. Nothing changes in the directory."""
-    e = db.get(Employee, employee_id) or _404()
+def _apply_details(db: Session, e: Employee, body: DetailsIn, actor: str, allowed: tuple[str, ...]) -> dict:
+    """Set the SignGuard values for the given fields. A field the directory fills is refused (409);
+    a field outside `allowed` is refused (403). Audited; nothing changes in the directory."""
     changes = {}
     for f in directory.LOCAL_FIELDS:
         value = getattr(body, f)
         if value is None:
             continue
+        if f not in allowed:
+            raise HTTPException(403, f"You can't change the {f.replace('_', ' ')} here")
         value = " ".join(value.split())
         current = getattr(e, f)
         if current and not _shows_local(e, f):
@@ -77,9 +79,61 @@ def edit_details(employee_id: int, body: DetailsIn, db: Session = Depends(get_db
         if value != current:
             changes[f] = {"old": current, "new": value}
     if changes:
-        audit.record(db, user.email, "employee.details_edited", "employee", e.id, email=e.email, changes=changes)
+        audit.record(db, actor, "employee.details_edited", "employee", e.id, email=e.email, changes=changes,
+                     self_service=actor == e.email)
     db.commit()
     return employee_out(e)
+
+
+@router.put("/employees/{employee_id}/details")
+def edit_details(employee_id: int, body: DetailsIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    """Fill in a phone, mobile or job title the directory leaves empty. Nothing changes in the directory."""
+    e = db.get(Employee, employee_id) or _404()
+    return _apply_details(db, e, body, user.email, directory.LOCAL_FIELDS)
+
+
+# ---------- employee self-service ----------
+
+SELF_SERVICE_FIELDS = ("phone", "mobile")  # job title stays with admins and the directory
+
+
+def _self_service_fields(db: Session) -> list[str]:
+    row = db.get(Setting, "self_service.fields")
+    chosen = json.loads(row.value) if row and row.value else []
+    return [f for f in SELF_SERVICE_FIELDS if f in chosen]
+
+
+class SelfServiceIn(BaseModel):
+    fields: list[Literal["phone", "mobile"]] = Field(default_factory=list, max_length=2)
+
+
+@router.get("/settings/self-service")
+def get_self_service(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    return {"fields": _self_service_fields(db), "available": list(SELF_SERVICE_FIELDS)}
+
+
+@router.put("/settings/self-service")
+def put_self_service(body: SelfServiceIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    fields = [f for f in SELF_SERVICE_FIELDS if f in body.fields]
+    row = db.get(Setting, "self_service.fields") or Setting(key="self_service.fields")
+    row.value, row.updated_by, row.updated_at = json.dumps(fields), user.email, utcnow()
+    db.merge(row)
+    audit.record(db, user.email, "settings.self_service_changed", "setting", "self_service.fields", fields=fields)
+    db.commit()
+    return {"fields": fields, "available": list(SELF_SERVICE_FIELDS)}
+
+
+@router.get("/me/details")
+def my_details(db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    allowed = _self_service_fields(db)
+    return {**employee_out(user), "editable": allowed,
+            "from_directory": [f for f in directory.LOCAL_FIELDS if getattr(user, f) and not _shows_local(user, f)]}
+
+
+@router.put("/me/details")
+def edit_my_details(body: DetailsIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Employees fill in the fields an admin opened for self-service, while the directory has no value."""
+    return _apply_details(db, user, body, user.email, tuple(_self_service_fields(db)))
 
 
 @router.get("/me")

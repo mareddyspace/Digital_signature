@@ -5,7 +5,7 @@ Update it with every change: add the feature, the tests you actually ran and the
 
 - Last updated: 1 Dec 2026
 - Repository: `mareddyspace/Digital_signature`
-- Last pushed commit: `bc2d53f` (docs). Sections 4.16–4.19 are on the development PC, not yet committed.
+- Last pushed commit: `bc2d53f` (docs). Sections 4.20–4.24 are on the development PC, not yet committed.
 
 **Status words used in this document**
 
@@ -326,6 +326,75 @@ A scan of every page at 1366 px found three tables wider than the page: Mailbox 
 
 All pages were rescanned: none is wider than its container at 1366 px. The People-details audit filter shows "phone: (empty) → +91 80 4000 3003". **Files:** `admin-web/src/api.ts`, `ui.tsx`, `pages/Permissions.tsx`, `pages/Delegations.tsx`, `pages/AuditLog.tsx`, `styles.css`.
 
+### 4.20 Outlook add-in: survives a sleeping server (1 Dec 2026)
+
+**Why.** The free Render service sleeps after 15 minutes. Waking takes about 50 seconds, so the first email of the day could get "SignGuard couldn't add your signature".
+
+**What changed.**
+- `sgPost` retries a network error or a 5xx response up to twice, after 8 s and 15 s (about 25 s in all). It shows "SignGuard is starting up; your signature will be added in a moment." before retrying.
+- The first request, for the sign-in settings (`/auth/config`), retries the same way.
+- Sign-in and permission errors (401/403) are never retried.
+- The notice is cleared once the signature is in.
+- The task pane's Refresh retries too, with a status line.
+- The code stays within ECMAScript 2016, as Microsoft requires for classic Outlook's event runtime (no async/await).
+
+**Files.** `outlook-addin/src/launchevent.js`, `outlook-addin/src/taskpane.js`. **Tests:** `node --check`; a mocked-Outlook run of four cases (results in 6.9). Not run in real Outlook.
+
+### 4.21 Automatic directory sync (1 Dec 2026)
+
+A new Automation switch, "Sync people from the directory every 6 hours" (off by default). When on, the every-minute job runs `directory.sync` once 6 hours have passed since the last attempt.
+- The attempt time is saved whatever the result, so a broken connection is retried at the next interval, not every minute.
+- Sync's protections still apply: an empty directory is never applied, and a mass deactivation is held back.
+- A failure is audited as `automation.directory_sync_failed`.
+- On the free Render plan the job doesn't run while the service sleeps.
+
+**Files.** `backend/app/automation.py`. **Test:** `test_automatic_directory_sync_runs_when_due_and_records_failures`.
+
+### 4.22 Logo and image upload (1 Dec 2026)
+
+**Why.** The logo and banner images had to be pasted as URLs from somewhere else.
+
+**How it works.**
+- `POST /api/assets` (admins) takes `{filename, data_base64}`. Only PNG, JPEG and GIF are accepted, detected from the file's bytes; SVG is refused because it can carry script. The limit is 512 KB, and the same image twice reuses the first address.
+- Images are stored in the database (migration `0007_assets`) and served without sign-in at `/img/<id>.<ext>`, because email apps must load them. Responses use a one-year immutable cache and `nosniff`.
+- The Brand kit's logo and a banner's image get an "Upload image" button that fills in the address.
+- Banner images still need https, except SignGuard's own `/img/` addresses (local testing uses http).
+- Audited as `asset.uploaded`.
+
+**Files.** `backend/migrations/versions/0007_assets.py`, `backend/app/models.py` (`Asset`), `backend/app/routers/assets.py` (new), `backend/app/main.py`, `backend/app/routers/platform.py`, `admin-web/src/ui.tsx` (`ImageUpload`), `pages/BrandKit.tsx`, `pages/Campaigns.tsx`, `styles.css`. **Test:** `test_image_upload_is_served_publicly_and_checked`.
+
+### 4.23 Employee self-service details (1 Dec 2026)
+
+**Why.** Exclaimer lets employees fill in safe personal fields themselves; SignGuard needed an admin for every gap.
+
+**How it works.**
+- Admins choose which fields are open on Automation & approvals → Employee self-service (phone and mobile; off by default). This uses `GET/PUT /api/settings/self-service`.
+- Job title can't be opened: it's an identity field kept with admins and the directory.
+- Employees see "Your details" on My signature (`GET/PUT /api/me/details`) and can fill in an open field only while the directory has no value. A directory field is refused with 409, and a field that isn't open with 403.
+- It uses the same storage and rule as the admin details editor (4.15), so directory sync keeps the value and the directory wins once it has one.
+- Audited as `employee.details_edited` with `self_service: true`. New audit filters: "Other settings" and "Images".
+
+**Files.** `backend/app/routers/admin.py` (`_apply_details` shared with the admin editor), `admin-web/src/pages/MyTrust.tsx`, `pages/Automation.tsx`, `pages/AuditLog.tsx`. **Test:** `test_employee_self_service_details`.
+
+### 4.24 Signature editor: designer only, clearer states (1 Dec 2026)
+
+**Why.** The owner decided SignGuard doesn't need an HTML editor. Exclaimer works the same way: signatures are created and edited in its designer only, and their HTML can't be edited. A review of the editor also found three unclear spots.
+
+**What changed.**
+- **No HTML editing.** "Write HTML" is removed from New signature, and the HTML tab from the editor. The editor's "switch to HTML" path is gone.
+- **Older HTML signatures** (Full external, Finance external, Short internal and a local test one) keep working and stay live, unchanged. They open in a read-only "Preview" view with "rebuild it in the designer".
+- "Copy a signature" and "Duplicate" are offered only for designer signatures, because a copy of an HTML one couldn't be edited. The list labels HTML ones "Older HTML (preview only)".
+- The API is unchanged.
+- **Conditional elements say when they appear:** "Only when sending on behalf of someone" (delegation) and "Only on email to people outside" (verification).
+- **A disabled Submit says why:** "No changes to submit", "Unsaved changes" or "Fix the checks first".
+- **The one-admin warning** only shows when there's a draft to submit or your own change is waiting.
+- **"Guides" switch** (an idea from CodeTwo's option to turn off section borders): hides outlines, tags and empty-slot labels, to show the design as recipients see it.
+- "Delete element" in the Properties pane and dragging an element off the canvas already existed, the same as Exclaimer.
+
+**Submit investigation.** Submitting "Audit test signature" through the button worked (Pending, "Submitted. Another admin must approve it…"), then Withdraw returned it to draft. Submit is only greyed out when there's no saved draft or there are unsaved changes; both reasons now show.
+
+**Files.** `admin-web/src/pages/SignatureEditor.tsx`, `SignatureEditor.css`, `Signatures.tsx`. **Tests:** type check; browser at 1366 px and tablet (New signature tabs, older HTML view, designer tabs, Guides on/off, hint text, conditional tags).
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:
@@ -450,6 +519,17 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 
 **Incident.** During the Disclaimers test, a script deleted the seeded "External confidentiality" disclaimer instead of the QA one. It was re-created through the API with the same name, text, priority (50), audience (external) and state (on), and confirmed in signatures again. Its ID changed from 1 to 3, and the audit log keeps both events.
 
+### 6.9 Mocked-Outlook run of the add-in's retries (1 Dec 2026)
+
+The real `launchevent.js` was run in Node with Office.js and `fetch` simulated (waits shortened):
+
+| Case | Requests | What the user sees | Result |
+|---|---|---|---|
+| Server waking (two network errors, then fine) | 4 | "starting up" twice, then cleared; own signature off; SignGuard signature in | Signature inserted |
+| Signature API answers 502 twice | 4 | Same | Signature inserted |
+| 401 (sign-in refused) | 2 | "SignGuard couldn't add your signature…" at once | No retry |
+| Server never answers | 3 | "starting up" twice, then the error message | Gives up after 3 tries |
+
 ## 7. Known limitations
 
 - Signature links (verification page, banner click counting) point to `localhost` until SignGuard is hosted on a public HTTPS address.
@@ -460,4 +540,4 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 - "Two admins" approval can't work with one admin. The app now warns about it, but a second admin (or "One admin") is needed.
 - There is no "delete signature" in the app.
 - Delegation approvals and Mailbox access removals are recorded in SignGuard only. Exchange changes need `workers/apply-delegation.ps1` (or a future worker with Exchange.ManageAsApp and a certificate).
-- Directory sync runs only when an admin starts it. Exclaimer and CodeTwo sync on a schedule.
+- Automatic directory sync (4.21) only runs while the server is awake; on the free Render plan it sleeps after 15 minutes.

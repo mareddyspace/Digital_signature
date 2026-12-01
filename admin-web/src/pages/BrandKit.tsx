@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, fmt, type Brand, type Employee } from "../api";
-import { ErrorNote, Page, ScoreBadge, Toggle, useAction, useLoad } from "../ui";
+import { ErrorNote, ImageUpload, Page, ScoreBadge, Toggle, useAction, useLoad } from "../ui";
 
 type Report = { template_id: number; name: string; version: number; score: number; grade: string; issues: { severity: string; message: string }[] };
 
@@ -57,6 +57,7 @@ export default function BrandKit({ me }: { me: Employee }) {
               {text("company_name", "Company name")}
               {text("website", "Website", "https://www.example.com")}
               {text("logo_url", "Logo URL (https, PNG or JPG)", "https://cdn.example.com/logo.png")}
+              {isAdmin && <div className="field-actions"><ImageUpload onUploaded={(url) => set("logo_url", url)} /><span className="sub">or upload one; SignGuard hosts it for email</span></div>}
               {text("logo_width", "Logo width (px)", "", "number")}
               <label className="field span">Office address
                 <input value={form.address} disabled={!isAdmin} onChange={(e) => set("address", e.target.value)} />

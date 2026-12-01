@@ -8,12 +8,13 @@ Switches live in the settings table so admins can change them without a restart.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, compliance, extras, integrity
+from . import audit, compliance, directory, extras, integrity
 from .models import (
     Campaign,
     Employee,
@@ -29,7 +30,11 @@ SWITCHES: dict[str, tuple[bool, str]] = {
     "auto_department_policies": (False, "Create a disabled starter policy when a new department appears in the directory"),
     "block_tampered_templates": (True, "Never use a template whose integrity seal is broken (always on)"),
     "auto_deploy_on_approval": (False, "Push signatures to Google Workspace when a template version is approved"),
+    "auto_directory_sync": (False, "Sync people from the directory every 6 hours, so profile changes reach signatures"),
 }
+
+# How often the automatic directory sync runs, when switched on.
+DIRECTORY_SYNC_EVERY = timedelta(hours=6)
 
 
 def get_switch(db: Session, key: str) -> bool:
@@ -250,8 +255,36 @@ def create_department_policy(db: Session, dept: str, actor: str, enabled: bool =
     return p
 
 
+def _sync_directory_if_due(db: Session, now: datetime) -> bool:
+    """Run directory.sync when the switch is on and the last attempt is older than the interval.
+
+    The attempt time is saved whatever happens, so a broken connection is retried at the next
+    interval, not every minute. Sync's own protections still apply (an empty directory is never
+    applied, a mass deactivation is held back); a failure is written to the audit log.
+    """
+    if not get_switch(db, "auto_directory_sync"):
+        return False
+    row = db.get(Setting, "auto.last_directory_sync")
+    if row is not None and row.value and now - datetime.fromisoformat(row.value) < DIRECTORY_SYNC_EVERY:
+        return False
+    if row is None:
+        row = Setting(key="auto.last_directory_sync")
+        db.add(row)
+    row.value = now.isoformat()
+    row.updated_by, row.updated_at = "system", now
+    db.commit()
+    try:
+        directory.sync(db, actor="automation")
+        return True
+    except Exception as e:  # noqa: BLE001 - any failure is recorded and retried next interval
+        db.rollback()
+        audit.record(db, "system", "automation.directory_sync_failed", "directory", "", reason=str(e)[:300])
+        db.commit()
+        return False
+
+
 def run_scheduled(db: Session) -> dict:
-    done = {"campaigns_ended": 0, "policies_created": 0}
+    done = {"campaigns_ended": 0, "policies_created": 0, "directory_synced": 0}
     now = utcnow()
     if get_switch(db, "auto_end_campaigns"):
         for c in db.scalars(select(Campaign).where(Campaign.enabled, Campaign.ends_at.is_not(None))):
@@ -277,4 +310,5 @@ def run_scheduled(db: Session) -> dict:
         known_row.value = json.dumps(sorted(current))
     if any(done.values()) or db.new or db.dirty:
         db.commit()
+    done["directory_synced"] = int(_sync_directory_if_due(db, now))
     return done

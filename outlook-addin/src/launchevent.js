@@ -27,9 +27,13 @@ var sgMsalPromise = null;
 /** {mode: "dev"} or {mode: "entra", tenant_id, client_id, scopes}, from the backend (public IDs only). */
 function sgConfig() {
   if (!sgConfigPromise) {
+    // A sleeping or unreachable server is worth retrying (sgPost does); anything else is not.
     sgConfigPromise = fetch(SIGNGUARD_API + "/auth/config").then(function (res) {
+      if (res.status >= 500) throw { sgRetry: true, message: "SignGuard sign-in settings unavailable (" + res.status + ")" };
       if (!res.ok) throw new Error("SignGuard sign-in settings unavailable (" + res.status + ")");
       return res.json();
+    }, function (err) {
+      throw { sgRetry: true, message: (err && err.message) || "network error" };
     });
     sgConfigPromise.catch(function () { sgConfigPromise = null; });
   }
@@ -90,12 +94,30 @@ function sgHeaders(interactive) {
   });
 }
 
-function sgPost(path, body, interactive) {
+function sgWait(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+/**
+ * POST to the SignGuard API. A server that is waking up (a free host sleeps when idle) or briefly
+ * unreachable answers with a network error or 5xx: try again after a pause, up to `retries` times,
+ * calling onRetry first so the user can be told. Sign-in and permission errors are never retried.
+ */
+function sgPost(path, body, interactive, retries, onRetry) {
+  var left = typeof retries === "number" ? retries : 0;
   return sgHeaders(interactive).then(function (headers) {
-    return fetch(SIGNGUARD_API + path, { method: "POST", headers: headers, body: JSON.stringify(body) });
-  }).then(function (res) {
-    if (!res.ok) throw new Error("SignGuard API " + res.status);
-    return res.json();
+    return fetch(SIGNGUARD_API + path, { method: "POST", headers: headers, body: JSON.stringify(body) })
+      .then(function (res) {
+        if (res.status >= 500) throw { sgRetry: true, message: "SignGuard API " + res.status };
+        if (!res.ok) throw new Error("SignGuard API " + res.status);
+        return res.json();
+      }, function (err) {
+        throw { sgRetry: true, message: (err && err.message) || "network error" };
+      });
+  }).catch(function (err) {
+    if (!err || !err.sgRetry || left <= 0) throw (err && err.sgRetry ? new Error(err.message) : err);
+    if (onRetry) onRetry();
+    return sgWait(left > 1 ? 8000 : 15000).then(function () { return sgPost(path, body, interactive, left - 1, onRetry); });
   });
 }
 
@@ -160,6 +182,11 @@ function sgNotify(item, text, isError) {
   }).catch(function () {});
 }
 
+function sgClearNotice(item) {
+  if (!item.notificationMessages) return Promise.resolve();
+  return sgAsync(function (cb) { item.notificationMessages.removeAsync("signguard", cb); }).catch(function () {});
+}
+
 /** Everything the API needs about the open message. */
 function sgRequest(item) {
   return Promise.all([sgRecipients(item), sgFromAddress(item), sgSessionGet(item, "sgCode"), sgComposeType(item)])
@@ -185,6 +212,7 @@ function sgInsert(item, sig) {
   var steps = [sgSessionSet(item, "sgCode", sig.verification_code)];
   if (sig.html) {
     if (sig.warnings && sig.warnings.length) steps.push(sgNotify(item, sig.warnings[0], false));
+    else steps.push(sgClearNotice(item));  // e.g. an earlier "SignGuard is starting up" message
     // Only now that SignGuard has a signature is the user's own Outlook signature switched off.
     steps.push(sgDisableClientSignature(item).then(function () {
       return sgAsync(function (cb) {
@@ -202,7 +230,12 @@ function sgInsert(item, sig) {
 function sgApplySignature(event) {
   var item = Office.context.mailbox.item;
   sgRequest(item)
-    .then(function (body) { return sgPost("/addin/signature", body, false); })
+    // Up to 3 attempts over about 25 seconds: enough for the server to wake up.
+    .then(function (body) {
+      return sgPost("/addin/signature", body, false, 2, function () {
+        sgNotify(item, "SignGuard is starting up; your signature will be added in a moment.", false);
+      });
+    })
     .then(function (sig) { return sgInsert(item, sig); })
     .catch(function (err) {
       console.error("SignGuard: could not set the signature", err);

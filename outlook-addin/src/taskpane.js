@@ -9,7 +9,9 @@ function refresh() {
   show("status", "Checking…");
   sgRequest(item)
     // The pane may show a Microsoft sign-in pop-up if Outlook can't sign in silently.
-    .then(function (body) { return sgPost("/addin/signature", body, true); })
+    .then(function (body) {
+      return sgPost("/addin/signature", body, true, 2, function () { show("status", "SignGuard is starting up. Trying again…"); });
+    })
     .then(function (sig) {
       show("template", sig.template_name || "No signature");
       show("reason", sig.reason);

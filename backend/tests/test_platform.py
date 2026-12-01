@@ -289,3 +289,56 @@ def test_simulator_previews_do_not_count_as_outlook_use(client):
     assert client.get("/api/analytics", headers=ADMIN).json()["totals"]["signatures"] == before["signatures"] + 1
     # Anything else is refused.
     assert client.post("/api/addin/signature", headers=LENA, json={"client": "script"}).status_code == 422
+
+
+def test_image_upload_is_served_publicly_and_checked(client):
+    import base64
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    body = {"filename": "logo.png", "data_base64": base64.b64encode(png).decode()}
+    assert client.post("/api/assets", headers=SARA, json=body).status_code == 403  # admins only
+    r = client.post("/api/assets", headers=ADMIN, json=body)
+    assert r.status_code == 200, r.text
+    a = r.json()
+    assert a["content_type"] == "image/png" and a["url"].endswith(f"/img/{a['id']}.png")
+    # The same bytes again reuse the first address.
+    assert client.post("/api/assets", headers=ADMIN, json=body).json()["id"] == a["id"]
+
+    # Public: no sign-in, right type, long cache, no sniffing.
+    img = client.get(f"/img/{a['id']}.png")
+    assert img.status_code == 200 and img.content == png
+    assert img.headers["content-type"] == "image/png" and "immutable" in img.headers["cache-control"]
+    assert img.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/img/doesnotexist.png").status_code == 404
+
+    # Only real PNG/JPEG/GIF bytes; SVG (script) and oversized files are refused.
+    svg = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").decode()
+    assert client.post("/api/assets", headers=ADMIN, json={"filename": "x.png", "data_base64": svg}).status_code == 422
+    big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * (512 * 1024)).decode()
+    assert client.post("/api/assets", headers=ADMIN, json={"filename": "big.png", "data_base64": big}).status_code == 422
+
+    # An uploaded image works as the brand logo and as a banner image, even on a local http:// address.
+    brand = client.get("/api/brand", headers=ADMIN).json()
+    keep = brand["logo_url"]
+    put = {k: v for k, v in brand.items() if k not in ("updated_by", "updated_at", "fonts")}
+    try:
+        assert client.put("/api/brand", headers=ADMIN, json={**put, "logo_url": a["url"]}).status_code == 200
+        c = client.post("/api/campaigns", headers=ADMIN, json={"name": "Upload banner", "headline": "Hi",
+                        "link_url": "https://example.com", "image_url": a["url"]})
+        assert c.status_code == 200, c.text
+        assert client.delete(f"/api/campaigns/{c.json()['id']}", headers=ADMIN).json()["ok"]
+    finally:
+        client.put("/api/brand", headers=ADMIN, json={**put, "logo_url": keep})
+
+
+def test_editor_marks_change_nothing_else(client):
+    """The canvas shows the real signature: editor HTML minus its marks is exactly the saved HTML."""
+    for kind in ("corporate", "split", "minimal"):
+        d = designer.starter(kind, {})
+        d["blocks"].append({"id": "bx", "type": "button", "props": {}})  # no link: renders nothing
+        plain = designer.compile_design(d)
+        marked = designer.compile_design(d, marks=True)
+        assert marked.count("data-sg-block=") == len(d["blocks"])
+        assert 'data-sg-block="bx"' in marked
+        assert designer.strip_editor_marks(marked).replace("\n", "") == plain.replace("\n", "")
+    r = client.post("/api/designer/compile", headers=ADMIN, json={"design": designer.starter("corporate", {}), "editor": True}).json()
+    assert "data-sg-block" not in r["html"] and 'data-sg-block="b1"' in r["editor_html"]

@@ -243,19 +243,33 @@ def render_block(b: dict, s: dict) -> str:
     return ""
 
 
-def _rows(blocks: list[dict], s: dict) -> str:
+# Editor mode only: each block's rows sit in one marked row so the canvas can find, select and
+# drag the block. Never stored, published or sent; strip_editor_marks() gives back the normal HTML.
+EDITOR_OPEN = re.compile(r'<tr data-sg-block="[^"]*" data-sg-type="\w+"><td><table cellpadding="0" cellspacing="0" border="0" width="100%">')
+EDITOR_CLOSE = "</table></td></tr><!--/sg-block-->"
+
+
+def strip_editor_marks(editor_html: str) -> str:
+    return EDITOR_OPEN.sub("", editor_html).replace(EDITOR_CLOSE, "")
+
+
+def _rows(blocks: list[dict], s: dict, marks: bool = False) -> str:
     out = []
     for b in blocks:
         r = render_block(b, s)
         if r.startswith("<!--sg:"):
             # Markers sit in their own row so the inserted banner/disclaimer gets full width.
-            out.append(f"<tr><td>{r}</td></tr>")
-        elif r:
+            r = f"<tr><td>{r}</td></tr>"
+        if marks:
+            # Kept even when empty, so the editor can show "hidden in email" for it.
+            r = (f'<tr data-sg-block="{esc(b["id"])}" data-sg-type="{b["type"]}"><td>'
+                 f'<table cellpadding="0" cellspacing="0" border="0" width="100%">{r}{EDITOR_CLOSE}')
+        if r:
             out.append(r)
     return "\n".join(out)
 
 
-def compile_design(design: Any) -> str:
+def compile_design(design: Any, marks: bool = False) -> str:
     d = normalize(design)
     s, blocks = d["settings"], d["blocks"]
     base = (f'font-family:{s["font"]};font-size:{s["font_size"]}px;line-height:1.45;'
@@ -267,13 +281,13 @@ def compile_design(design: Any) -> str:
         tail = [b for b in blocks if b["type"] in ("banner", "disclaimer")]
         border = f'border-right:2px solid {s["accent"]};' if s["divider"] and left else ""
         left_html = (f'<td valign="top" style="padding:0 16px 0 0;{border}">'
-                     f'<table cellpadding="0" cellspacing="0" border="0">{_rows(left, s)}</table></td>') if left else ""
+                     f'<table cellpadding="0" cellspacing="0" border="0">{_rows(left, s, marks)}</table></td>') if left else ""
         right_html = (f'<td valign="top" style="padding:0 0 0 {16 if left else 0}px;">'
-                      f'<table cellpadding="0" cellspacing="0" border="0">{_rows(right, s)}</table></td>')
+                      f'<table cellpadding="0" cellspacing="0" border="0">{_rows(right, s, marks)}</table></td>')
         body = f"<tr><td><table cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>{left_html}{right_html}</tr></table></td></tr>"
-        tail_html = _rows(tail, s)
+        tail_html = _rows(tail, s, marks)
         return f"{table}\n{body}\n{tail_html}\n</table>" if tail_html else f"{table}\n{body}\n</table>"
-    return f"{table}\n{_rows(blocks, s)}\n</table>"
+    return f"{table}\n{_rows(blocks, s, marks)}\n</table>"
 
 
 # ---------- starter layouts used by the designer and the AI generator ----------

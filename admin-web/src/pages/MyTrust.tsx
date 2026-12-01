@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, fmt, type Delegation, type Permission } from "../api";
+import { api, fmt, type Delegation, type Employee, type Permission } from "../api";
 import { Badge, ErrorNote, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, useLoad } from "../ui";
 
 interface MyTrustData {
@@ -13,13 +13,14 @@ interface MyTrustData {
 }
 
 export default function MyTrust() {
-  const { data, error } = useLoad(() => api<MyTrustData>("/me/trust"));
+  const { data, error, reload } = useLoad(() => api<MyTrustData>("/me/trust"));
   return (
     <Page title="My signature" intro="Your signature, and everyone who can send email as you.">
       <ErrorNote error={error} />
       {data && (
         <>
           <InstallInOutlook html={data.signature_for_mail_apps} />
+          <MyDetails onSaved={reload} />
           <h2 className="section">Who can send as me</h2>
           {data.who_can_send_as_me.length === 0 ? (
             <div className="empty">Nobody else has access to your mailbox.</div>
@@ -138,6 +139,48 @@ function InstallInOutlook({ html }: { html: string }) {
       </div>
       <ol className="install-steps">{STEPS[app].steps.map((s) => <li key={s}>{s}</li>)}</ol>
       <p className="sub">This copy has no per-email verification code; that needs the SignGuard Outlook add-in.</p>
+    </div>
+  );
+}
+
+type Details = Employee & { editable: string[]; from_directory: string[] };
+const FIELD_TEXT: Record<string, string> = { job_title: "Job title", phone: "Phone", mobile: "Mobile" };
+
+/** The person's own signature details; fields an admin opened for self-service can be filled in here. */
+function MyDetails({ onSaved }: { onSaved: () => void }) {
+  const d = useLoad(() => api<Details>("/me/details"));
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ good: boolean; text: string } | null>(null);
+  if (!d.data) return null;
+  const me = d.data;
+  const canEdit = (f: string) => me.editable.includes(f) && !me.from_directory.includes(f);
+  const value = (f: string) => form[f] ?? String(me[f as keyof Employee] ?? "");
+  const changed = me.editable.filter((f) => canEdit(f) && form[f] !== undefined && form[f] !== String(me[f as keyof Employee] ?? ""));
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await api(`/me/details`, { method: "PUT", body: Object.fromEntries(changed.map((f) => [f, form[f]])) });
+      setForm({}); setMsg({ good: true, text: "Saved. Your signature uses it from your next email." });
+      d.reload(); onSaved();
+    } catch (e) { setMsg({ good: false, text: (e as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="card section">
+      <h2 style={{ margin: 0 }}>Your details</h2>
+      <p className="sub" style={{ marginTop: 4 }}>What your signature shows. Most of it comes from your company directory{me.editable.length ? "; where the directory has nothing, you can fill in the fields below." : "."}</p>
+      <div className="form-grid">
+        {(["job_title", "phone", "mobile"] as const).map((f) => (
+          <label key={f} className="field">{FIELD_TEXT[f]}
+            <input value={value(f)} disabled={!canEdit(f) || busy} maxLength={f === "job_title" ? 200 : 50}
+              onChange={(e) => setForm((x) => ({ ...x, [f]: e.target.value }))} placeholder={canEdit(f) ? "Not set" : ""} />
+            <small className="sub">{me.from_directory.includes(f) ? "From your company directory" : canEdit(f) ? "You can fill this in" : "Ask your admin"}</small>
+          </label>
+        ))}
+      </div>
+      {me.editable.length > 0 && <div className="row tight" style={{ marginTop: 12 }}><button onClick={save} disabled={busy || changed.length === 0}>{busy ? "Saving…" : "Save details"}</button></div>}
+      {msg && <div className={`note ${msg.good ? "good" : "bad"}`}>{msg.text}</div>}
     </div>
   );
 }

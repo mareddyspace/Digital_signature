@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmt, type Campaign, type Employee } from "../api";
-import { Badge, Drawer, ErrorNote, FitPreview, Page, Toggle, fromLocalInput, toLocalInput, useAction, useConfirm, useLoad } from "../ui";
+import { Badge, Drawer, ErrorNote, FitPreview, ImageUpload, Page, Toggle, fromLocalInput, toLocalInput, useAction, useConfirm, useLoad } from "../ui";
 
 type Form = Omit<Campaign, "id" | "impressions" | "clicks" | "ctr" | "state" | "preview_html"> & { id?: number };
 
@@ -63,6 +63,7 @@ export default function Campaigns({ me }: { me: Employee }) {
               <label className="field">Background<input type="color" value={form.background} onChange={(e) => set("background", e.target.value)} /></label>
               <label className="field">Text colour<input type="color" value={form.text_color} onChange={(e) => set("text_color", e.target.value)} /></label>
               <label className="field span">Image URL (optional, replaces the text banner)<input value={form.image_url} placeholder="https://" onChange={(e) => set("image_url", e.target.value)} /></label>
+              <div className="field-actions span"><ImageUpload onUploaded={(url) => set("image_url", url)} /><span className="sub">or upload a PNG, JPEG or GIF (up to 512 KB)</span></div>
               {form.image_url && <label className="field span">Image alt text<input value={form.alt_text} onChange={(e) => set("alt_text", e.target.value)} /></label>}
               <label className="field">Departments (blank = all)<input value={form.departments} placeholder="Sales, Marketing" onChange={(e) => set("departments", e.target.value)} /></label>
               <label className="field">Recipients

@@ -19,6 +19,7 @@ const MODE_TITLE: Record<string, string> = { two_admins: "Two admins", one_admin
 export default function Automation({ me }: { me: Employee }) {
   const state = useLoad(() => api<State>("/automation"));
   const approval = useLoad(() => api<Approval>("/settings/approval"));
+  const selfService = useLoad(() => api<{ fields: string[]; available: string[] }>("/settings/self-service"));
   const [pendingMode, setPendingMode] = useState<string | null>(null);
   const saveMode = (k: string) => run(() => api("/settings/approval", { method: "PUT", body: { mode: k } }).then(() => { setPendingMode(null); return approval.reload(); }), "Approval setting saved.");
   const { run, busy, Notes } = useAction(() => state.reload());
@@ -98,6 +99,16 @@ export default function Automation({ me }: { me: Employee }) {
               </div>
             ))}
             <p className="sub">Pushing to Google Workspace on approval needs a connected service account (see Integrations).</p>
+          </div>
+          <div className="card">
+            <h2>Employee self-service</h2>
+            <p className="sub" style={{ marginTop: 4 }}>Fields people may fill in themselves on My signature, only while the directory has no value. Job title stays with admins and the directory.</p>
+            {selfService.data?.available.map((f) => (
+              <div key={f} className="switch-row">
+                <Toggle label={f === "phone" ? "Phone" : "Mobile"} checked={selfService.data!.fields.includes(f)} disabled={!isAdmin || busy}
+                  onChange={(v) => run(() => api("/settings/self-service", { method: "PUT", body: { fields: v ? [...selfService.data!.fields, f] : selfService.data!.fields.filter((x) => x !== f) } }).then(() => selfService.reload()), "Saved.")} />
+              </div>
+            ))}
           </div>
           <div className="card">
             <h2>Always on</h2>

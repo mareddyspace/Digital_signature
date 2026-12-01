@@ -4,7 +4,7 @@ import pytest
 from app import directory
 from app.db import SessionLocal
 from app.models import Employee
-from conftest import ADMIN, SARA
+from conftest import ADMIN, SARA, as_user
 
 
 def person(oid, email, name="Test Person", **extra):
@@ -150,3 +150,64 @@ def test_admin_can_clear_a_value_they_filled_in(client, directory_of):
     client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"job_title": "Intern"})
     r = client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"job_title": ""}).json()
     assert r["job_title"] == "" and r["local_fields"] == []
+
+
+def _last_auto_sync(hours_ago):
+    from datetime import timedelta
+    from app.models import Setting, utcnow
+    with SessionLocal() as db:
+        row = db.get(Setting, "auto.last_directory_sync") or Setting(key="auto.last_directory_sync")
+        row.value = (utcnow() - timedelta(hours=hours_ago)).isoformat()
+        db.merge(row)
+        db.commit()
+
+
+def test_automatic_directory_sync_runs_when_due_and_records_failures(client, directory_of, monkeypatch):
+    assert client.put("/api/automation/switches", headers=ADMIN, json={"key": "auto_directory_sync", "enabled": True}).status_code == 200
+    try:
+        directory_of([person("oid-auto-1", "auto.person@contoso.com", name="Auto Person")])
+        _last_auto_sync(7)
+        assert client.post("/api/automation/run", headers=ADMIN).json()["directory_synced"] == 1
+        with SessionLocal() as db:
+            assert emp(db, "oid-auto-1").active
+        # Not due again for 6 hours.
+        assert client.post("/api/automation/run", headers=ADMIN).json()["directory_synced"] == 0
+
+        # A broken directory (nobody returned) is never applied; the failure is audited.
+        active_before = sum(1 for p in client.get("/api/employees", headers=ADMIN).json())
+        monkeypatch.setattr(directory, "load_sample", lambda: [])
+        _last_auto_sync(7)
+        assert client.post("/api/automation/run", headers=ADMIN).json()["directory_synced"] == 0
+        assert sum(1 for p in client.get("/api/employees", headers=ADMIN).json()) == active_before
+        events = client.get("/api/audit", headers=ADMIN, params={"action": "automation.directory_sync_failed"}).json()
+        assert events and "no people" in str(events[0]["details"])
+    finally:
+        client.put("/api/automation/switches", headers=ADMIN, json={"key": "auto_directory_sync", "enabled": False})
+
+
+def test_employee_self_service_details(client, directory_of):
+    me = as_user("self.person@contoso.com")
+    directory_of([person("oid-self-1", "self.person@contoso.com", name="Self Person", job_title="Analyst", phone="+91 80 1111 0000")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+    # Off by default: nothing is editable and edits are refused.
+    d = client.get("/api/me/details", headers=me).json()
+    assert d["editable"] == [] and "phone" in d["from_directory"]
+    assert client.put("/api/me/details", headers=me, json={"mobile": "+91 98 0000 0001"}).status_code == 403
+    # Only admins choose the fields; job title can't be opened.
+    assert client.put("/api/settings/self-service", headers=SARA, json={"fields": ["mobile"]}).status_code == 403
+    assert client.put("/api/settings/self-service", headers=ADMIN, json={"fields": ["job_title"]}).status_code == 422
+    try:
+        assert client.put("/api/settings/self-service", headers=ADMIN, json={"fields": ["phone", "mobile"]}).json()["fields"] == ["phone", "mobile"]
+        r = client.put("/api/me/details", headers=me, json={"mobile": "+91 98 0000 0001"})
+        assert r.status_code == 200 and r.json()["mobile"] == "+91 98 0000 0001" and r.json()["local_fields"] == ["mobile"]
+        # The directory's phone stays locked; job title is never self-service.
+        assert client.put("/api/me/details", headers=me, json={"phone": "1"}).status_code == 409
+        assert client.put("/api/me/details", headers=me, json={"job_title": "CEO"}).status_code == 403
+        with SessionLocal() as db:
+            directory.sync(db, actor="test", force=True)
+            assert emp(db, "oid-self-1").mobile == "+91 98 0000 0001"
+        ev = client.get("/api/audit", headers=ADMIN, params={"action": "employee.details_edited"}).json()[0]
+        assert ev["actor"] == "self.person@contoso.com" and ev["details"]["self_service"] is True
+    finally:
+        client.put("/api/settings/self-service", headers=ADMIN, json={"fields": []})

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, fmt, fmtDate, type Delegation, type Employee } from "../api";
-import { ErrorNote, Page, StateBadge, breakable, useConfirm, useLoad } from "../ui";
+import { ErrorNote, ListSearch, Page, StateBadge, breakable, matches, useConfirm, useLoad, useSort } from "../ui";
 
 function localInput(d: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -18,6 +18,16 @@ const EXCHANGE_TEXT: Record<string, string> = {
 export default function Delegations({ me }: { me: Employee }) {
   const list = useLoad(() => api<Delegation[]>("/delegations"));
   const [ask, confirmDialog] = useConfirm();
+  const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "pending" | "active" | "ended">("all");
+  const all = list.data ?? [];
+  const filtered = all.filter((d) => matches(query, d.delegate_name, d.delegate_email, d.owner_name, d.owner_email, d.reason)
+    && (show === "all" || (show === "pending" ? d.state === "pending"
+      : show === "active" ? ["active", "scheduled"].includes(d.state)
+      : !["pending", "active", "scheduled"].includes(d.state))));
+  const { sorted: rows, th } = useSort(filtered, {
+    who: (d) => d.delegate_name, owner: (d) => d.owner_name, when: (d) => d.starts_at, status: (d) => d.state,
+  }, { key: "when", dir: "desc" });
   const people = useLoad(() => api<{ email: string; name: string }[]>("/dev/users"));
   const now = new Date();
   const [form, setForm] = useState({
@@ -78,11 +88,18 @@ export default function Delegations({ me }: { me: Employee }) {
         <label>Ends (max 90 days)<input type="datetime-local" value={form.ends_at} onChange={(e) => setForm({ ...form, ends_at: e.target.value })} /></label>
         <div className="row span"><button onClick={request} disabled={!form.owner_email || form.reason.trim().length < 3}>Send request</button></div>
       </div>
+      <ListSearch value={query} onChange={setQuery} placeholder="Search people or reason" shown={rows.length} total={all.length}>
+        <div className="seg" role="group" aria-label="Show">
+          {([["all", "All"], ["pending", "Waiting"], ["active", "Active"], ["ended", "Ended"]] as const).map(([k, label]) => (
+            <button key={k} className={show === k ? "on" : ""} aria-pressed={show === k} onClick={() => setShow(k)}>{label}</button>
+          ))}
+        </div>
+      </ListSearch>
       <div className="card flush table-wrap"><table className="addr-table">
-        <thead><tr><th>Who sends</th><th>For whom</th><th>Reason</th><th>When</th><th>Status</th><th>Exchange</th><th /></tr></thead>
+        <thead><tr>{th("who", "Who sends")}{th("owner", "For whom")}<th>Reason</th>{th("when", "When")}{th("status", "Status")}<th>Exchange</th><th /></tr></thead>
         <tbody>
-          {list.data?.length === 0 && <tr><td colSpan={7} className="empty">No delegations yet.</td></tr>}
-          {list.data?.map((d) => (
+          {list.data && rows.length === 0 && <tr><td colSpan={7} className="empty">{all.length ? "Nothing matches." : "No delegations yet."}</td></tr>}
+          {rows.map((d) => (
             <tr key={d.id}>
               <td><strong>{d.delegate_name}</strong><div className="sub">{breakable(d.delegate_email)}</div></td>
               <td><strong>{d.owner_name}</strong><div className="sub">{breakable(d.owner_email)}</div></td>

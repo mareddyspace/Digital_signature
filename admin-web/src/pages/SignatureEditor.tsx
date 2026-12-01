@@ -1,5 +1,5 @@
 import "./SignatureEditor.css";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, type Brand, type ComplianceReport, type Design, type DesignBlock, type BlockType, type Employee } from "../api";
 import { Badge, ScoreBadge, SeverityBadge, StateBadge, useConfirm, useLoad } from "../ui";
@@ -50,8 +50,6 @@ const CONTACT = ["phone", "mobile", "email", "website"];
 const EMOJIS: [string, string, string][] = [["sun", "Sun", "\u2600\uFE0F"], ["night", "Night", "\uD83C\uDF19"], ["cloud", "Cloud", "\u2601\uFE0F"]];
 const NEW_KEY = "application/x-signguard-new";
 const MOVE_KEY = "application/x-signguard-move";
-const PLACEHOLDERS = ["name", "job_title", "department", "phone", "mobile", "email", "company", "logo_url", "website",
-  "website_label", "address", "linkedin_url", "verification_code", "verify_url", "on_behalf_of", "on_behalf_title"];
 
 let seq = 0;
 const newId = () => `b${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -114,6 +112,8 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rejectNote, setRejectNote] = useState("");
+  // Dashed outlines, tags and drop gaps on the canvas; off shows the design as recipients see it.
+  const [guides, setGuides] = useState(true);
 
   const canEdit = me.role === "admin" || me.role === "dept_admin";
   const latest = tpl?.latest;
@@ -183,12 +183,14 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     try { await fn(); setNotice(message); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
-  const save = () => run(async () => {
+  const saveDraft = async () => {
     let source = html;
     if (design) source = (await api<{ html: string }>("/designer/compile", { body: { design } })).html;
     await api(`/templates/${tid}`, { method: "PUT", body: { html: source, design } });
-  }, "Draft saved.");
-  const submit = () => run(() => api(`/templates/${tid}/submit`, { body: {} }),
+  };
+  const save = () => run(saveDraft, "Draft saved.");
+  // One click from the designer: unsaved changes are saved as the draft, then submitted.
+  const submit = () => run(async () => { if (dirty) await saveDraft(); await api(`/templates/${tid}/submit`, { body: {} }); },
     approvalMode === "off" ? "Published: this version is now live." : approvalMode === "one_admin" ? "Submitted. An admin can now approve it." : "Submitted. Another admin must approve it before it goes live.");
   const decide = (decision: "approve" | "reject") => run(() => api(`/templates/${tid}/decide`, { body: { decision, note: decision === "reject" ? rejectNote.trim() : "" } }).then(() => setRejectNote("")), decision === "approve" ? "Approved: this version is now live." : "Rejected.");
   // The same checks the server runs on Submit, shown before anyone clicks.
@@ -258,11 +260,6 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     return () => window.removeEventListener("keydown", h);
   });
 
-  const toHtml = async () => {
-    if (design && !await ask({ title: "Edit the HTML by hand?", detail: "This version will no longer open in the designer.", confirm: "Edit HTML" })) return;
-    if (design) hist.reset(null);
-    setMode("html");
-  };
   const toDesigner = async () => {
     if (design) { setMode("design"); return; }
     if (readOnly) return;
@@ -291,10 +288,13 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         </div>
         <div className="seg" role="tablist" aria-label="Editor view">
           <button role="tab" aria-selected={mode === "design"} className={mode === "design" ? "on" : ""} onClick={toDesigner} disabled={!design && readOnly}>Design</button>
-          <button role="tab" aria-selected={mode === "html"} className={mode === "html" ? "on" : ""} onClick={() => (mode === "design" && !readOnly ? toHtml() : setMode("html"))}>HTML</button>
+          {!design && <button role="tab" aria-selected={mode === "html"} className={mode === "html" ? "on" : ""} onClick={() => setMode("html")}>Preview</button>}
           <button role="tab" aria-selected={mode === "history"} className={mode === "history" ? "on" : ""} onClick={() => setMode("history")}>History</button>
         </div>
         <span className="header-spacer" />
+        {mode === "design" && design && (
+          <label className="check se-guides" title="Show element outlines on the canvas"><input type="checkbox" checked={guides} onChange={(e) => setGuides(e.target.checked)} /> Guides</label>
+        )}
         {mode === "design" && design && !readOnly && (
           <span className="row tight">
             <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!hist.canUndo} onClick={hist.undo}>↶</button>
@@ -304,7 +304,13 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         {canEdit && !pending && (
           <>
             <button className="secondary" disabled={!dirty || busy} onClick={save}>Save draft</button>
-            <button disabled={dirty || busy || latest?.status !== "draft" || blockers.length > 0} onClick={submit} title={dirty ? "Save your changes first" : latest?.status !== "draft" ? "Make a change and save it to start a new version" : blockers.length ? `Fix first: ${blockers.join("; ")}` : ""}>{approvalMode === "off" ? "Publish" : "Submit for approval"}</button>
+            {((!dirty && latest?.status !== "draft") || blockers.length > 0) && (
+              <span className="se-hint">{blockers.length ? "Fix the checks first" : "No changes to submit"}</span>
+            )}
+            <button disabled={busy || (!dirty && latest?.status !== "draft") || blockers.length > 0} onClick={submit}
+              title={blockers.length ? `Fix first: ${blockers.join("; ")}` : !dirty && latest?.status !== "draft" ? "Make a change in the design first" : ""}>
+              {dirty ? (approvalMode === "off" ? "Save and publish" : "Save and submit") : (approvalMode === "off" ? "Publish" : "Submit for approval")}
+            </button>
           </>
         )}
         {pending && (latest?.created_by === me.email || me.role === "admin") && (
@@ -318,7 +324,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
       </header>
 
-      {(error || notice || pending || tpl.integrity === false || (soloAdmin && canEdit) || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
+      {(error || notice || pending || tpl.integrity === false || (soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email))) || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
         <div className="se-notes">
           {error && <div className="note bad">{error}</div>}
           {notice && <div className="note good">{notice}</div>}
@@ -326,7 +332,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           {canEdit && !pending && latest?.status === "draft" && blockers.length > 0 && (
             <div className="note warn">This version can't be submitted yet. Fix: {blockers.join("; ")}{brand.data?.enforce_compliance ? " (the brand kit enforces compliance)" : ""}.</div>
           )}
-          {soloAdmin && canEdit && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
+          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email)) && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
           {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."} Make a change and save it to start a new version.</div>; })()}
           {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (
             <label className="field">Reason if you reject (the author sees it)
@@ -356,7 +362,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           </aside>
 
           <section className="se-center">
-            <Canvas design={design} brand={brand.data} person={person} selected={selected} readOnly={readOnly}
+            <Canvas design={design} brand={brand.data} person={person} selected={selected} readOnly={readOnly} guides={guides}
               onSelect={setSelected} onAdd={addBlock} onPlace={place} onRemove={removeBlock} onMove={moveBlock} onDuplicate={duplicateBlock} />
             <PreviewPane open={showPreview} onToggle={() => setShowPreview(!showPreview)} html={rendered} people={people.data ?? []}
               previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
@@ -380,10 +386,10 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         </div>
       )}
 
-      {mode === "html" && (
-        <HtmlEditor html={html} setHtml={setHtml} readOnly={readOnly || !!design} rendered={rendered} report={report} people={people.data ?? []}
+      {mode === "html" && !design && (
+        <OlderHtmlView rendered={rendered} report={report} people={people.data ?? []}
           previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
-          onBehalf={onBehalf} setOnBehalf={setOnBehalf} canConvert={!design && !readOnly} onConvert={toDesigner} fromDesigner={!!design} />
+          onBehalf={onBehalf} setOnBehalf={setOnBehalf} canConvert={!readOnly} onConvert={toDesigner} />
       )}
 
       {mode === "history" && (
@@ -412,14 +418,20 @@ export default function SignatureEditor({ me }: { me: Employee }) {
 
 // ---------------------------------------------------------------- canvas (WYSIWYG)
 
+/** Elements that only appear on some emails say so on the canvas, so the design isn't misread. */
+const WHEN: Partial<Record<BlockType, string>> = {
+  delegation: "Only when sending on behalf of someone",
+  verification: "Only on email to people outside",
+};
+
 interface CanvasProps {
-  design: Design; brand: Brand | null; person?: Employee; selected: string | null; readOnly: boolean;
+  design: Design; brand: Brand | null; person?: Employee; selected: string | null; readOnly: boolean; guides: boolean;
   onSelect: (id: string | null) => void; onAdd: (t: BlockType, col?: "left" | "right", index?: number) => void;
   onPlace: (b: DesignBlock, col: "left" | "right", index: number) => void; onRemove: (id: string) => void;
   onMove: (id: string, dir: -1 | 1) => void; onDuplicate: (id: string) => void;
 }
 
-function Canvas({ design, brand, person, selected, readOnly, onSelect, onAdd, onPlace, onRemove, onMove, onDuplicate }: CanvasProps) {
+function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, onAdd, onPlace, onRemove, onMove, onDuplicate }: CanvasProps) {
   const [drop, setDrop] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const s = design.settings;
@@ -467,6 +479,7 @@ function Canvas({ design, brand, person, selected, readOnly, onSelect, onAdd, on
               onClick={(e) => { e.stopPropagation(); onSelect(b.id); }}
               onKeyDown={(e) => { if (e.key === "Enter") onSelect(b.id); }}>
               <span className="cv-tag">{LABEL[b.type]}</span>
+              {WHEN[b.type] && <span className="cv-when">{WHEN[b.type]}</span>}
               {selected === b.id && !readOnly && (
                 <span className="cv-tools" onClick={(e) => e.stopPropagation()}>
                   <button className="icon" aria-label="Move up" title="Move up (Alt+↑)" onClick={() => onMove(b.id, -1)} disabled={i === 0}>↑</button>
@@ -486,7 +499,7 @@ function Canvas({ design, brand, person, selected, readOnly, onSelect, onAdd, on
   };
 
   return (
-    <div className="cv-wrap" onClick={() => onSelect(null)}
+    <div className={`cv-wrap ${guides ? "" : "no-guides"}`} onClick={() => onSelect(null)}
       onDragOver={(e) => { if (dragging) e.preventDefault(); }}
       onDrop={(e) => { const mid = e.dataTransfer.getData(MOVE_KEY); if (mid && !readOnly) { e.preventDefault(); onRemove(mid); } setDragging(null); setDrop(null); }}>
       <div className="cv-sheet" style={{ width: Math.min(s.width + 48, 760) }}
@@ -795,31 +808,19 @@ function PreviewPane({ open, onToggle, html, device, setDevice, ...c }: PreviewC
 
 // ---------------------------------------------------------------- HTML mode
 
-function HtmlEditor({ html, setHtml, readOnly, rendered, report, canConvert, onConvert, fromDesigner, ...c }: PreviewControls & {
-  html: string; setHtml: (h: string) => void; readOnly: boolean; rendered: string; report: ComplianceReport | null;
-  canConvert: boolean; onConvert: () => void; fromDesigner: boolean;
+/** A signature written in HTML before the designer existed. It keeps working as it is; it can't be
+ *  edited here any more (SignGuard, like Exclaimer, designs signatures only in the designer). */
+function OlderHtmlView({ rendered, report, canConvert, onConvert, ...c }: PreviewControls & {
+  rendered: string; report: ComplianceReport | null; canConvert: boolean; onConvert: () => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const insert = (token: string) => {
-    const el = ref.current;
-    if (!el || readOnly) return;
-    const { selectionStart: a, selectionEnd: b } = el;
-    setHtml(html.slice(0, a) + token + html.slice(b));
-    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(a + token.length, a + token.length); });
-  };
-  const chips = useMemo(() => PLACEHOLDERS.map((p) => `{{${p}}}`), []);
   return (
     <div className="se-html">
       <div className="se-html-src">
-        {fromDesigner && <div className="note info">This signature is built in the designer; the HTML is generated and read-only here.</div>}
-        {canConvert && <div className="note info">Written in HTML. <button className="link-button" onClick={onConvert}>Rebuild in the designer</button> to edit with drag and drop.</div>}
-        <textarea id="html" ref={ref} value={html} onChange={(e) => setHtml(e.target.value)} readOnly={readOnly} spellCheck={false} aria-label="Signature HTML" />
-        <div className="chips">
-          {chips.map((p) => <button key={p} className="chip mono" disabled={readOnly} onClick={() => insert(p)}>{p}</button>)}
-          <button className="chip mono" disabled={readOnly} onClick={() => insert("<!--sg:banner-->")}>banner slot</button>
-          <button className="chip mono" disabled={readOnly} onClick={() => insert("<!--sg:disclaimer-->")}>disclaimer slot</button>
+        <div className="note info">
+          This older signature was written in HTML and keeps working exactly as it is.
+          {canConvert ? <> To change it, <button className="link-button" onClick={onConvert}>rebuild it in the designer</button>.</> : " An admin can rebuild it in the designer to change it."}
         </div>
-        <p className="sub">Use tables and inline styles: Outlook ignores &lt;style&gt; blocks and classes. Wrap optional lines in {"{{#phone}}…{{/phone}}"} so they disappear when empty.</p>
+        <p className="sub">Rebuilding starts from a layout in your brand colours. The live version stays in use until the new one is approved.</p>
       </div>
       <div className="se-html-preview">
         <PreviewControlsBar {...c} />
