@@ -121,7 +121,7 @@ frontend vitest 17 passed and production build succeeded on 30 Nov; type check p
 1. **Manifest check:** `cd outlook-addin; npm run validate` on the PC (needs internet). The audit flagged
    events that need Mailbox 1.11–1.13 while the manifest declares 1.10, and an ItemRead form with a
    compose-only rule. Fix only what the validator reports.
-2. **Tenant steps (manager, approval needed):**
+2. **Tenant steps: DONE 1 Dec 2026** (redirects added, consent granted, add-in deployed to admin@vknowtech.ai; up to 72 h to appear). Kept for reference:
    - Add two SPA redirects on the SignGuard admin web app (5dc55dd6…):
      `https://signguard-7qwx.onrender.com/redirect.html` and `brk-multihub://signguard-7qwx.onrender.com`.
    - Confirm the SPA has consent for the API scope `access_as_user` (events can only sign in silently).

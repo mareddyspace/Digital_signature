@@ -407,7 +407,9 @@ Not checked yet: the Outlook simulator (`/compose`) at phone size, and keyboard-
 | Template publish → signature in a real Outlook mailbox | Not run | Needs the Outlook copy test or the add-in |
 | New email, reply, forward in real Outlook | Not run | Rules for new/reply/forward are only tested in the rules tester and automated tests |
 | Shared mailbox / send-as | Not run | Only tested with sample data (Delegations, Mailbox access); the test tenant has one mailbox |
-| Outlook add-in | Not run | Tenant change on hold until the manager approves |
+| Outlook add-in: tenant setup (1 Dec 2026, done by the owner with the manager's admin account) | Done | SPA redirects on "SignGuard admin web" (5dc55dd6…): `https://signguard-7qwx.onrender.com/redirect.html` (was missing) and `brk-multihub://signguard-7qwx.onrender.com` added; localhost kept. API permission "SignGuard API → access_as_user" (Delegated) shown "Granted for vknowtech ai". Add-in uploaded in Microsoft 365 admin center → Integrated apps from `https://signguard-7qwx.onrender.com/addin/manifest.xml`, assigned to admin@vknowtech.ai only: "Deployed. It can take up to 72 hours for the app to appear." |
+| Outlook add-in in a real mailbox (new, reply, forward, recipient change, delivered email) | Not run | Waiting for the add-in to appear in admin@vknowtech.ai's Outlook |
+| Correction | — | On 30 Nov the live-site redirect was reported as registered because Microsoft's sign-in page opened without an error. That was wrong: it was missing until 1 Dec (the error only appears after signing in) |
 
 ### 6.6 App tests: approvals (29 Nov 2026, dev mode)
 
