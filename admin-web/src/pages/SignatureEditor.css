@@ -127,3 +127,14 @@
 .cv-wrap.no-guides .cv-when, .cv-wrap.no-guides .cv-tag, .cv-wrap.no-guides .cv-empty { display: none !important; }
 .cv-wrap.no-guides .cv-el.sel { border-color: var(--accent); border-style: solid; }
 .se-guides { font-size: 13px; margin: 0 8px; white-space: nowrap; }
+
+/* Locked signature: why, and the way out, right above the canvas. */
+.se-lock { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; padding: 10px 14px; border: 1px solid #f0c36d; background: #fff8e6; border-radius: var(--r); font-size: 13px; }
+.se-lock > div { flex: 1; min-width: 0; }
+.se-lock strong { color: #6b4500; }
+.se-lock-icon { font-size: 16px; }
+.se-lock .small-link { font-size: 12.5px; white-space: nowrap; }
+
+/* Typing on the canvas. */
+.cv-inline { display: block; width: 100%; box-sizing: border-box; margin: 2px 0; padding: 4px 6px; border: 2px solid var(--accent, #2878d0); border-radius: 4px; background: #fff; line-height: 1.45; resize: vertical; outline: none; }
+.cv-inline.button { display: inline-block; width: auto; min-width: 140px; color: #fff; font-weight: 700; padding: 7px 14px; }

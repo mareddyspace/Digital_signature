@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, fmt, type Employee, type SignatureResult } from "../api";
-import { Badge, Drawer, ErrorNote, Page, SignaturePreview, useLoad } from "../ui";
+import { Badge, Drawer, ErrorNote, ImageUpload, Page, SignaturePreview, useLoad } from "../ui";
 import { assign, AUDIENCE_TEXT, type AssignPolicy, type Audience } from "./Assign";
 
 const ROLE_TEXT: Record<string, string> = { admin: "Administrator", dept_admin: "Department admin", auditor: "Auditor", employee: "Employee" };
@@ -89,6 +89,7 @@ export default function People({ me }: { me: Employee }) {
   );
 }
 
+const initials = (name: string) => name.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
 const EDITABLE: [keyof Pick<Employee, "job_title" | "phone" | "mobile">, string][] = [["job_title", "Job title"], ["phone", "Phone"], ["mobile", "Mobile"]];
 
 function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
@@ -100,9 +101,10 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
   const local = person.local_fields ?? [];
   // A field the directory fills can't be changed here; one that is empty, or was filled in SignGuard, can.
   const fromDirectory = (f: string) => !!person[f as keyof Employee] && !local.includes(f);
-  const startEdit = () => { setForm(Object.fromEntries(EDITABLE.map(([f]) => [f, String(person[f] ?? "")]))); setError(null); setEditing(true); };
+  const startEdit = () => { setForm({ ...Object.fromEntries(EDITABLE.map(([f]) => [f, String(person[f] ?? "")])), photo_url: person.photo_url ?? "" }); setError(null); setEditing(true); };
   const save = async () => {
-    const body = Object.fromEntries(EDITABLE.filter(([f]) => !fromDirectory(f) && form[f] !== person[f]).map(([f]) => [f, form[f]]));
+    const keys = [...EDITABLE.map(([f]) => f as string), "photo_url"];
+    const body = Object.fromEntries(keys.filter((f) => !fromDirectory(f) && form[f] !== (person[f as keyof Employee] ?? "")).map((f) => [f, form[f]]));
     if (Object.keys(body).length === 0) { setEditing(false); return; }
     setSaving(true); setError(null);
     try { onSaved(await api<Employee>(`/employees/${person.id}/details`, { method: "PUT", body })); setEditing(false); }
@@ -146,6 +148,18 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
               {fromDirectory(f) && <small className="sub">From your directory. Change it in Microsoft 365 or Google Workspace.</small>}
             </label>
           ))}
+          <div className="field">Photo
+            <div className="photo-edit">
+              {form.photo_url ? <img src={form.photo_url} alt={`${person.name}'s photo`} className="photo-thumb" /> : <span className="photo-thumb empty" aria-hidden="true">{initials(person.name)}</span>}
+              {fromDirectory("photo_url") ? <small className="sub">From your directory.</small> : (
+                <span className="row tight">
+                  <ImageUpload disabled={saving} onUploaded={(url) => setForm((x) => ({ ...x, photo_url: url }))} />
+                  {form.photo_url && <button type="button" className="link-button" disabled={saving} onClick={() => setForm((x) => ({ ...x, photo_url: "" }))}>Remove photo</button>}
+                </span>
+              )}
+            </div>
+            <small className="sub">Square PNG or JPEG, up to 512 KB. Signatures with a Photo element show it.</small>
+          </div>
           <p className="hint">Used only while your directory has no value for the field. Nothing changes in Microsoft 365 or Google Workspace.</p>
           <div className="row tight">
             <button className="secondary" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
@@ -154,6 +168,11 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
         </div>
       ) : (
         <>
+          <div className="photo-edit">
+            {person.photo_url ? <img src={person.photo_url} alt={`${person.name}'s photo`} className="photo-thumb" /> : <span className="photo-thumb empty" aria-hidden="true">{initials(person.name)}</span>}
+            <span className="sub">{person.photo_url ? (local.includes("photo_url") ? <>Photo uploaded in SignGuard</> : "Photo from your directory") : "No photo: the Photo element is left out of this person's signature."}
+              {canEdit && !fromDirectory("photo_url") && <> <button className="link-button" onClick={startEdit}>{person.photo_url ? "Change" : "Upload a photo"}</button></>}</span>
+          </div>
           <dl className="facts">
             {field("Email", person.email)}
             {field("Job title", person.job_title, true, "job_title")}
@@ -164,7 +183,7 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
             {field("Last synced", fmt(person.synced_at))}
           </dl>
           <p className="hint">These come from your directory. {canEdit
-            ? <>If a job title, phone or mobile is missing there, you can <button className="link-button" onClick={startEdit}>fill it in here</button>.</>
+            ? <>If a job title, phone, mobile or photo is missing there, you can <button className="link-button" onClick={startEdit}>fill it in here</button>.</>
             : "To change them, update the person in Microsoft 365 or Google Workspace and sync."}</p>
         </>
       )}

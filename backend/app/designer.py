@@ -290,6 +290,112 @@ def compile_design(design: Any, marks: bool = False) -> str:
     return f"{table}\n{_rows(blocks, s, marks)}\n</table>"
 
 
+# ---------- rebuilding a signature written in HTML before the designer existed ----------
+
+_PIECE = re.compile(r"<tr\b[^>]*>(.*?)</tr>|<!--sg:(banner|disclaimer)-->", re.S | re.I)
+_TABLE_STYLE = re.compile(r'<table\b[^>]*\bstyle="([^"]*)"', re.I)
+_FONT_FAMILY = re.compile(r"font-family\s*:\s*([^;\"]+)", re.I)
+_FONT_SIZE = re.compile(r"font-size\s*:\s*(\d+)px", re.I)
+_TEXT_COLOR = re.compile(r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6})", re.I)
+_VARIABLE = re.compile(r"\{\{(\w+)\}\}")
+_SECTION = re.compile(r"\{\{[#/]\w+\}\}")
+_TAG = re.compile(r"<[^>]+>")
+# Placeholders a text element may keep as they are (everything else maps to an element).
+_TEXT_ONLY = {"company", "brand_color"}
+
+
+def from_html(source: str, brand: dict | None = None) -> dict:
+    """Rebuild an older HTML signature as a design: the same fields in the same order, with its font,
+    text size and colours. Labels such as "Phone:" become the designer's own; text lines are kept."""
+    brand = brand or {}
+    source = source or ""
+    m = _TABLE_STYLE.search(source)
+    table_style = m.group(1) if m else ""
+    font = SAFE_FONTS[0]
+    fam = _FONT_FAMILY.search(table_style)
+    if fam:
+        first = fam.group(1).split(",")[0].strip(" '\"").lower()
+        font = next((f for f in SAFE_FONTS if f.split(",")[0].strip(" '").lower() == first), font)
+    size = _FONT_SIZE.search(table_style)
+    text_color = _TEXT_COLOR.search(table_style)
+    settings = {
+        "layout": "stack", "font": font,
+        "font_size": number(size.group(1) if size else 13, 13, 10, 16),
+        "text_color": text_color.group(1) if text_color else color(brand.get("secondary_color"), "#1f2933"),
+        "accent": color(brand.get("primary_color"), "#2878d0"),
+        "width": 560,
+    }
+    blocks: list[dict] = []
+    contact: list[str] = []
+
+    def add(kind: str, **props: Any) -> None:
+        blocks.append({"id": f"b{len(blocks) + 1}", "type": kind, "col": "right", "props": props})
+
+    def flush() -> None:
+        if contact:
+            add("contact", fields=list(contact))
+            contact.clear()
+
+    for piece in _PIECE.finditer(source):
+        if piece.group(2):
+            flush()
+            add(piece.group(2).lower())
+            continue
+        row = piece.group(1)
+        names = set(_VARIABLE.findall(row))
+        px = _FONT_SIZE.search(row)
+        tint = _TEXT_COLOR.search(row)
+        style: dict[str, Any] = {}
+        if px:
+            style["size"] = int(px.group(1))
+        if tint:
+            style["color"] = tint.group(1)
+        found = False
+        if "logo_url" in names:
+            flush(); add("logo"); found = True
+        if "photo_url" in names:
+            flush(); add("photo"); found = True
+        if "name" in names:
+            flush()
+            add("name", bold=("bold" in row.lower() or "<b>" in row.lower()), **style)
+            found = True
+        if "on_behalf_of" in names:
+            flush(); add("delegation"); found = True
+            if "color" in style:
+                settings["muted"] = style["color"]  # delegation and verification lines use it
+        if "job_title" in names:
+            flush()
+            add("title", show_department="department" in names, show_company="company" in names,
+                **({"color": style["color"]} if "color" in style and "name" not in names else {}))
+            found = True
+        for f in ("phone", "mobile", "email", "website"):
+            if (f in names or (f == "website" and "website_label" in names)) and f not in contact:
+                contact.append(f)
+                found = True
+        if "address" in names:
+            flush(); add("address"); found = True
+        nets = [n for n, (_, url) in SOCIAL_NETWORKS.items() if url.strip("{}") in names]
+        if nets:
+            flush(); add("social", networks=nets); found = True
+        if "verification_code" in names:
+            flush(); add("verification"); found = True
+        if not found and names <= _TEXT_ONLY:
+            text = html.unescape(_TAG.sub("", _SECTION.sub("", row.replace("<br>", "\n")))).strip()
+            if text:
+                flush()
+                add("text", text=text, **style)
+            elif "border-top" in row.lower() or "<hr" in row.lower():
+                flush(); add("divider")
+    flush()
+    if not any(b["type"] in ("name", "title", "contact") for b in blocks):
+        return normalize(starter("corporate", brand))
+    # Without markers, SignGuard added the banner and disclaimers at the end; the elements keep that.
+    for kind in ("banner", "disclaimer"):
+        if not any(b["type"] == kind for b in blocks):
+            add(kind)
+    return normalize({"settings": settings, "blocks": blocks})
+
+
 # ---------- starter layouts used by the designer and the AI generator ----------
 
 def starter(kind: str, brand: dict | None = None) -> dict:

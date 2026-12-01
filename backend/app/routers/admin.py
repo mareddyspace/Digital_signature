@@ -41,7 +41,7 @@ def employee_out(e: Employee) -> dict:
     issues = [f for f, v in (("job title", e.job_title), ("department", e.department), ("phone", e.phone)) if not v]
     return {
         "id": e.id, "name": e.name, "email": e.email, "job_title": e.job_title,
-        "department": e.department, "phone": e.phone, "mobile": e.mobile,
+        "department": e.department, "phone": e.phone, "mobile": e.mobile, "photo_url": e.photo_url,
         "manager_email": e.manager_email, "role": e.role, "active": e.active,
         "synced_at": e.synced_at, "data_issues": [f"missing {i}" for i in issues],
         # Which of the editable fields currently show a value filled in by an admin.
@@ -58,6 +58,15 @@ class DetailsIn(BaseModel):
     job_title: str | None = Field(default=None, max_length=200)
     phone: str | None = Field(default=None, max_length=50)
     mobile: str | None = Field(default=None, max_length=50)
+    # An image uploaded in SignGuard (or another https address); "" removes it.
+    photo_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("photo_url")
+    @classmethod
+    def _photo_address(cls, v: str | None) -> str | None:
+        if v and not (v.lower().startswith("https://") or v.startswith(f"{settings.base_url}/img/")):
+            raise ValueError("The photo must be an uploaded image or an https:// address")
+        return v
 
 
 def _apply_details(db: Session, e: Employee, body: DetailsIn, actor: str, allowed: tuple[str, ...]) -> dict:
@@ -87,14 +96,14 @@ def _apply_details(db: Session, e: Employee, body: DetailsIn, actor: str, allowe
 
 @router.put("/employees/{employee_id}/details")
 def edit_details(employee_id: int, body: DetailsIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
-    """Fill in a phone, mobile or job title the directory leaves empty. Nothing changes in the directory."""
+    """Fill in a phone, mobile, job title or photo the directory leaves empty. Nothing changes in the directory."""
     e = db.get(Employee, employee_id) or _404()
     return _apply_details(db, e, body, user.email, directory.LOCAL_FIELDS)
 
 
 # ---------- employee self-service ----------
 
-SELF_SERVICE_FIELDS = ("phone", "mobile")  # job title stays with admins and the directory
+SELF_SERVICE_FIELDS = ("phone", "mobile", "photo_url")  # job title stays with admins and the directory
 
 
 def _self_service_fields(db: Session) -> list[str]:
@@ -104,7 +113,7 @@ def _self_service_fields(db: Session) -> list[str]:
 
 
 class SelfServiceIn(BaseModel):
-    fields: list[Literal["phone", "mobile"]] = Field(default_factory=list, max_length=2)
+    fields: list[Literal["phone", "mobile", "photo_url"]] = Field(default_factory=list, max_length=3)
 
 
 @router.get("/settings/self-service")

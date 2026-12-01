@@ -116,7 +116,7 @@ SYNCED_FIELDS = (
     "manager_email", "photo_url",
 )
 # Fields an admin may fill in SignGuard when the directory leaves them empty (see local_* columns).
-LOCAL_FIELDS = ("job_title", "phone", "mobile")
+LOCAL_FIELDS = ("job_title", "phone", "mobile", "photo_url")
 
 
 def sync(db: Session, actor: str = "system", force: bool = False) -> dict[str, int]:

@@ -36,6 +36,7 @@ class Employee(Base):
     local_job_title: Mapped[str] = mapped_column(String(200), default="", server_default="")
     local_phone: Mapped[str] = mapped_column(String(50), default="", server_default="")
     local_mobile: Mapped[str] = mapped_column(String(50), default="", server_default="")
+    local_photo_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
 
 
 class Template(Base):

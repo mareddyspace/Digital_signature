@@ -1,8 +1,8 @@
 import "./SignatureEditor.css";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, type Brand, type ComplianceReport, type Design, type DesignBlock, type BlockType, type Employee } from "../api";
-import { Badge, ScoreBadge, SeverityBadge, StateBadge, useConfirm, useLoad } from "../ui";
+import { Badge, ImageUpload, ScoreBadge, SeverityBadge, StateBadge, useConfirm, useLoad } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
 // ---------------------------------------------------------------- metadata
@@ -48,6 +48,10 @@ const NETWORKS: [string, string, keyof Brand][] = [
 const CONTACT = ["phone", "mobile", "email", "website"];
 /** The emoji element's only choices: value, name, character. Matches EMOJIS in backend/app/designer.py. */
 const EMOJIS: [string, string, string][] = [["sun", "Sun", "\u2600\uFE0F"], ["night", "Night", "\uD83C\uDF19"], ["cloud", "Cloud", "\u2601\uFE0F"]];
+/** Elements whose words are typed in the designer (double-click on the canvas). */
+const TYPED: Partial<Record<BlockType, string>> = { text: "text", button: "label" };
+/** Elements filled in per person from their profile, so there is nothing to type. */
+const FROM_PROFILE = new Set<BlockType>(["name", "title", "contact", "photo"]);
 const NEW_KEY = "application/x-signguard-new";
 const MOVE_KEY = "application/x-signguard-move";
 
@@ -61,13 +65,13 @@ function useHistory(initial: Design | null) {
   const last = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   /** Typing in one field within a second counts as one undo step. */
   const commit = useCallback((d: Design, key = "") => {
-    setState((s) => {
-      const t = Date.now();
-      const coalesce = key && last.current.key === key && t - last.current.at < 1000;
-      last.current = { key, at: t };
-      if (!s.now) return { past: [], now: d, future: [] };
-      return { past: coalesce ? s.past : [...s.past.slice(-49), s.now], now: d, future: [] };
-    });
+    // Decide outside the state updater: React may run an updater twice, and a side effect in it
+    // made every edit look like a repeat of the one before, so nothing was ever recorded.
+    const t = Date.now();
+    const coalesce = !!key && last.current.key === key && t - last.current.at < 1000;
+    last.current = { key, at: t };
+    setState((s) => (!s.now ? { past: [], now: d, future: [] }
+      : { past: coalesce ? s.past : [...s.past.slice(-49), s.now], now: d, future: [] }));
   }, []);
   const reset = useCallback((d: Design | null) => setState({ past: [], now: d, future: [] }), []);
   const undo = useCallback(() => setState((s) => s.past.length && s.now ? { past: s.past.slice(0, -1), now: s.past[s.past.length - 1], future: [s.now, ...s.future] } : s), []);
@@ -249,10 +253,12 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     if (mode !== "design") return;
     const h = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) hist.redo(); else hist.undo(); }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); hist.redo(); }
-      else if (selected && (e.key === "Delete" || e.key === "Backspace") && !readOnly) { e.preventDefault(); removeBlock(selected); }
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      // Undo/redo work everywhere in the designer, also while a properties field has focus.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !readOnly) { e.preventDefault(); if (e.shiftKey) hist.redo(); else hist.undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !readOnly) { e.preventDefault(); hist.redo(); return; }
+      if (typing) return;
+      if (selected && (e.key === "Delete" || e.key === "Backspace") && !readOnly) { e.preventDefault(); removeBlock(selected); }
       else if (selected && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !readOnly) { e.preventDefault(); moveBlock(selected, e.key === "ArrowUp" ? -1 : 1); }
       else if (e.key === "Escape") setSelected(null);
     };
@@ -263,10 +269,13 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const toDesigner = async () => {
     if (design) { setMode("design"); return; }
     if (readOnly) return;
-    if (!await ask({ title: "Rebuild in the designer?", detail: "The current HTML is replaced by a starter layout in your brand colours.", confirm: "Rebuild" })) return;
-    const starters = await api<{ id: string; design: Design }[]>("/designer/starters");
-    hist.commit(starters[0].design);
-    setMode("design");
+    if (!await ask({ title: "Rebuild in the designer?", detail: "SignGuard rebuilds this signature as designer elements: the same fields in the same order, with its font, sizes and colours. Check it on the canvas and in the preview. Nothing is saved until you click Save draft, and the live version stays in use until the new one is approved.", confirm: "Rebuild" })) return;
+    try {
+      const r = await api<{ design: Design }>("/designer/from-html", { body: { html: latest?.html ?? html } });
+      hist.commit(r.design);
+      setMode("design");
+      setNotice("Rebuilt from the older signature. Compare it with \"Preview as sent\", adjust anything, then Save draft. Nothing is saved yet.");
+    } catch (e) { setError((e as Error).message); }
   };
 
   if (error && !tpl) return <div className="editor-error"><div className="note bad">{error}</div><Link to="/signatures">Back to signatures</Link></div>;
@@ -324,15 +333,15 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
       </header>
 
-      {(error || notice || pending || tpl.integrity === false || (soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email))) || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
+      {(error || notice || (pending && !(mode === "design" && design)) || tpl.integrity === false || (soloAdmin && canEdit && latest?.status === "draft") || (pending && me.role === "admin") || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
         <div className="se-notes">
           {error && <div className="note bad">{error}</div>}
           {notice && <div className="note good">{notice}</div>}
-          {pending && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved, rejected or withdrawn.</div>}
+          {pending && !(mode === "design" && design) && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved, rejected or withdrawn.</div>}
           {canEdit && !pending && latest?.status === "draft" && blockers.length > 0 && (
             <div className="note warn">This version can't be submitted yet. Fix: {blockers.join("; ")}{brand.data?.enforce_compliance ? " (the brand kit enforces compliance)" : ""}.</div>
           )}
-          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email)) && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
+          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email && !(mode === "design" && design))) && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
           {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."} Make a change and save it to start a new version.</div>; })()}
           {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (
             <label className="field">Reason if you reject (the author sees it)
@@ -362,8 +371,22 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           </aside>
 
           <section className="se-center">
+            {readOnly && (
+              <div className="se-lock" role="status">
+                <span className="se-lock-icon" aria-hidden="true">🔒</span>
+                <div>
+                  <strong>{!canEdit ? "View only" : `Locked: version ${latest?.number} is waiting for approval`}</strong>
+                  <span>{!canEdit ? " Changing signatures needs the Admin or Department admin role."
+                    : soloAdmin ? " Approvals need two admins and you're the only one, so nobody can approve it. Withdraw it to keep editing, or switch approvals to one admin."
+                    : " It can't be changed until it's approved, rejected or withdrawn."}</span>
+                </div>
+                {pending && (latest?.created_by === me.email || me.role === "admin") && <button className="small" disabled={busy} onClick={withdraw}>Withdraw to edit</button>}
+                {pending && soloAdmin && me.role === "admin" && <Link className="small-link" to="/settings/automation">Approval settings</Link>}
+              </div>
+            )}
             <Canvas design={design} brand={brand.data} person={person} selected={selected} readOnly={readOnly} guides={guides}
-              onSelect={setSelected} onAdd={addBlock} onPlace={place} onRemove={removeBlock} onMove={moveBlock} onDuplicate={duplicateBlock} />
+              onSelect={setSelected} onAdd={addBlock} onPlace={place} onRemove={removeBlock} onMove={moveBlock} onDuplicate={duplicateBlock}
+              onEdit={(bid, patch, key) => setProps(bid, patch, key)} />
             <PreviewPane open={showPreview} onToggle={() => setShowPreview(!showPreview)} html={rendered} people={people.data ?? []}
               previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
               onBehalf={onBehalf} setOnBehalf={setOnBehalf} device={device} setDevice={setDevice} />
@@ -377,7 +400,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
               </button>
             </div>
             {sidePanel === "checks" ? <Checks report={report} /> : blk ? (
-              <BlockProps block={blk} brand={brand.data} disabled={readOnly} onChange={(p, k) => setProps(blk.id, p, k)}
+              <BlockProps block={blk} brand={brand.data} disabled={readOnly} person={person} canUpload={me.role === "admin"} onChange={(p, k) => setProps(blk.id, p, k)}
                 onDelete={() => removeBlock(blk.id)} onDuplicate={() => duplicateBlock(blk.id)} onDone={() => setSelected(null)} />
             ) : (
               <SignatureProps design={design} disabled={readOnly} onChange={setSettings} />
@@ -429,9 +452,17 @@ interface CanvasProps {
   onSelect: (id: string | null) => void; onAdd: (t: BlockType, col?: "left" | "right", index?: number) => void;
   onPlace: (b: DesignBlock, col: "left" | "right", index: number) => void; onRemove: (id: string) => void;
   onMove: (id: string, dir: -1 | 1) => void; onDuplicate: (id: string) => void;
+  onEdit: (id: string, patch: Record<string, unknown>, key: string) => void;
 }
 
-function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, onAdd, onPlace, onRemove, onMove, onDuplicate }: CanvasProps) {
+function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, onAdd, onPlace, onRemove, onMove, onDuplicate, onEdit }: CanvasProps) {
+  const [editing, setEditing] = useState<string | null>(null);
+  useEffect(() => { if (editing && editing !== selected) setEditing(null); }, [selected, editing]);
+  const firstName = person?.name.split(" ")[0] ?? "each person";
+  const hint = (b: DesignBlock) => WHEN[b.type]
+    ?? (selected !== b.id || readOnly ? null
+      : TYPED[b.type] ? (editing === b.id ? "Typing: click outside or press Esc when done" : "Double-click to type")
+      : FROM_PROFILE.has(b.type) ? `From ${firstName}'s profile: each person gets their own` : null);
   const [drop, setDrop] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const s = design.settings;
@@ -473,13 +504,17 @@ function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, o
         {items.map((b, i) => (
           <div key={b.id}>
             <div className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""}`}
-              draggable={!readOnly} tabIndex={0} role="button" aria-label={`${LABEL[b.type]} element`} aria-pressed={selected === b.id}
+              draggable={!readOnly && editing !== b.id} tabIndex={0} role="button" aria-label={`${LABEL[b.type]} element`} aria-pressed={selected === b.id}
+              onDoubleClick={(e) => { if (!readOnly && TYPED[b.type]) { e.stopPropagation(); onSelect(b.id); setEditing(b.id); } }}
               onDragStart={(e) => { e.dataTransfer.setData(MOVE_KEY, b.id); e.dataTransfer.effectAllowed = "move"; setDragging(b.id); }}
               onDragEnd={() => setDragging(null)}
               onClick={(e) => { e.stopPropagation(); onSelect(b.id); }}
-              onKeyDown={(e) => { if (e.key === "Enter") onSelect(b.id); }}>
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || editing === b.id) return;
+                if (selected === b.id && TYPED[b.type] && !readOnly) setEditing(b.id); else onSelect(b.id);
+              }}>
               <span className="cv-tag">{LABEL[b.type]}</span>
-              {WHEN[b.type] && <span className="cv-when">{WHEN[b.type]}</span>}
+              {hint(b) && <span className="cv-when">{hint(b)}</span>}
               {selected === b.id && !readOnly && (
                 <span className="cv-tools" onClick={(e) => e.stopPropagation()}>
                   <button className="icon" aria-label="Move up" title="Move up (Alt+↑)" onClick={() => onMove(b.id, -1)} disabled={i === 0}>↑</button>
@@ -488,7 +523,8 @@ function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, o
                   <button className="icon" aria-label="Delete" title="Delete (Del)" onClick={() => onRemove(b.id)}>✕</button>
                 </span>
               )}
-              <BlockView block={b} s={s} brand={brand} person={person} />
+              {editing === b.id ? <InlineText block={b} s={s} onChange={(patch, key) => onEdit(b.id, patch, key)} onDone={() => setEditing(null)} />
+                : <BlockView block={b} s={s} brand={brand} person={person} />}
             </div>
             {zone(col, i + 1)}
           </div>
@@ -533,6 +569,23 @@ function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, o
   );
 }
 
+/** Typing straight on the canvas, for elements whose words are part of the design. */
+function InlineText({ block, s, onChange, onDone }: { block: DesignBlock; s: Design["settings"]; onChange: (patch: Record<string, unknown>, key: string) => void; onDone: () => void }) {
+  const p = block.props;
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const keys = (e: ReactKeyboardEvent) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && block.type === "button")) { e.preventDefault(); onDone(); } };
+  if (block.type === "button") {
+    return <input autoFocus className="cv-inline button" aria-label="Button label" maxLength={60} value={String(p.label ?? "Book a meeting")}
+      style={{ background: hex(p.color, s.accent), fontSize: s.font_size - 1 }}
+      onChange={(e) => onChange({ label: e.target.value }, "label")} onBlur={onDone} onKeyDown={keys} onClick={stop} onMouseDown={stop} />;
+  }
+  const text = String(p.text ?? "");
+  return <textarea autoFocus className="cv-inline" aria-label="Text" rows={Math.max(1, text.split("\n").length)} value={text}
+    placeholder="Type here. Placeholders such as {{company}} work."
+    style={{ fontSize: num(p.size, s.font_size - 1), color: hex(p.color, s.text_color), fontStyle: p.italic ? "italic" : undefined, fontFamily: s.font }}
+    onChange={(e) => onChange({ text: e.target.value }, "text")} onBlur={onDone} onKeyDown={keys} onClick={stop} onMouseDown={stop} />;
+}
+
 const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
 const num = (v: unknown, d: number) => (typeof v === "number" && !Number.isNaN(v) ? v : d);
 
@@ -548,13 +601,17 @@ function BlockView({ block, s, brand, person }: { block: DesignBlock; s: Design[
   switch (block.type) {
     case "logo": {
       const w = num(p.width, brand?.logo_width ?? 120);
-      return brand?.logo_url ? row(<img src={brand.logo_url} width={w} alt={String(p.alt ?? brand.company_name)} style={{ display: "block", maxWidth: w }} />, { paddingBottom: 8 })
-        : <div className="cv-ph" style={{ width: w, height: Math.round(w * 0.35) }}>Logo (set in Brand kit)</div>;
+      const src = typeof p.src === "string" && /^https?:\/\//i.test(p.src) ? p.src : brand?.logo_url;
+      return src ? row(<img src={src} width={w} alt={String(p.alt ?? brand?.company_name ?? "")} style={{ display: "block", maxWidth: w }} />, { paddingBottom: 8 })
+        : <div className="cv-ph" style={{ width: w, height: Math.round(w * 0.35) }}>Logo: upload one in Properties</div>;
     }
     case "photo": {
       const size = num(p.size, 72);
-      return row(<div className="cv-photo" style={{ width: size, height: size, borderRadius: p.shape === "square" ? 6 : "50%", background: accent }}>
-        {who.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>, { paddingBottom: 8 });
+      const radius = p.shape === "square" ? 6 : "50%";
+      return row(who.photo_url
+        ? <img src={who.photo_url} alt={who.name} width={size} height={size} style={{ display: "block", width: size, height: size, borderRadius: radius, objectFit: "cover" }} />
+        : <div className="cv-photo cv-missing" title="No photo for this person: hidden in their email" style={{ width: size, height: size, borderRadius: radius, background: accent }}>
+          {who.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>, { paddingBottom: 8 });
     }
     case "name":
       return row(who.name, { fontSize: num(p.size, fs + 4), fontWeight: p.bold === false ? 400 : 700, color: hex(p.color, s.text_color), lineHeight: 1.3 });
@@ -662,8 +719,8 @@ function SignatureProps({ design, onChange, disabled }: { design: Design; onChan
   );
 }
 
-function BlockProps({ block, brand, onChange, onDelete, onDuplicate, onDone, disabled }: {
-  block: DesignBlock; brand: Brand | null; onChange: (p: Record<string, unknown>, key?: string) => void;
+function BlockProps({ block, brand, person, canUpload, onChange, onDelete, onDuplicate, onDone, disabled }: {
+  block: DesignBlock; brand: Brand | null; person?: Employee; canUpload: boolean; onChange: (p: Record<string, unknown>, key?: string) => void;
   onDelete: () => void; onDuplicate: () => void; onDone: () => void; disabled: boolean;
 }) {
   const p = block.props;
@@ -690,23 +747,35 @@ function BlockProps({ block, brand, onChange, onDelete, onDuplicate, onDone, dis
       </div>
     );
   };
-  const info = (text: string) => <p className="pp-info">{text}</p>;
+  const info = (text: ReactNode) => <p className="pp-info">{text}</p>;
+  const who = person?.name ?? "this person";
+  const profile = (what: string) => info(<>Filled in for each person from their profile, so there's nothing to type here. In the preview it shows {who}'s {what}. To change someone's, open <Link to="/people">People</Link>.</>);
+  const ownLogo = typeof p.src === "string" && !!p.src;
   return (
     <div className="pp">
       <div className="pp-head"><strong>{LABEL[block.type]}</strong><button className="link-button" onClick={onDone}>Done</button></div>
-      {block.type === "logo" && <>{n("width", "Width (px)", 40, 300, brand?.logo_width ?? 120)}{t("alt", "Alt text", "{{company}}")}{t("link", "Link", "{{website}}")}{info("The image comes from the Brand kit, so one change updates every signature.")}</>}
+      {block.type === "logo" && <>
+        <div className="pp-field"><span>Image</span>
+          <span className="row tight">
+            {canUpload && <ImageUpload disabled={disabled} label={ownLogo || !brand?.logo_url ? "Upload image" : "Use a different image"} onUploaded={(url) => onChange({ src: url })} />}
+            {ownLogo && <button type="button" className="link-button" disabled={disabled} onClick={() => onChange({ src: undefined })}>Use the Brand kit logo</button>}
+          </span>
+          <small>{ownLogo ? "This signature uses its own uploaded image." : brand?.logo_url ? "The Brand kit logo: changing it there updates every signature." : "No logo in the Brand kit yet. Upload one here, or in Brand kit for every signature."}{!canUpload ? " Only admins can upload images." : ""}</small>
+        </div>
+        {n("width", "Width (px)", 40, 300, brand?.logo_width ?? 120)}{t("alt", "Alt text", "{{company}}")}{t("link", "Link", "{{website}}")}</>}
       {block.type === "photo" && <>
         <Field label="Shape"><div className="seg">
           <button className={p.shape !== "square" ? "on" : ""} disabled={disabled} onClick={() => onChange({ shape: "circle" })}>Circle</button>
           <button className={p.shape === "square" ? "on" : ""} disabled={disabled} onClick={() => onChange({ shape: "square" })}>Square</button>
         </div></Field>
-        {n("size", "Size (px)", 40, 140, 72)}{info("Left out for people without a directory photo.")}</>}
-      {block.type === "name" && <>{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}{c("color", "Colour", "#1f2933")}</>}
-      {block.type === "title" && <>{b("show_department", "Department", true)}{b("show_company", "Company name")}{c("color", "Colour", "#2878d0")}</>}
-      {block.type === "contact" && <>{multi("fields", [["phone", "Phone"], ["mobile", "Mobile"], ["email", "Email"], ["website", "Website"]], CONTACT)}{b("inline", "All on one line")}{info("Empty fields are left out for each person.")}</>}
+        {n("size", "Size (px)", 40, 140, 72)}
+        {info(<>Each person's own photo. Upload photos on <Link to="/people">People</Link>; you can also let people upload their own in <Link to="/settings/automation">Automation</Link>. Left out for anyone without a photo{person && !person.photo_url ? `, such as ${who} right now` : ""}.</>)}</>}
+      {block.type === "name" && <>{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}{c("color", "Colour", "#1f2933")}{profile("name")}</>}
+      {block.type === "title" && <>{b("show_department", "Department", true)}{b("show_company", "Company name")}{c("color", "Colour", "#2878d0")}{profile("job title and department")}</>}
+      {block.type === "contact" && <>{multi("fields", [["phone", "Phone"], ["mobile", "Mobile"], ["email", "Email"], ["website", "Website"]], CONTACT)}{b("inline", "All on one line")}{profile("phone numbers and email; empty ones are left out")}</>}
       {block.type === "text" && <>
         <Field label="Text"><textarea rows={3} value={String(p.text ?? "")} disabled={disabled} onChange={(e) => onChange({ text: e.target.value }, "text")} /></Field>
-        {n("size", "Size (px)", 9, 20, 12)}{b("italic", "Italic")}{c("color", "Colour", "#1f2933")}{info("Placeholders such as {{company}} work here.")}</>}
+        {n("size", "Size (px)", 9, 20, 12)}{b("italic", "Italic")}{c("color", "Colour", "#1f2933")}{info("You can also double-click the text on the canvas and type there. Placeholders such as {{company}} work.")}</>}
       {block.type === "divider" && <>{c("color", "Colour", "#e1e6ec")}{n("thickness", "Thickness", 1, 6, 1)}</>}
       {block.type === "spacer" && n("height", "Height (px)", 2, 40, 8)}
       {block.type === "emoji" && <>
@@ -723,12 +792,13 @@ function BlockProps({ block, brand, onChange, onDelete, onDuplicate, onDone, dis
         {n("size", "Size (px)", 12, 36, 20)}
       </>}
       {block.type === "social" && <>{multi("networks", NETWORKS.map(([v, l]) => [v, l]), ["linkedin", "twitter"])}{info("Links are set once in the Brand kit. Networks without a link are hidden in email (shown faded here).")}</>}
-      {block.type === "button" && <>{t("label", "Label", "Book a meeting")}{t("url", "Link", "https://", "Must start with https://")}{c("color", "Colour", "#2878d0")}</>}
-      {block.type === "address" && info("Shows the office address from the Brand kit.")}
+      {block.type === "button" && <>{t("label", "Label", "Book a meeting")}{t("url", "Link", "https://", "Must start with https://")}{c("color", "Colour", "#2878d0")}
+        {info(p.url ? "Double-click the button on the canvas to change its label." : "Add a link: a button without one is left out of the email.")}</>}
+      {block.type === "address" && info(<>Shows the office address from the <Link to="/settings/brand">Brand kit</Link>.</>)}
       {block.type === "delegation" && info("Shown only when someone sends with an approved delegation, e.g. \"on behalf of Arjun Rao, Finance Director\".")}
       {block.type === "verification" && info("Shown only on external email. Recipients check the code on your public verify page.")}
-      {block.type === "banner" && info("Where the campaign banner goes. Which banner appears depends on the sender's department and the recipients; manage them under Campaigns.")}
-      {block.type === "disclaimer" && info("Where disclaimers go. Without this element they're added at the end. Manage them under Disclaimers.")}
+      {block.type === "banner" && info(<>Where the campaign banner goes. Which banner appears depends on the sender's department and the recipients. Change the banners themselves in <Link to="/campaigns">Campaigns</Link>.</>)}
+      {block.type === "disclaimer" && info(<>Where disclaimers go. Without this element they're added at the end. Change their wording in <Link to="/disclaimers">Disclaimers</Link>.</>)}
       {!disabled && (
         <div className="pp-actions">
           <button className="secondary small" onClick={onDuplicate}>Duplicate</button>
@@ -820,7 +890,7 @@ function OlderHtmlView({ rendered, report, canConvert, onConvert, ...c }: Previe
           This older signature was written in HTML and keeps working exactly as it is.
           {canConvert ? <> To change it, <button className="link-button" onClick={onConvert}>rebuild it in the designer</button>.</> : " An admin can rebuild it in the designer to change it."}
         </div>
-        <p className="sub">Rebuilding starts from a layout in your brand colours. The live version stays in use until the new one is approved.</p>
+        <p className="sub">Rebuilding keeps its fields, their order, the font and the colours, and turns them into elements you can edit. Nothing is saved until you click Save draft, and the live version stays in use until the new one is approved.</p>
       </div>
       <div className="se-html-preview">
         <PreviewControlsBar {...c} />

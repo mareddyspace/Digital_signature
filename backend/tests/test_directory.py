@@ -211,3 +211,35 @@ def test_employee_self_service_details(client, directory_of):
         assert ev["actor"] == "self.person@contoso.com" and ev["details"]["self_service"] is True
     finally:
         client.put("/api/settings/self-service", headers=ADMIN, json={"fields": []})
+
+
+def test_photo_upload_for_a_person_survives_sync(client, directory_of):
+    directory_of([person("oid-photo-1", "photo.person@contoso.com", name="Photo Person")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        eid = emp(db, "oid-photo-1").id
+    assert client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"photo_url": "javascript:alert(1)"}).status_code == 422
+    url = "https://cdn.contoso.com/photo-person.png"
+    r = client.put(f"/api/employees/{eid}/details", headers=ADMIN, json={"photo_url": url})
+    assert r.status_code == 200, r.text
+    assert r.json()["photo_url"] == url and r.json()["local_fields"] == ["photo_url"]
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)  # the directory has no photo
+        assert emp(db, "oid-photo-1").photo_url == url
+    # The signature shows it.
+    html = client.post("/api/templates/preview", headers=ADMIN, json={
+        "html": "{{#photo_url}}<img src=\"{{photo_url}}\">{{/photo_url}}", "employee_email": "photo.person@contoso.com"}).json()["html"]
+    assert url in html
+    # People may upload their own once an admin allows it.
+    me = as_user("photo.person@contoso.com")
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    assert client.put("/api/me/details", headers=me, json={"photo_url": url}).status_code == 403
+    assert client.post("/api/me/photo", headers=me, json={"filename": "me.png", "data_base64": png}).status_code == 403
+    client.put("/api/settings/self-service", headers=ADMIN, json={"fields": ["photo_url"]})
+    try:
+        assert client.put("/api/me/details", headers=me, json={"photo_url": ""}).json()["photo_url"] == ""
+        r = client.post("/api/me/photo", headers=me, json={"filename": "me.png", "data_base64": png})
+        assert r.status_code == 200, r.text
+        assert "/img/" in r.json()["photo_url"] and r.json()["local_fields"] == ["photo_url"]
+    finally:
+        client.put("/api/settings/self-service", headers=ADMIN, json={"fields": []})

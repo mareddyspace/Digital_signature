@@ -97,7 +97,9 @@ export interface Employee {
   role: string;
   data_issues: string[];
   synced_at: string;
-  /** Editable fields (job_title, phone, mobile) currently showing a value an admin filled in. */
+  /** The photo signatures show: from the directory, or uploaded in SignGuard. */
+  photo_url?: string;
+  /** Editable fields (job_title, phone, mobile, photo_url) currently showing a value filled in in SignGuard. */
   local_fields?: string[];
 }
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmt, type Delegation, type Employee, type Permission } from "../api";
-import { Badge, ErrorNote, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, useLoad } from "../ui";
+import { Badge, ErrorNote, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, photoFile, useLoad } from "../ui";
 
 interface MyTrustData {
   me: { name: string; email: string; job_title: string; department: string };
@@ -144,7 +144,7 @@ function InstallInOutlook({ html }: { html: string }) {
 }
 
 type Details = Employee & { editable: string[]; from_directory: string[] };
-const FIELD_TEXT: Record<string, string> = { job_title: "Job title", phone: "Phone", mobile: "Mobile" };
+const FIELD_TEXT: Record<string, string> = { job_title: "Job title", phone: "Phone", mobile: "Mobile", photo_url: "Photo" };
 
 /** The person's own signature details; fields an admin opened for self-service can be filled in here. */
 function MyDetails({ onSaved }: { onSaved: () => void }) {
@@ -156,7 +156,15 @@ function MyDetails({ onSaved }: { onSaved: () => void }) {
   const me = d.data;
   const canEdit = (f: string) => me.editable.includes(f) && !me.from_directory.includes(f);
   const value = (f: string) => form[f] ?? String(me[f as keyof Employee] ?? "");
-  const changed = me.editable.filter((f) => canEdit(f) && form[f] !== undefined && form[f] !== String(me[f as keyof Employee] ?? ""));
+  const changed = me.editable.filter((f) => f !== "photo_url" && canEdit(f) && form[f] !== undefined && form[f] !== String(me[f as keyof Employee] ?? ""));
+  const photoAction = async (fn: () => Promise<unknown>, text: string) => {
+    setBusy(true); setMsg(null);
+    try { await fn(); setMsg({ good: true, text }); d.reload(); onSaved(); }
+    catch (e) { setMsg({ good: false, text: (e as Error).message }); }
+    finally { setBusy(false); }
+  };
+  const uploadPhoto = (file: File) => photoAction(async () => api("/me/photo", { body: await photoFile(file) }), "Photo saved. Your signature uses it from your next email.");
+  const removePhoto = () => photoAction(() => api("/me/details", { method: "PUT", body: { photo_url: "" } }), "Photo removed.");
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
@@ -179,7 +187,21 @@ function MyDetails({ onSaved }: { onSaved: () => void }) {
           </label>
         ))}
       </div>
-      {me.editable.length > 0 && <div className="row tight" style={{ marginTop: 12 }}><button onClick={save} disabled={busy || changed.length === 0}>{busy ? "Saving…" : "Save details"}</button></div>}
+      <div className="field" style={{ marginTop: 12 }}>Photo
+        <div className="photo-edit">
+          {me.photo_url ? <img src={me.photo_url} alt="Your photo" className="photo-thumb" /> : <span className="photo-thumb empty" aria-hidden="true">{me.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span>}
+          {canEdit("photo_url") ? (
+            <span className="row tight">
+              <label className={`file-button small ${busy ? "disabled" : ""}`}>{busy ? "Uploading…" : me.photo_url ? "Change photo" : "Upload photo"}
+                <input type="file" accept="image/png,image/jpeg,image/gif" disabled={busy}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadPhoto(f); }} />
+              </label>
+              {me.photo_url && <button type="button" className="link-button" disabled={busy} onClick={() => removePhoto()}>Remove</button>}
+            </span>
+          ) : <small className="sub">{me.from_directory.includes("photo_url") ? "From your company directory" : "Ask your admin"}</small>}
+        </div>
+      </div>
+      {me.editable.some((f) => f !== "photo_url") && <div className="row tight" style={{ marginTop: 12 }}><button onClick={save} disabled={busy || changed.length === 0}>{busy ? "Saving…" : "Save details"}</button></div>}
       {msg && <div className={`note ${msg.good ? "good" : "bad"}`}>{msg.text}</div>}
     </div>
   );

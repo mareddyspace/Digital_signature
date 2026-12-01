@@ -257,20 +257,25 @@ export function breakable(email: string): ReactNode {
 }
 
 /** Upload a PNG, JPEG or GIF to SignGuard; calls onUploaded with its public address (/img/...). */
-export function ImageUpload({ onUploaded, disabled }: { onUploaded: (url: string) => void; disabled?: boolean }) {
+/** An image file as the upload endpoints take it; checks the size first. */
+export async function photoFile(file: File): Promise<{ filename: string; data_base64: string }> {
+  if (file.size > 512 * 1024) throw new Error("Images must be 512 KB or smaller");
+  const data = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
+    r.onerror = () => reject(new Error("The file couldn't be read"));
+    r.readAsDataURL(file);
+  });
+  return { filename: file.name, data_base64: data };
+}
+
+export function ImageUpload({ onUploaded, disabled, label = "Upload image" }: { onUploaded: (url: string) => void; disabled?: boolean; label?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pick = async (file: File) => {
     setBusy(true); setError(null);
     try {
-      if (file.size > 512 * 1024) throw new Error("Images must be 512 KB or smaller");
-      const data = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
-        r.onerror = () => reject(new Error("The file couldn't be read"));
-        r.readAsDataURL(file);
-      });
-      const a = await api<{ url: string }>("/assets", { body: { filename: file.name, data_base64: data } });
+      const a = await api<{ url: string }>("/assets", { body: await photoFile(file) });
       onUploaded(a.url);
     } catch (e) {
       setError((e as Error).message);
@@ -281,7 +286,7 @@ export function ImageUpload({ onUploaded, disabled }: { onUploaded: (url: string
   return (
     <span className="image-upload">
       <label className={`file-button small ${disabled || busy ? "disabled" : ""}`}>
-        {busy ? "Uploading…" : "Upload image"}
+        {busy ? "Uploading…" : label}
         <input type="file" accept="image/png,image/jpeg,image/gif" disabled={disabled || busy}
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pick(f); }} />
       </label>

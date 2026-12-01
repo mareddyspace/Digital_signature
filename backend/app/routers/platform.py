@@ -137,6 +137,17 @@ def compile_design(body: DesignIn, db: Session = Depends(get_db), _: Employee = 
     return out
 
 
+class FromHtmlIn(BaseModel):
+    html: str = Field(max_length=60_000)
+
+
+@router.post("/designer/from-html")
+def design_from_html(body: FromHtmlIn, db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """Rebuild an older HTML signature in the designer. Nothing is saved; the editor shows it first."""
+    brand = extras.brand_dict(extras.get_brand(db))
+    return {"design": designer.from_html(body.html, brand)}
+
+
 @router.get("/designer/starters")
 def starters(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
     brand = extras.brand_dict(extras.get_brand(db))

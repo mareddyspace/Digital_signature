@@ -342,3 +342,21 @@ def test_editor_marks_change_nothing_else(client):
         assert designer.strip_editor_marks(marked).replace("\n", "") == plain.replace("\n", "")
     r = client.post("/api/designer/compile", headers=ADMIN, json={"design": designer.starter("corporate", {}), "editor": True}).json()
     assert "data-sg-block" not in r["html"] and 'data-sg-block="b1"' in r["editor_html"]
+
+
+def test_older_html_signatures_rebuild_in_the_designer(client):
+    from app.seed import FINANCE, FULL, SHORT
+    d = designer.from_html(FULL, {})
+    assert [b["type"] for b in d["blocks"]] == ["name", "delegation", "title", "contact", "verification", "banner", "disclaimer"]
+    assert d["blocks"][0]["props"]["size"] == 15 and d["blocks"][0]["props"]["color"] == "#102a43"
+    assert d["blocks"][2]["props"]["show_department"] and d["blocks"][2]["props"]["show_company"]
+    assert d["blocks"][3]["props"]["fields"] == ["phone", "mobile", "email"]
+    assert d["settings"]["font"].startswith("Arial") and d["settings"]["font_size"] == 13
+    fin = designer.from_html(FINANCE, {})
+    notice = [b for b in fin["blocks"] if b["type"] == "text"]
+    assert notice and notice[0]["props"]["text"].startswith("{{company}} Finance will never ask")
+    assert [b["type"] for b in designer.from_html(SHORT, {})["blocks"]][:4] == ["name", "title", "contact", "delegation"]
+    assert "{{verification_code}}" in designer.compile_design(fin)
+    assert designer.from_html("<p>hello</p>", {})["blocks"]  # nothing recognisable: a starter layout
+    r = client.post("/api/designer/from-html", headers=ADMIN, json={"html": FULL})
+    assert r.status_code == 200 and r.json()["design"]["blocks"][0]["type"] == "name"

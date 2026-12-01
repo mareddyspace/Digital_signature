@@ -395,6 +395,19 @@ A new Automation switch, "Sync people from the directory every 6 hours" (off by 
 
 **Files.** `admin-web/src/pages/SignatureEditor.tsx`, `SignatureEditor.css`, `Signatures.tsx`. **Tests:** type check; browser at 1366 px and tablet (New signature tabs, older HTML view, designer tabs, Guides on/off, hint text, conditional tags).
 
+### 4.25 Editing that no longer dead-ends; people's photos (1 Dec 2026)
+
+Reported after the 1 Dec deploy: fields in the designer weren't accessible, the signature's words couldn't be edited, and photo upload didn't work. Causes and fixes:
+
+- **Locked signatures said why only at the top of the page.** A version waiting for approval disables every field; with "Two admins" and one admin it can never be approved. A bar above the canvas now says why, with **Withdraw to edit** (and a link to the approval settings when you are the only admin). People without an editing role see "View only".
+- **Older HTML signatures could only be replaced by a starter.** `POST /api/designer/from-html` (`designer.from_html`) rebuilds one as designer elements: the same fields in the same order, its font, text size and colours, text lines (such as the Finance payment notice) as Text elements with their placeholders, banner and disclaimer at the end. Nothing is saved until Save draft; the live version stays until the new one is approved. Labels such as "Phone:" become the designer's own ("T").
+- **Typing on the canvas.** Double-click (or Enter on a selected element) to type in a Text element or a Button's label; Esc or clicking outside finishes. Each burst of typing is one undo step. Name, title, contact details and photo are each person's own: the canvas says "From Sara's profile", and Properties links to People.
+- **Undo/Redo recorded nothing in development.** The history update had a side effect that React runs twice; it is now pure. Ctrl+Z / Ctrl+Y also work while a Properties field has focus.
+- **People's photos.** Microsoft directory sync brings no photos, so the Photo element was always empty. Admins upload one in the person's drawer on People (Change details → Photo); with "Photo" switched on in Automation → Employee self-service, people upload their own on My signature (`POST /api/me/photo`). Stored like other images (section 4.22) and used only while the directory has no photo; sync keeps it (`employees.local_photo_url`, migration 0008).
+- **Logo from inside the designer.** The Logo element's properties can upload an image for this signature only, or go back to the Brand kit logo. Only admins can upload.
+
+Not changed: banner and disclaimer wording is still edited in Campaigns and Disclaimers (Properties links there).
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:
