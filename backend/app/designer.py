@@ -700,6 +700,22 @@ def starter(kind: str, brand: dict | None = None) -> dict:
                              "linkedin_from": "person",
                              "networks": ["linkedin", "youtube", "instagram", "facebook", "twitter"]})]),
             ({}, [(0, t, p) for t, p in tail]))
+    if kind == "headshot-logo":
+        # The most common premium layout: round headshot, details with contact icons, logo on the right,
+        # then the brand band with the website and social icons.
+        return rows(
+            ({"padding": 4, "columns": [{"width": 22, "valign": "middle", "align": "center"}, {"valign": "middle"},
+                                         {"width": 26, "valign": "middle", "align": "right"}]},
+             [(0, "photo", {"size": 96}),
+              (1, "name", {"size": 20, "color": text}), (1, "title", {"show_company": True}), (1, "delegation", {}),
+              (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "mobile", "email", "website"], "label_style": "icons"}),
+              (2, "logo", {"width": 120})]),
+            ({"background": accent, "padding": 8, "columns": [{"valign": "middle"}, {"width": 46, "align": "right", "valign": "middle"}]},
+             [(0, "address", {"color": "#ffffff"}),
+              (1, "social", {"style": "icons", "colors": "custom", "color": "#ffffff", "size": "medium",
+                             "linkedin_from": "person", "networks": ["linkedin", "youtube", "instagram", "facebook", "twitter"]})]),
+            ({}, [(0, t, p) for t, p in tail]))
     if kind == "basic":
         # A short signature: who you are and how to reach you.
         return rows(
@@ -831,6 +847,7 @@ def starter(kind: str, brand: dict | None = None) -> dict:
 # The gallery shown when making a new signature: (id, name, what it suits).
 GALLERY = (
     ("official", "Official (full)", "Logo, every contact detail, address and clickable icons"),
+    ("headshot-logo", "Headshot and logo", "Round photo, contact icons, logo on the right, brand band"),
     ("basic", "Basic", "Name, title, phone and email: short and clean"),
     ("executive", "Executive", "Round photo beside your details, with a divider line"),
     ("header-band", "Colour header", "Name on a band of your brand colour, logo on the right"),

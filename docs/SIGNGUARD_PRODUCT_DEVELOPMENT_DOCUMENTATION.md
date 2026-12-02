@@ -851,3 +851,15 @@ None of this reaches the email HTML.
   - The dimming outside the circle was **white**, so on a white picture the frame was invisible.
   - The picture was held to the frame's edges: a real mouse drag moved it 85 px and then stopped.
   - **Fix:** dark dimming (55%) with a white ring, a "Drag to move" hint, free dragging (the picture only has to keep about 24 px inside the frame), and zoom from 40% to 400%. Gaps are white for photos and transparent for logos. Not yet re-tested on live; it needs the push.
+
+### 4.37 Market comparison (2 Dec): how professional signatures look, internal vs external
+
+Sources: Exclaimer handbook and support, CodeTwo user guide, HubSpot, G2, WiseStamp, Stripo.
+- **Elements:** name, title, company, phone, email, logo are core. Headshot for client-facing roles. Social **icons** rather than text links. A contrasting footer band for icons and company information. One banner or CTA (booking link). HTML tables.
+- **SignGuard:** has all of these. Outlook showed only text because the **live rules still point at the install templates** (text-only), not because of a missing capability.
+- **Internal vs external:**
+  - CodeTwo says internal mail doesn't need company information, a banner or a disclaimer.
+  - "Internal recipients only" applies only when all recipients are internal, so mixed recipients get the external signature. SignGuard does the same.
+  - The owner wants the emphasis reversed (full official internally and to yourself, basic externally); that's set through rules.
+- **Not matched:** CodeTwo's cloud-mode message splitting (a separate copy per recipient group). It needs a server-side mail connector, which means a tenant change; not proposed now.
+- **Added:** gallery design "Headshot and logo" (round photo, contact icons, logo on the right, brand band with address and social icons). The gallery now has 15 designs.
