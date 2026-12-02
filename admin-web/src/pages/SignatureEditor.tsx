@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Drag
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeNode, type FreeformDesign } from "../api";
 import FreeformStudio from "./FreeformStudio";
-import { AdjustPhoto, Badge, Drawer, ImageUpload, ScoreBadge, SeverityBadge, SignatureThumb, StateBadge, useConfirm, useLoad } from "../ui";
+import { AdjustPhoto, Badge, Drawer, EmailPreview, ImageUpload, type PreviewLook, ScoreBadge, SeverityBadge, SignatureThumb, StateBadge, useConfirm, useLoad } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
 // ---------------------------------------------------------------- metadata
@@ -1038,16 +1038,22 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
       const items = fields.filter((f) => vals[f]?.[1]).map((f) => (
         <span key={f} style={{ marginRight: p.inline ? 12 : 0, display: p.inline ? "inline" : "block", padding: p.inline ? 0 : "1px 0" }}>
           {showLabels && p.label_style === "icons"
-            ? <><img src={`/icons/glyph/${({ booking_url: "website", personal_linkedin: "website", office: "address" } as Record<string, string>)[f] ?? f}/${accent.slice(1).toLowerCase()}/${Math.max(14, fs + 3)}.png`} alt="" width={Math.max(14, fs + 3)} height={Math.max(14, fs + 3)} style={{ verticalAlign: "middle" }} />&nbsp;&nbsp;</>
+            ? <><img src={`/icons/glyph/${({ booking_url: "website", personal_linkedin: "website", office: "address" } as Record<string, string>)[f] ?? f}/${s.accent.slice(1).toLowerCase()}/${Math.max(14, fs + 3)}.png`} alt="" width={Math.max(14, fs + 3)} height={Math.max(14, fs + 3)} style={{ verticalAlign: "middle" }} />&nbsp;&nbsp;</>
             : showLabels && labelOf(f) && <><b style={{ color: accent }}>{labelOf(f)}</b>&nbsp;</>}{vals[f][1]}
         </span>
       ));
       return row(items.length ? items : <span className="cv-dim">No contact details for this person</span>, { fontSize: fs - 1 });
     }
-    case "text":
-      return row(String(p.text || "") || <span className="cv-dim">Double-click to type</span>,
+    case "text": {
+      // Fields typed into text ({{company}}, {{website_label}}…) show this person's values, as the email will.
+      const site = (brand?.website ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+      const fill: Record<string, string> = { name: who.name, job_title: who.job_title, department: who.department, phone: who.phone, mobile: who.mobile,
+        email: who.email, company: brand?.company_name ?? "", website: brand?.website ?? "", website_label: site, address: brand?.address ?? "" };
+      const shown = String(p.text || "").replace(/\{\{(\w+)\}\}/g, (m, k: string) => fill[k] ?? m);
+      return row(shown || <span className="cv-dim">Double-click to type</span>,
         { fontSize: num(p.size, fs - 1), color: hex(p.color, s.text_color), fontStyle: p.italic ? "italic" : undefined, fontWeight: p.bold ? 700 : undefined,
           textDecoration: p.link ? "underline" : undefined, whiteSpace: "pre-wrap", padding: "4px 0" });
+    }
     case "image": {
       const w = num(p.width, 160);
       return typeof p.src === "string" && /^https?:\/\//i.test(p.src)
@@ -1090,7 +1096,7 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
             : { display: "inline-block", marginRight: 6, padding: "3px 8px", background: tint, color: "#fff", borderRadius: 3, fontSize: size, fontWeight: 700 };
         const why = has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then";
         if (style === "icons") {
-          const q = [...(p.icon_shape === "rounded" || p.icon_shape === "square" ? [`shape=${p.icon_shape}`] : []), ...(tint.toLowerCase() === "#ffffff" ? [`ink=${accent.slice(1).toLowerCase()}`] : [])];
+          const q = [...(p.icon_shape === "rounded" || p.icon_shape === "square" ? [`shape=${p.icon_shape}`] : []), ...(tint.toLowerCase() === "#ffffff" ? [`ink=${s.accent.slice(1).toLowerCase()}`] : [])];
           const shape = q.length ? `?${q.join("&")}` : "";
           return <img key={n} className={has ? "" : "cv-missing"} title={why} alt={meta[1]} width={iconPx} height={iconPx}
             src={brand?.icon_images?.[n] || `/icons/${n}/${tint.slice(1).toLowerCase()}/${iconPx}.png${shape}`} style={{ display: "inline-block", marginRight: 7, verticalAlign: "middle" }} />;
@@ -1099,7 +1105,7 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
       }), { padding: "6px 0 2px" });
     }
     case "address":
-      return row(<>{p.icon ? <><img src={`/icons/glyph/address/${accent.slice(1).toLowerCase()}/${Math.max(14, fs + 3)}.png`} alt="" width={Math.max(14, fs + 3)} height={Math.max(14, fs + 3)} style={{ verticalAlign: "middle" }} />&nbsp;&nbsp;</> : null}
+      return row(<>{p.icon ? <><img src={`/icons/glyph/address/${s.accent.slice(1).toLowerCase()}/${Math.max(14, fs + 3)}.png`} alt="" width={Math.max(14, fs + 3)} height={Math.max(14, fs + 3)} style={{ verticalAlign: "middle" }} />&nbsp;&nbsp;</> : null}
         {typedText(p.text) || brand?.address || <span className="cv-dim">Address: double-click to type one, or set it in the Brand kit</span>}</>, { fontSize: fs - 2, color: hex(p.color, muted) });
     case "button": {
       const has = p.link_to === "booking" ? !!who.booking_url : !!p.url;
@@ -1574,6 +1580,7 @@ function OlderHtmlView({ rendered, report, canConvert, onConvert, ...c }: Previe
 function DesignPicker({ person, onClose, onPick }: { person: string; onClose: () => void; onPick: (d: AnyDesign) => void }) {
   const [items, setItems] = useState<{ id: string; name: string; description?: string; group?: string; design: AnyDesign; preview?: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [look, setLook] = useState<PreviewLook>("desktop");
   useEffect(() => {
     (async () => {
       const list = await api<{ id: string; name: string; description?: string; group?: string; design: AnyDesign }[]>("/designer/starters");
@@ -1588,12 +1595,23 @@ function DesignPicker({ person, onClose, onPick }: { person: string; onClose: ()
   return (
     <Drawer title="Change design" onClose={onClose} width={900}>
       <p className="sub" style={{ marginTop: 0 }}>Pick a design to start this signature again from. It becomes a new draft: people keep the live signature until it's approved, and Undo (Ctrl+Z) brings the current design back.</p>
+      <div className="row tight" style={{ marginBottom: 6 }}>
+        <span className="seg">{([["desktop", "Desktop"], ["mobile", "Phone"], ["dark", "Dark mode"]] as const).map(([v, l]) => (
+          <button key={v} type="button" className={look === v ? "on" : ""} onClick={() => setLook(v)}>{l}</button>))}</span>
+        <span className="sub">{look === "dark" ? "Approximation: Outlook.com and Apple Mail invert colours like this; Outlook for Windows and Gmail differ." : look === "mobile" ? "Apple Mail and Gmail shrink the signature to the phone's width." : `Shown with ${person}'s details and your Brand kit.`}</span>
+      </div>
       {error && <div className="note bad">{error}</div>}
       {[...new Set(items.map((x) => x.group ?? "Layouts"))].map((g) => (
         <div key={g}>
-          <h3 className="pick-group">{g === "Gallery" ? "Designs" : g === "Classic" ? "Classic layouts" : g}</h3>
-          <div className="pick-grid">
-            {items.filter((x) => (x.group ?? "Layouts") === g).map((x) => (
+          <h3 className="pick-group">{g === "Premium" ? "Premium designs" : g === "Gallery" ? "More designs" : g === "Classic" ? "Classic layouts" : g}</h3>
+          <div className={g === "Premium" ? "gallery-big" : "pick-grid"}>
+            {items.filter((x) => (x.group ?? "Layouts") === g).map((x) => g === "Premium" ? (
+              <button key={x.id} className="gallery-card" onClick={() => onPick(x.design)}>
+                <EmailPreview html={x.preview ?? ""} look={look} height={look === "mobile" ? 300 : 250} />
+                <b>{x.name}</b>
+                {x.description && <small className="pick-desc">{x.description}</small>}
+              </button>
+            ) : (
               <button key={x.id} className="pick" onClick={() => onPick(x.design)}>
                 <SignatureThumb html={x.preview ?? ""} height={120} />
                 <span>{x.name}</span>

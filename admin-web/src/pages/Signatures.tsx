@@ -206,7 +206,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
   const [mode, setMode] = useState<Start>(start);
   const [name, setName] = useState("");
   const [starters, setStarters] = useState<{ id: string; name: string; description?: string; group?: string; design: Design; html?: string; preview?: string }[]>([]);
-  const [picked, setPicked] = useState<string>("executive");
+  const [picked, setPicked] = useState<string>("modern-corporate");
   const [prompt, setPrompt] = useState("");
   const [variants, setVariants] = useState<(AiVariant & { preview?: string })[]>([]);
   const [pickedAi, setPickedAi] = useState(0);
@@ -288,7 +288,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
             <>
               {[...new Set(starters.map((s) => s.group ?? "Layouts"))].map((g) => (
                 <div key={g}>
-                  <h3 className="pick-group">{g === "Gallery" ? "Designs" : g === "Classic" ? "Classic layouts" : g}</h3>
+                  <h3 className="pick-group">{g === "Premium" ? "Premium designs" : g === "Gallery" ? "More designs" : g === "Classic" ? "Classic layouts" : g}</h3>
                   <div className="pick-grid">
                     {starters.filter((s) => (s.group ?? "Layouts") === g).map((s) => (
                       <button key={s.id} className={`pick ${picked === s.id ? "on" : ""}`} onClick={() => setPicked(s.id)} aria-pressed={picked === s.id}>

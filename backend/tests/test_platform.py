@@ -667,3 +667,49 @@ def test_official_design_uses_contact_icons_and_a_brand_band(client):
     assert client.get("/icons/glyph/fax/2878d0/16.png").status_code == 404
     assert client.get("/icons/linkedin/ffffff/24.png?ink=2878d0").status_code == 200
     assert client.get("/icons/linkedin/ffffff/24.png?ink=nothex").status_code == 404
+
+
+def test_band_icons_keep_a_visible_mark_and_white_text_on_a_band_is_fine(client):
+    from app import compliance
+    starters = {s["id"]: s for s in client.get("/api/designer/starters", headers=ADMIN).json()}
+    design = starters["official"]["design"]
+    accent = design["settings"]["accent"].lstrip("#").lower()
+    html = designer.compile_design(designer.normalize(design))
+    assert f"ink={accent}" in html and "ink=ffffff" not in html  # found live: white marks on white icons
+    assert f"/icons/glyph/phone/{accent}/" in html
+    report = compliance.check(html)
+    assert not any("Low-contrast" in i["message"] for i in report["issues"]), report["issues"]
+    # White text with no coloured background behind it is still reported.
+    bad = compliance.check('<table><tr><td style="color:#ffffff;">Hidden</td></tr></table>')
+    assert any("Low-contrast" in i["message"] for i in bad["issues"])
+
+
+def test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html(client):
+    import re as _re
+    from app import compliance, freeform
+    from app.rendering import check_template, render
+    starters = client.get("/api/designer/starters", headers=ADMIN).json()
+    premium = [s for s in starters if s["group"] == "Premium"]
+    assert [s["id"] for s in premium] == list(freeform.PREMIUM)  # 8, in order
+    values = {"name": "Asha Rao", "job_title": "Head of Training", "department": "Learning", "company": "Acme",
+              "phone": "+91 90000 00000", "email": "asha@acme.example", "website": "https://acme.example",
+              "website_label": "acme.example", "logo_url": "https://acme.example/logo.png", "photo_url": "https://acme.example/p.jpg",
+              "linkedin_url": "https://www.linkedin.com/company/acme/", "booking_url": "https://acme.example/book",
+              "address": "1 Main Road"}
+    shapes = set()
+    for s in premium:
+        d = s["design"]
+        assert d["mode"] == "freeform" and not freeform.problems(d), (s["id"], freeform.problems(d))
+        html = freeform.compile_design(d)
+        assert not check_template(html), (s["id"], check_template(html))
+        assert len(html) < 20000, (s["id"], len(html))
+        report = compliance.check(html)
+        assert report["score"] >= 85 and not report["blocking"], (s["id"], report["issues"])
+        out = render(html, values)
+        assert "Asha Rao" in out and "{{" not in out, s["id"]
+        for href in _re.findall(r'href="([^"]*)"', out):
+            assert href.startswith(("https://", "mailto:", "tel:")), (s["id"], href)
+        shapes.add(tuple(sorted((n["type"], n["x"], n["w"]) for n in d["nodes"])))
+    assert len(shapes) == 8  # genuinely different layouts, not one layout recoloured
+    fonts = {s["design"]["settings"]["font"] for s in premium}
+    assert len(fonts) >= 4

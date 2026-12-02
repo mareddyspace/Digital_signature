@@ -780,3 +780,13 @@ th[aria-sort="ascending"] .th-arrow, th[aria-sort="descending"] .th-arrow { colo
 .crop-frame.square .crop-mask { box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 1px rgba(16, 24, 40, 0.4); outline: none; }
 .crop-frame.circle { background: #fff; }
 .crop-frame::after { content: "Drag to move"; position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); padding: 2px 8px; border-radius: 9px; background: rgba(16, 24, 40, 0.6); color: #fff; font: 600 11px/16px var(--font); pointer-events: none; }
+
+/* Gallery previews: desktop, phone and dark (2 Dec 2026) */
+.email-preview { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.email-preview iframe { border: 0; display: block; }
+.email-preview.mobile { width: 377px; max-width: 100%; margin: 0 auto; border-radius: 22px; border-width: 6px; border-color: #1f2933; }
+.email-preview.dark { background: #1e1e1e; }
+.gallery-big { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; margin-top: 8px; }
+.gallery-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; cursor: pointer; }
+.gallery-card:hover, .gallery-card:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.gallery-card b { font-size: 14px; }

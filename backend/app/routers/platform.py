@@ -193,6 +193,8 @@ def starters(db: Session = Depends(get_db), _: Employee = Depends(require_role(*
     from .. import freeform
     gallery = [{"id": k, "name": n, "description": d, "group": "Gallery", "design": designer.normalize(designer.starter(k, brand))}
                for k, n, d in designer.GALLERY]
+    premium = [{"id": k, "name": n, "description": d, "group": "Premium", "design": freeform.starter(k, brand)}
+               for k, (n, d) in freeform.PREMIUM.items()]
     # Freeform: place anything anywhere (freeform.py).
     free = [{"id": k, "name": n, "description": d, "group": "Freeform", "design": freeform.starter(k, brand)}
             for k, n, d in (("free-card", "Freeform card", "Drag anything anywhere; logo top right"),
@@ -200,7 +202,7 @@ def starters(db: Session = Depends(get_db), _: Employee = Depends(require_role(*
     classic = [{"id": k, "name": n, "description": "", "group": "Classic", "design": designer.normalize(designer.starter(k, brand))}
                for k, n in (("corporate", "Corporate"), ("split", "Modern two-column"), ("beside", "Logo beside details"),
                             ("card", "Card with photo"), ("centered", "Centred"), ("minimal", "Minimal"))]
-    return gallery + free + classic
+    return premium + gallery + free + classic
 
 
 class AiIn(BaseModel):

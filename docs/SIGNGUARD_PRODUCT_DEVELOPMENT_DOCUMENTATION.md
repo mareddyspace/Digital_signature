@@ -863,3 +863,68 @@ Sources: Exclaimer handbook and support, CodeTwo user guide, HubSpot, G2, WiseSt
   - The owner wants the emphasis reversed (full official internally and to yourself, basic externally); that's set through rules.
 - **Not matched:** CodeTwo's cloud-mode message splitting (a separate copy per recipient group). It needs a server-side mail connector, which means a tenant change; not proposed now.
 - **Added:** gallery design "Headshot and logo" (round photo, contact icons, logo on the right, brand band with address and social icons). The gallery now has 15 designs.
+
+### 4.38 Premium official applied on live; bugs found in its HTML (2 Dec, 16:53)
+
+- Live build a5bc281; `/icons/glyph/phone/2878d0/16.png` returns 200.
+- VKnowTech official → Change design → Official (full): opened in the canvas (14 elements, including the band shape) and autosaved; no layout problems.
+- Rendered HTML inspected on live:
+  - no unfilled `{{…}}`;
+  - 8 links all valid (website, tel, mailto, LinkedIn, YouTube, Instagram, Facebook);
+  - 9 images (logo, 4 contact icons, 4 social icons);
+  - compliance 95.
+- **Bugs found:**
+  1. The white social icons on the band had white marks (`ink=ffffff`), so they would show as blank circles in Outlook. Cause: inside an element, `accent` is the element's own colour when it has one. **Fix:** marks and contact or map-pin icons use the signature's brand colour (`s_accent`).
+  2. False "low-contrast white text": the check ignored the band behind the text. **Fix:** `_text_on_background` walks the HTML and uses the nearest enclosing background.
+  3. The canvas showed `{{website_label}}` literally in a text element. **Fix:** text on the canvas fills in fields as the email does.
+- New test `test_band_icons_keep_a_visible_mark_and_white_text_on_a_band_is_fine`.
+- After deploy, the live draft must be re-saved (or the design re-applied) so its stored HTML is recompiled.
+
+### 4.39 Premium gallery redesign (2 Dec, evening)
+
+**References studied:** Exclaimer's design guide and professional examples; Really Good Signatures examples.
+- Rules adopted:
+  - about 600 px wide, tables and inline styles;
+  - logos ≤ 200 px wide; headshots around 100 px;
+  - 2–3 colours; thin accent dividers;
+  - avoid background colours (dark mode);
+  - 3–4 icons; one CTA or banner;
+  - disclaimer small and last.
+- Patterns used: divider-led, logo-forward, colour edge or card.
+
+**Why the old designs looked basic:**
+- The 15 gallery layouts were one stack (name, title, contact) rearranged, in one font at the same sizes.
+- No type hierarchy (no spaced capitals, light or heavy weights, serif, fine rules).
+- Letter labels and letter icons.
+- An empty Brand kit until today.
+- A white-on-blue band that can fail in dark mode.
+
+**Premium designs** (`freeform.PREMIUM`; freeform, so they open straight in the canvas with every element separate):
+
+| Design | Layout | Type | Detail |
+|---|---|---|---|
+| Executive Luxury | logo, fine rule, stacked identity | Georgia; 24 px light name; spaced capitals title | grey icons, one-line contact |
+| Modern Corporate | logo · vertical brand bar · details | Arial; bold name, capitals title | round contact icons, rounded social icons |
+| Minimal Elegant | name, italic role, 40 px accent rule | Helvetica light | one line of contact, no logo |
+| Creative Studio | colour edge, square photo, details | Trebuchet; 24 px bold name | square icons |
+| Technology / SaaS | outlined rounded card | Segoe UI | inline icons, "Visit our website" button |
+| Sales & Marketing | round photo, details, booking button | Arial | banner slot, network icons |
+| Professional Profile | centred column | Arial; spaced capitals | logo at the foot |
+| Brand Campaign | brand bar, details, tinted panel with CTA | Arial | website button, icons |
+
+- Colours come only from the Brand kit (primary → accent, secondary → text). Dark grey or light tint only where needed.
+- Buttons can now open the company website (`link_to: "website"`), left out when there is none.
+- Gallery previews: **Desktop / Phone / Dark mode** (Change design). Phone = a 375 px screen showing the signature shrunk, as Apple Mail and Gmail do. Dark = full colour inversion with pictures restored (an approximation of Outlook.com and Apple Mail).
+
+**Limits, stated plainly:**
+- Outlook for Windows ignores `border-radius` (rounded card, rounded buttons and photo corners appear square).
+- Outlook for Windows ignores `letter-spacing` in some versions.
+- Gmail and Outlook for Windows apply their own dark-mode colour changes.
+- Mobile layouts stay side-by-side and shrink: no stacking, because Outlook doesn't support media queries.
+
+**Test (written):** `test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html`:
+- 8 designs, no layout problems, no Outlook problems, HTML < 20 KB, compliance ≥ 85, nothing blocking;
+- every rendered link is https, mailto or tel;
+- 8 different layouts; at least 4 fonts.
+
+Not yet run.

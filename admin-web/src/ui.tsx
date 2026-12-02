@@ -176,6 +176,27 @@ export function SignatureThumb({ html, height = 132 }: { html: string; height?: 
   );
 }
 
+export type PreviewLook = "desktop" | "mobile" | "dark";
+
+/** A signature as recipients see it: on a desktop, on a phone (Apple Mail and Gmail shrink a wider
+ * signature to the screen), or in dark mode. Dark mode is an approximation of the full colour inversion
+ * Outlook.com and Apple Mail apply; Outlook for Windows and Gmail treat colours differently. */
+export function EmailPreview({ html, look, height = 260 }: { html: string; look: PreviewLook; height?: number }) {
+  const phone = look === "mobile";
+  const dark = look === "dark";
+  const body = dark
+    ? `<body style="margin:16px;background:#1e1e1e;"><div style="filter:invert(1) hue-rotate(180deg);background:#fff;"><style>img{filter:invert(1) hue-rotate(180deg)}</style>${html}</div></body>`
+    : phone
+      ? `<body style="margin:0;background:#fff;"><div style="padding:12px;transform:scale(${(375 - 24) / 600});transform-origin:0 0;width:600px;">${html}</div></body>`
+      : `<body style="margin:16px;background:#fff">${html}</body>`;
+  return (
+    <div className={`email-preview ${look}`} style={{ height }}>
+      {html ? <iframe sandbox="" tabIndex={-1} title="Signature preview" style={{ width: phone ? 375 : "100%", height: "100%" }}
+        srcDoc={`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head>${body}</html>`} /> : <div className="sub" style={{ padding: 12 }}>Loading…</div>}
+    </div>
+  );
+}
+
 /** Shows HTML designed for a fixed width (a banner) shrunk to fit its container, never cropped or scrolled. */
 export function FitPreview({ html, width = 620, height = 150 }: { html: string; width?: number; height?: number }) {
   const ref = useRef<HTMLDivElement>(null);

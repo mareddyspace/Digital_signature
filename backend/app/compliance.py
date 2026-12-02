@@ -18,7 +18,6 @@ IMG = re.compile(r"<img\b[^>]*>", re.I)
 HREF = re.compile(r"href\s*=\s*\"([^\"]*)\"", re.I)
 TEXT_COLOR = re.compile(r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6})", re.I)
 BACKGROUND = re.compile(r"background(?:-color)?\s*:\s*(#[0-9a-fA-F]{6})", re.I)
-STYLE_ATTR = re.compile(r"style\s*=\s*\"([^\"]*)\"", re.I)
 PENALTY = {"critical": 30, "error": 12, "warning": 5, "info": 0}
 
 
@@ -66,6 +65,39 @@ def brand_palette(brand: dict) -> list[str]:
 
 def _family_root(value: str) -> str:
     return value.split(",")[0].strip().strip("'\"").lower()
+
+
+def _text_on_background(template_html: str) -> list[tuple[str, str]]:
+    """(text colour, the background behind it): the nearest enclosing element with a background,
+    so white text on a coloured band isn't reported as white on white."""
+    from html.parser import HTMLParser
+    VOID = {"br", "img", "hr", "meta", "input", "link"}
+    pairs: list[tuple[str, str]] = []
+
+    class Walk(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.stack: list[tuple[str, str]] = [("", "#ffffff")]
+
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            style = a.get("style") or ""
+            m = BACKGROUND.search(style)
+            bg = m.group(1) if m else (a.get("bgcolor") if re.fullmatch(r"#[0-9a-fA-F]{3,6}", a.get("bgcolor") or "") else None)
+            current = bg or self.stack[-1][1]
+            for c in TEXT_COLOR.findall(style):
+                pairs.append((c, current))
+            if tag not in VOID:
+                self.stack.append((tag, current))
+
+        def handle_endtag(self, tag):
+            for i in range(len(self.stack) - 1, 0, -1):
+                if self.stack[i][0] == tag:
+                    del self.stack[i:]
+                    break
+
+    Walk().feed(template_html)
+    return pairs
 
 
 def check(template_html: str, brand: dict | None = None, *, external: bool | None = None) -> dict[str, Any]:
@@ -142,11 +174,9 @@ def check(template_html: str, brand: dict | None = None, *, external: bool | Non
     if sizes and min(sizes) < 9:
         add("warning", "readability", f"Text as small as {min(sizes)}px is hard to read; use 9px or more")
     low: set[str] = set()
-    for style in STYLE_ATTR.findall(template_html):
-        bg = BACKGROUND.search(style)
-        for c in TEXT_COLOR.findall(style):
-            if contrast(c, bg.group(1) if bg else "#ffffff") < 3.0:
-                low.add(c.lower())
+    for c, bg in _text_on_background(template_html):
+        if contrast(c, bg) < 3.0:
+            low.add(c.lower())
     low = sorted(low)
     if low:
         add("warning", "accessibility", "Low-contrast text on white: " + ", ".join(low))

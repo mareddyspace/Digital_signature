@@ -236,6 +236,7 @@ def render_block(b: dict, s: dict) -> str:
     t = b["type"]
     fs = s["font_size"]
     accent = color(p.get("color"), s["accent"])
+    s_accent = color(s.get("accent"), "#2878d0")  # the signature's brand colour, whatever this element's own colour
     muted = s["muted"]
     if t == "logo":
         src = safe_url(p.get("src") or "{{logo_url}}")
@@ -303,7 +304,7 @@ def render_block(b: dict, s: dict) -> str:
                 from .config import settings
                 kind = {"booking_url": "website", "personal_linkedin": "website", "office": "address"}.get(f, f)
                 px = max(14, fs + 3)
-                item = (f'<img src="{settings.base_url}/icons/glyph/{kind}/{accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
+                item = (f'<img src="{settings.base_url}/icons/glyph/{kind}/{s_accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
                         f'alt="" style="display:inline-block;border:0;width:{px}px;height:{px}px;vertical-align:middle;">&nbsp;&nbsp;{a}')
             else:
                 item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
@@ -393,7 +394,7 @@ def render_block(b: dict, s: dict) -> str:
                 # White icons (on a coloured band) get their mark in the accent colour so it stays visible.
                 query = [f"shape={shape}"] if shape != "circle" else []
                 if tint.lower() in ("#ffffff", "#fff"):
-                    query.append(f"ink={accent[1:].lower()}")
+                    query.append(f"ink={s_accent[1:].lower()}")
                 made = (f'{link}<img src="{settings.base_url}/icons/{n}/{tint[1:].lower()}/{px}.png'
                         f'{("?" + "&amp;".join(query)) if query else ""}" {look}></a>')
                 a = f"{{{{#icon_{n}}}}}{own_icon}{{{{/icon_{n}}}}}{{{{^icon_{n}}}}}{made}{{{{/icon_{n}}}}}"
@@ -419,13 +420,14 @@ def render_block(b: dict, s: dict) -> str:
         if p.get("icon"):
             from .config import settings
             px = max(14, fs + 3)
-            pin = (f'<img src="{settings.base_url}/icons/glyph/address/{accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
+            pin = (f'<img src="{settings.base_url}/icons/glyph/address/{s_accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
                    f'alt="" style="display:inline-block;border:0;width:{px}px;height:{px}px;vertical-align:middle;">&nbsp;&nbsp;')
         return _cell(pin + own, style, "2px 0") if own else "{{#address}}" + _cell(pin + "{{address}}", style, "2px 0") + "{{/address}}"
     if t == "button":
         # "booking": each person's own booking link, and no button for anyone without one.
         per_person = p.get("link_to") == "booking"
-        url = "{{booking_url}}" if per_person else safe_url(p.get("url"))
+        to_site = p.get("link_to") == "website"
+        url = "{{booking_url}}" if per_person else "{{website}}" if to_site else safe_url(p.get("url"))
         label = esc(p.get("label") or "Book a meeting")
         if not url:
             return ""
@@ -435,6 +437,8 @@ def render_block(b: dict, s: dict) -> str:
             f'border-radius:4px;font-size:{fs - 1}px;font-weight:bold;text-decoration:none;">{label}</a>',
             "", "8px 0 2px",
         )
+        if to_site:
+            return "{{#website}}" + cell + "{{/website}}"
         return "{{#booking_url}}" + cell + "{{/booking_url}}" if per_person else cell
     if t == "delegation":
         prefix = esc(fixed(p.get("prefix"))[:60]) or "on behalf of"

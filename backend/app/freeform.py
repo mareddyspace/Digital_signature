@@ -398,6 +398,8 @@ def starter(kind: str, brand: dict | None = None) -> dict:
     def n(i: str, t: str, x: int, y: int, w: int, h: int, **props) -> dict:
         return {"id": i, "type": t, "x": x, "y": y, "w": w, "h": h, "rot": 0, "z": 0, "props": props}
 
+    if kind in PREMIUM:
+        return normalize(premium(kind, brand))
     if kind == "free-blank":
         nodes = [n("n1", "name", 0, 0, 280, 26), n("n2", "title", 0, 32, 280, 24)]
     else:  # "free-card": a card with the logo at the top right
@@ -411,3 +413,135 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             n("banner", "banner", 0, 192, 560, 60), n("disclaimer", "disclaimer", 0, 260, 560, 40),
         ]
     return normalize({"mode": "freeform", "settings": settings, "nodes": nodes})
+
+
+# ---------------------------------------------------------------- the premium gallery (2 Dec 2026)
+# Eight designs, each with its own layout, type and detail. Colours come from the Brand kit only
+# (primary = accent, secondary = text). Thin rules and accent bars rather than large colour areas,
+# which can fail in dark mode; one call to action at most; three to five icons.
+
+PREMIUM = {
+    "executive-luxury": ("Executive Luxury", "Serif type, spaced capitals, a fine rule: quiet and senior"),
+    "modern-corporate": ("Modern Corporate", "Logo beside a brand-colour bar, contact icons, clean grid"),
+    "minimal-elegant": ("Minimal Elegant", "Light name, short accent rule, one line of contact"),
+    "creative-studio": ("Creative Studio", "Square photo, bold name, colour edge and square icons"),
+    "tech-saas": ("Technology / SaaS", "Outlined card with logo, contact and a website button"),
+    "sales-marketing": ("Sales & Marketing", "Round photo, booking button and a campaign banner"),
+    "professional-profile": ("Professional Profile", "Centred: photo, name, contact and logo"),
+    "brand-campaign": ("Brand Campaign", "Brand bar, then a tinted panel with a website call to action"),
+}
+
+
+def _tint(hex_: str, amount: float) -> str:
+    h = hex_.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return "#" + "".join(f"{round(c + (255 - c) * amount):02x}" for c in (r, g, b))
+
+
+def premium(kind: str, brand: dict | None = None) -> dict:
+    brand = brand or {}
+    accent = brand.get("primary_color") or "#2878d0"
+    ink = brand.get("secondary_color") or "#1f2933"
+    W = 560
+
+    def n(i: str, t: str, x: int, y: int, w: int, h: int, **props) -> dict:
+        return {"id": i, "type": t, "x": x, "y": y, "w": w, "h": h, "rot": 0, "z": 0, "props": props}
+
+    def tail(y: int) -> list[dict]:
+        return [n("verify", "verification", 0, y, W, 26), n("banner", "banner", 0, y + 32, W, 64),
+                n("legal", "disclaimer", 0, y + 102, W, 44)]
+
+    role = "{{job_title}}{{#department}} \u00b7 {{department}}{{/department}}"
+    caps = {"text_transform": "uppercase", "letter_spacing": 2}
+    font = designer.SAFE_FONTS[0]
+    if kind == "executive-luxury":
+        font = "Georgia, 'Times New Roman', serif"
+        nodes = [
+            n("logo", "logo", 0, 0, 140, 56),
+            n("rule", "shape", 0, 70, W, 1, shape="line", color="#d8dde4"),
+            n("name", "name", 0, 84, W, 34, size=24, bold=False, color=ink),
+            n("role", "text", 0, 120, W, 24, text=role, size=10, color=accent, **caps),
+            n("contact", "contact", 0, 150, W, 24, fields=["phone", "email", "website"], inline=True, show_labels=False, color=ink),
+            n("address", "address", 0, 178, W, 22),
+            n("social", "social", 0, 206, 220, 30, style="icons", colors="grey", size="small", linkedin_from="person",
+              networks=["linkedin", "youtube", "instagram", "facebook"]),
+        ] + tail(248)
+    elif kind == "modern-corporate":
+        nodes = [
+            n("logo", "logo", 0, 40, 150, 58),
+            n("bar", "shape", 170, 0, 3, 166, shape="line", color=accent, thickness=3),
+            n("name", "name", 194, 0, 366, 30, size=20, color=ink),
+            n("role", "text", 194, 32, 366, 24, text="{{job_title}}", size=11, color=accent, bold=True, **caps),
+            n("contact", "contact", 194, 60, 366, 72, fields=["phone", "mobile", "email", "website"], label_style="icons", color=ink),
+            n("social", "social", 194, 134, 366, 32, style="icons", colors="network", size="small", icon_shape="rounded",
+              linkedin_from="person", networks=["linkedin", "youtube", "instagram", "facebook"]),
+        ] + tail(182)
+    elif kind == "minimal-elegant":
+        font = "Helvetica, Arial, sans-serif"
+        nodes = [
+            n("name", "name", 0, 0, W, 28, size=18, bold=False, color=ink, letter_spacing=0.3),
+            n("role", "text", 0, 30, W, 24, text="{{job_title}}{{#company}}, {{company}}{{/company}}", size=12, color="#6b7785", italic=True),
+            n("rule", "shape", 0, 60, 40, 2, shape="rect", background=accent),
+            n("contact", "contact", 0, 72, W, 24, fields=["phone", "email", "website"], inline=True, show_labels=False, color=ink),
+        ] + tail(108)
+    elif kind == "creative-studio":
+        font = "'Trebuchet MS', Arial, sans-serif"
+        nodes = [
+            n("edge", "shape", 0, 0, 6, 116, shape="rect", background=accent),
+            n("photo", "photo", 22, 0, 116, 116, shape="square"),
+            n("name", "name", 158, 0, 402, 34, size=24, color=ink),
+            n("role", "text", 158, 36, 402, 22, text="{{job_title}}", size=11, color=accent, bold=True, **caps),
+            n("contact", "contact", 158, 62, 402, 48, fields=["phone", "email"], label_style="icons", color=ink),
+            n("social", "social", 158, 118, 402, 30, style="icons", colors="network", size="small", icon_shape="square",
+              linkedin_from="person", networks=["linkedin", "instagram", "youtube", "facebook"]),
+        ] + tail(162)
+    elif kind == "tech-saas":
+        font = "'Segoe UI', Arial, sans-serif"
+        nodes = [
+            n("card", "shape", 0, 0, W, 152, shape="rect", border_width=1, border_color="#dfe5ec", radius=10),
+            n("logo", "logo", 20, 22, 124, 48),
+            n("name", "name", 166, 16, 374, 28, size=18, color=ink),
+            n("role", "text", 166, 46, 374, 22, text=role, size=12, color=accent),
+            n("contact", "contact", 166, 70, 374, 24, fields=["phone", "email"], inline=True, label_style="icons", color=ink),
+            n("cta", "button", 166, 100, 170, 40, label="Visit our website", link_to="website", color=accent),
+            n("social", "social", 346, 106, 194, 30, style="icons", colors="accent", size="small", icon_shape="rounded",
+              text_align="right", linkedin_from="person", networks=["linkedin", "youtube", "instagram"]),
+        ] + tail(166)
+    elif kind == "sales-marketing":
+        nodes = [
+            n("photo", "photo", 0, 0, 96, 96),
+            n("name", "name", 116, 0, 444, 30, size=20, color=ink),
+            n("role", "text", 116, 32, 444, 22, text="{{job_title}}{{#company}} \u00b7 {{company}}{{/company}}", size=12, color=accent, bold=True),
+            n("contact", "contact", 116, 56, 444, 24, fields=["phone", "email"], inline=True, label_style="icons", color=ink),
+            n("cta", "button", 116, 84, 190, 40, label="Book a meeting", link_to="booking", color=accent),
+            n("social", "social", 316, 90, 244, 30, style="icons", colors="network", size="small", text_align="right",
+              linkedin_from="person", networks=["linkedin", "youtube", "instagram", "facebook"]),
+        ] + tail(138)
+    elif kind == "professional-profile":
+        centre = {"text_align": "center"}
+        nodes = [
+            n("photo", "photo", 230, 0, 100, 100, **centre),
+            n("name", "name", 0, 110, W, 30, size=20, color=ink, **centre),
+            n("role", "text", 0, 142, W, 22, text="{{job_title}}", size=11, color=accent, bold=True, **caps, **centre),
+            n("contact", "contact", 0, 168, W, 24, fields=["phone", "email", "website"], inline=True, label_style="icons", color=ink, **centre),
+            n("social", "social", 0, 196, W, 30, style="icons", colors="network", size="small", linkedin_from="person",
+              networks=["linkedin", "youtube", "instagram", "facebook"], **centre),
+            n("logo", "logo", 210, 236, 140, 54, **centre),
+        ] + tail(304)
+    else:  # brand-campaign
+        nodes = [
+            n("bar", "shape", 0, 0, W, 4, shape="rect", background=accent),
+            n("logo", "logo", 0, 20, 130, 50),
+            n("name", "name", 150, 18, 410, 28, size=18, color=ink),
+            n("role", "text", 150, 48, 410, 22, text="{{job_title}}{{#company}} \u00b7 {{company}}{{/company}}", size=12, color="#5b6b7c"),
+            n("contact", "contact", 150, 72, 410, 24, fields=["phone", "email", "website"], inline=True, label_style="icons", color=ink),
+            n("panel", "shape", 0, 108, W, 84, shape="rect", background=_tint(accent, 0.9), radius=8),
+            n("headline", "text", 20, 120, 360, 26, text="{{company}}", size=15, bold=True, color=ink),
+            n("sub", "text", 20, 148, 360, 24, text="Discover more at {{website_label}}", size=12, color="#4a5868"),
+            n("cta", "button", 396, 126, 144, 40, label="Visit website", link_to="website", color=accent),
+            n("social", "social", 0, 204, 300, 30, style="icons", colors="network", size="small", linkedin_from="person",
+              networks=["linkedin", "youtube", "instagram", "facebook"]),
+        ] + tail(246)
+    settings = {"width": W, "font": font if font in designer.SAFE_FONTS else designer.SAFE_FONTS[0], "font_size": 13,
+                "text_color": ink, "accent": accent, "grid": 8}
+    return {"mode": "freeform", "settings": settings, "nodes": nodes}
