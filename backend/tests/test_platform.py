@@ -649,3 +649,21 @@ def test_uploaded_icons_replace_signguards_and_shapes_work(client):
         client.put("/api/brand", headers=ADMIN, json={**body, "icon_images": {}})
     assert client.get("/icons/linkedin/0a66c2/24.png?shape=square").status_code == 200
     assert client.get("/icons/linkedin/0a66c2/24.png?shape=star").status_code == 404
+
+
+def test_official_design_uses_contact_icons_and_a_brand_band(client):
+    from app.rendering import check_template, render
+    starters = {s["id"]: s for s in client.get("/api/designer/starters", headers=ADMIN).json()}
+    html = client.post("/api/designer/compile", headers=ADMIN, json={"design": starters["official"]["design"]}).json()["html"]
+    assert not check_template(html)
+    assert "/icons/glyph/phone/" in html and "/icons/glyph/email/" in html and "/icons/glyph/address/" in html
+    assert "ink=" in html  # white social icons on the band keep a visible mark
+    out = render(html, {"name": "A", "email": "a@x.example", "website": "https://x.example", "website_label": "x.example",
+                        "linkedin_url": "https://linkedin.com/company/x", "address": "Somewhere"})
+    assert ">x.example<" in out and "linkedin.com/company/x" in out
+    for kind in ("phone", "mobile", "email", "website", "address"):
+        r = client.get(f"/icons/glyph/{kind}/2878d0/16.png")
+        assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
+    assert client.get("/icons/glyph/fax/2878d0/16.png").status_code == 404
+    assert client.get("/icons/linkedin/ffffff/24.png?ink=2878d0").status_code == 200
+    assert client.get("/icons/linkedin/ffffff/24.png?ink=nothex").status_code == 404

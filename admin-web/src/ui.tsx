@@ -271,8 +271,8 @@ export async function photoFile(file: File): Promise<{ filename: string; data_ba
 
 export function ImageUpload({ onUploaded, disabled, label = "Upload image", crop, upload }: {
   onUploaded: (url: string) => void; disabled?: boolean; label?: string;
-  /** Photos: crop to a circle or square (zoom and drag) before uploading. */
-  crop?: "circle" | "square";
+  /** Crop before uploading: photos to a circle or square; "free" for logos and images (choose the frame). */
+  crop?: "circle" | "square" | "free";
   /** Upload somewhere else than /assets (e.g. /me/photo); returns the address. */
   upload?: (file: File) => Promise<string>;
 }) {
@@ -308,8 +308,8 @@ export function ImageUpload({ onUploaded, disabled, label = "Upload image", crop
 }
 
 /** Re-crop a photo that's already uploaded (a SignGuard /img/ address or any image the browser may read). */
-export function AdjustPhoto({ url, onUploaded, disabled, shape = "circle", upload }: {
-  url: string; onUploaded: (url: string) => void; disabled?: boolean; shape?: "circle" | "square"; upload?: (file: File) => Promise<string>;
+export function AdjustPhoto({ url, onUploaded, disabled, shape = "circle", upload, label = "Adjust photo" }: {
+  url: string; onUploaded: (url: string) => void; disabled?: boolean; shape?: "circle" | "square" | "free"; upload?: (file: File) => Promise<string>; label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -322,20 +322,24 @@ export function AdjustPhoto({ url, onUploaded, disabled, shape = "circle", uploa
   };
   return (
     <span className="image-upload">
-      <button type="button" className="link-button" disabled={disabled || busy} onClick={() => setOpen(true)}>{busy ? "Saving…" : "Adjust photo"}</button>
+      <button type="button" className="link-button" disabled={disabled || busy} onClick={() => setOpen(true)}>{busy ? "Saving…" : label}</button>
       {error && <span className="field-error">{error}</span>}
       {open && <PhotoCropper source={url} shape={shape} onCancel={() => setOpen(false)} onDone={done} />}
     </span>
   );
 }
 
-const CROP_VIEW = 280;  // on-screen frame (px)
+const CROP_VIEW = 280;  // on-screen frame (px), the longer side
 const CROP_OUT = 400;   // saved photo (px): sharp at up to 200 px in a signature on high-density screens
+/** Frames for logos and images: width / height (0 = the picture's own shape). */
+const FRAMES: [string, number][] = [["Original", 0], ["Wide 3:1", 3], ["4:3", 4 / 3], ["Square", 1]];
 
-/** Zoom and drag a picture inside a round or square frame; saves exactly what's in the frame. */
+/** Zoom and drag a picture inside a frame; saves exactly what's in the frame. Photos use a round or
+ * square frame (saved as JPEG); logos and images ("free") choose a frame and keep transparency (PNG). */
 export function PhotoCropper({ source, shape, onCancel, onDone }: {
-  source: File | string; shape: "circle" | "square"; onCancel: () => void; onDone: (file: File) => void;
+  source: File | string; shape: "circle" | "square" | "free"; onCancel: () => void; onDone: (file: File) => void;
 }) {
+  const [aspect, setAspect] = useState(shape === "free" ? 0 : 1);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -350,29 +354,36 @@ export function PhotoCropper({ source, shape, onCancel, onDone }: {
     i.src = url;
     return () => { if (typeof source !== "string") URL.revokeObjectURL(url); };
   }, [source]);
+  // The frame: width/height on screen. "Original" uses the picture's own shape.
+  const ratio = aspect || (img ? img.naturalWidth / img.naturalHeight : 1);
+  const fw = ratio >= 1 ? CROP_VIEW : Math.round(CROP_VIEW * ratio), fh = ratio >= 1 ? Math.round(CROP_VIEW / ratio) : CROP_VIEW;
   // At zoom 1 the picture just covers the frame.
-  const cover = img ? CROP_VIEW / Math.min(img.naturalWidth, img.naturalHeight) : 1;
+  const cover = img ? Math.max(fw / img.naturalWidth, fh / img.naturalHeight) : 1;
   const scale = cover * zoom;
   const w = img ? img.naturalWidth * scale : 0, h = img ? img.naturalHeight * scale : 0;
-  const clamp = (p: { x: number; y: number }) => ({
-    x: Math.max(-(w - CROP_VIEW) / 2, Math.min((w - CROP_VIEW) / 2, p.x)),
-    y: Math.max(-(h - CROP_VIEW) / 2, Math.min((h - CROP_VIEW) / 2, p.y)),
-  });
-  useEffect(() => { setPos((p) => clamp(p)); }, [zoom, img]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The picture moves freely; it only has to keep a corner inside the frame, so it can't be lost.
+  const clamp = (p: { x: number; y: number }) => {
+    const mx = Math.max(Math.abs(w - fw) / 2, (w + fw) / 2 - 24), my = Math.max(Math.abs(h - fh) / 2, (h + fh) / 2 - 24);
+    return { x: Math.max(-mx, Math.min(mx, p.x)), y: Math.max(-my, Math.min(my, p.y)) };
+  };
+  useEffect(() => { setPos((p) => clamp(p)); }, [zoom, img, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
   const nudge = (dx: number, dy: number) => setPos((p) => clamp({ x: p.x + dx, y: p.y + dy }));
   const save = () => {
     if (!img) return;
+    const free = shape === "free";
+    // Logos keep their own resolution (up to 800 px wide); photos are saved at 400 x 400.
+    const k = free ? Math.min(800 / fw, 1 / scale) : CROP_OUT / CROP_VIEW;
     const c = document.createElement("canvas");
-    c.width = c.height = CROP_OUT;
+    c.width = Math.max(1, Math.round(fw * k)); c.height = Math.max(1, Math.round(fh * k));
     const ctx = c.getContext("2d")!;
-    const k = CROP_OUT / CROP_VIEW;
-    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, CROP_OUT, CROP_OUT);
-    ctx.drawImage(img, (CROP_VIEW / 2 + pos.x - w / 2) * k, (CROP_VIEW / 2 + pos.y - h / 2) * k, w * k, h * k);
+    if (!free) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height); }
+    ctx.drawImage(img, (fw / 2 + pos.x - w / 2) * k, (fh / 2 + pos.y - h / 2) * k, w * k, h * k);
     try {
       c.toBlob((b) => {
-        if (!b) { setError("The photo couldn't be saved. Try another picture."); return; }
-        onDone(new File([b], "photo.jpg", { type: "image/jpeg" }));
-      }, "image/jpeg", 0.9);
+        if (!b) { setError("The picture couldn't be saved. Try another one."); return; }
+        if (b.size > 512 * 1024) { setError("The cropped picture is over 512 KB. Zoom in a little, or use a smaller picture."); return; }
+        onDone(new File([b], free ? "image.png" : "photo.jpg", { type: free ? "image/png" : "image/jpeg" }));
+      }, free ? "image/png" : "image/jpeg", 0.9);
     } catch {
       setError("This picture is hosted somewhere that doesn't allow editing. Upload it again instead.");
     }
@@ -385,22 +396,25 @@ export function PhotoCropper({ source, shape, onCancel, onDone }: {
       if (e.key === "ArrowUp") nudge(0, -step); if (e.key === "ArrowDown") nudge(0, step);
     }}>
       <div className="crop-box">
-        <h2>Crop photo</h2>
-        <p className="sub">Drag the picture to place it, and zoom to frame the face. The {shape === "circle" ? "circle" : "square"} shows what the signature uses.</p>
+        <h2>{shape === "free" ? "Crop image" : "Crop photo"}</h2>
+        <p className="sub">{shape === "free" ? "Choose a frame, drag the picture to place it and zoom to trim the edges." : `Drag the picture to place it, and zoom to frame the face. The ${shape === "circle" ? "circle" : "square"} shows what the signature uses.`}</p>
+        {shape === "free" && <div className="seg" style={{ marginBottom: 6 }}>{FRAMES.map(([l, a]) => (
+          <button key={l} type="button" className={aspect === a ? "on" : ""} onClick={() => { setAspect(a); setZoom(1); setPos({ x: 0, y: 0 }); }}>{l}</button>
+        ))}</div>}
         {error ? <div className="note bad">{error}</div> : (
-          <div className={`crop-frame ${shape}`} style={{ width: CROP_VIEW, height: CROP_VIEW }} tabIndex={0}
+          <div className={`crop-frame ${shape === "free" ? "square checker" : shape}`} style={{ width: fw, height: fh }} tabIndex={0}
             aria-label="Picture position: drag, or use the arrow keys"
             onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }; }}
             onPointerMove={(e) => { if (drag.current) setPos(clamp({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y })); }}
             onPointerUp={() => { drag.current = null; }}
-            onWheel={(e) => setZoom((z) => Math.max(1, Math.min(4, z - e.deltaY * 0.002)))}>
+            onWheel={(e) => setZoom((z) => Math.max(0.4, Math.min(4, z - e.deltaY * 0.002)))}>
             {img && <img src={img.src} alt="" draggable={false}
-              style={{ width: w, height: h, left: CROP_VIEW / 2 + pos.x - w / 2, top: CROP_VIEW / 2 + pos.y - h / 2 }} />}
+              style={{ width: w, height: h, left: fw / 2 + pos.x - w / 2, top: fh / 2 + pos.y - h / 2 }} />}
             <span className="crop-mask" />
           </div>
         )}
         <label className="crop-zoom">Zoom
-          <input type="range" min={1} max={4} step={0.01} value={zoom} disabled={!img} onChange={(e) => setZoom(Number(e.target.value))} />
+          <input type="range" min={0.4} max={4} step={0.01} value={zoom} disabled={!img} onChange={(e) => setZoom(Number(e.target.value))} />
         </label>
         <div className="row tight" style={{ justifyContent: "flex-end" }}>
           <button className="secondary" onClick={() => { setZoom(1); setPos({ x: 0, y: 0 }); }} disabled={!img}>Reset</button>

@@ -45,9 +45,18 @@ def qr_card(token: str, c: str | None = None, s: int | None = None, db: Session 
                     headers={**CACHE, "Cache-Control": "public, max-age=3600"})
 
 
-@router.get("/icons/{network}/{color}/{size}.png", include_in_schema=False)
-def social_icon(network: str, color: str, size: int, shape: str = "circle"):
-    if network not in designer.SOCIAL_MARKS or not HEX6.match(color) or not 12 <= size <= 64 or shape not in designer.ICON_SHAPES:
+@router.get("/icons/glyph/{kind}/{color}/{size}.png", include_in_schema=False)
+def contact_icon(kind: str, color: str, size: int):
+    if kind not in icons.GLYPHS or not HEX6.match(color) or not 10 <= size <= 64:
         raise HTTPException(404, "Not found")
-    return Response(icons.png(network, color.lower(), size, shape), media_type="image/png",
+    return Response(icons.glyph(kind, color.lower(), size), media_type="image/png",
+                    headers={**CACHE, "Cache-Control": "public, max-age=604800, immutable"})
+
+
+@router.get("/icons/{network}/{color}/{size}.png", include_in_schema=False)
+def social_icon(network: str, color: str, size: int, shape: str = "circle", ink: str = "ffffff"):
+    if (network not in designer.SOCIAL_MARKS or not HEX6.match(color) or not HEX6.match(ink)
+            or not 12 <= size <= 64 or shape not in designer.ICON_SHAPES):
+        raise HTTPException(404, "Not found")
+    return Response(icons.png(network, color.lower(), size, shape, ink.lower()), media_type="image/png",
                     headers={**CACHE, "Cache-Control": "public, max-age=604800, immutable"})

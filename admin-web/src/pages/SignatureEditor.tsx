@@ -1037,7 +1037,9 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
       const labelOf = (f: string) => (labels[f] !== undefined ? typedText(labels[f]).slice(0, 20) : vals[f][0]);
       const items = fields.filter((f) => vals[f]?.[1]).map((f) => (
         <span key={f} style={{ marginRight: p.inline ? 12 : 0, display: p.inline ? "inline" : "block", padding: p.inline ? 0 : "1px 0" }}>
-          {showLabels && labelOf(f) && <><b style={{ color: accent }}>{labelOf(f)}</b>&nbsp;</>}{vals[f][1]}
+          {showLabels && p.label_style === "icons"
+            ? <><img src={`/icons/glyph/${({ booking_url: "website", personal_linkedin: "website", office: "address" } as Record<string, string>)[f] ?? f}/${accent.slice(1).toLowerCase()}/${Math.max(14, fs + 3)}.png`} alt="" width={Math.max(14, fs + 3)} height={Math.max(14, fs + 3)} style={{ verticalAlign: "middle" }} />&nbsp;&nbsp;</>
+            : showLabels && labelOf(f) && <><b style={{ color: accent }}>{labelOf(f)}</b>&nbsp;</>}{vals[f][1]}
         </span>
       ));
       return row(items.length ? items : <span className="cv-dim">No contact details for this person</span>, { fontSize: fs - 1 });
@@ -1088,7 +1090,8 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
             : { display: "inline-block", marginRight: 6, padding: "3px 8px", background: tint, color: "#fff", borderRadius: 3, fontSize: size, fontWeight: 700 };
         const why = has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then";
         if (style === "icons") {
-          const shape = p.icon_shape === "rounded" || p.icon_shape === "square" ? `?shape=${p.icon_shape}` : "";
+          const q = [...(p.icon_shape === "rounded" || p.icon_shape === "square" ? [`shape=${p.icon_shape}`] : []), ...(tint.toLowerCase() === "#ffffff" ? [`ink=${accent.slice(1).toLowerCase()}`] : [])];
+          const shape = q.length ? `?${q.join("&")}` : "";
           return <img key={n} className={has ? "" : "cv-missing"} title={why} alt={meta[1]} width={iconPx} height={iconPx}
             src={brand?.icon_images?.[n] || `/icons/${n}/${tint.slice(1).toLowerCase()}/${iconPx}.png${shape}`} style={{ display: "inline-block", marginRight: 7, verticalAlign: "middle" }} />;
         }
@@ -1096,7 +1099,8 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
       }), { padding: "6px 0 2px" });
     }
     case "address":
-      return row(typedText(p.text) || brand?.address || <span className="cv-dim">Address: double-click to type one, or set it in the Brand kit</span>, { fontSize: fs - 2, color: hex(p.color, muted) });
+      return row(<>{p.icon ? <><img src={`/icons/glyph/address/${accent.slice(1).toLowerCase()}/${Math.max(14, fs + 3)}.png`} alt="" width={Math.max(14, fs + 3)} height={Math.max(14, fs + 3)} style={{ verticalAlign: "middle" }} />&nbsp;&nbsp;</> : null}
+        {typedText(p.text) || brand?.address || <span className="cv-dim">Address: double-click to type one, or set it in the Brand kit</span>}</>, { fontSize: fs - 2, color: hex(p.color, muted) });
     case "button": {
       const has = p.link_to === "booking" ? !!who.booking_url : !!p.url;
       return row(<span className={has ? "" : "cv-missing"} title={has ? "" : p.link_to === "booking" ? "This person has no booking link: left out of their email" : "Add a link: buttons without one are left out"}
@@ -1267,7 +1271,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
       {block.type === "logo" && <>
         <div className="pp-field"><span>Image</span>
           <span className="row tight">
-            {canUpload && <ImageUpload disabled={disabled} label={ownLogo || !brand?.logo_url ? "Upload image" : "Use a different image"} onUploaded={(url) => onChange({ src: url })} />}
+            {canUpload && <ImageUpload crop="free" disabled={disabled} label={ownLogo || !brand?.logo_url ? "Upload image" : "Use a different image"} onUploaded={(url) => onChange({ src: url })} />}
             {ownLogo && <button type="button" className="link-button" disabled={disabled} onClick={() => onChange({ src: undefined })}>Use the Brand kit logo</button>}
           </span>
           <small>{ownLogo ? "This signature uses its own uploaded image." : brand?.logo_url ? "The Brand kit logo: changing it there updates every signature." : "No logo in the Brand kit yet. Upload one here, or in Brand kit for every signature."}{!canUpload ? " Only admins can upload images." : ""}</small>
@@ -1306,6 +1310,12 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           );
         })}
         {b("show_labels", "Show labels", true)}
+        {p.show_labels !== false && <Field label="Labels look like"><div className="seg">
+          {([["letters", "Letters (T, E, W)"], ["icons", "Round icons"]] as const).map(([v, l]) => (
+            <button key={v} type="button" disabled={disabled} className={(p.label_style === "icons" ? "icons" : "letters") === v ? "on" : ""}
+              onClick={() => onChange({ label_style: v === "icons" ? "icons" : undefined })}>{l}</button>
+          ))}
+        </div></Field>}
         {p.show_labels !== false && (
           <div className="pp-pair wrap">
             {((p.fields as string[] | undefined) ?? CONTACT).map((f) => (
@@ -1325,7 +1335,8 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
       {block.type === "image" && <>
         <div className="pp-field"><span>Picture</span>
           <span className="row tight">
-            {canUpload && <ImageUpload disabled={disabled} label={p.src ? "Replace image" : "Upload image"} onUploaded={(url) => onChange({ src: url })} />}
+            {canUpload && <ImageUpload crop="free" disabled={disabled} label={p.src ? "Replace image" : "Upload image"} onUploaded={(url) => onChange({ src: url })} />}
+            {canUpload && typeof p.src === "string" && p.src.includes("/img/") && <AdjustPhoto shape="free" label="Crop image" url={p.src} disabled={disabled} onUploaded={(url) => onChange({ src: url })} />}
           </span>
           <small>PNG, JPEG or GIF up to 512 KB, such as an award, a certification badge or an app store button.{!canUpload ? " Only admins can upload images." : ""}</small>
         </div>
@@ -1407,7 +1418,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
       {block.type === "address" && <>
         <Field label="Address (optional fixed text)"><input value={String(p.text ?? "")} maxLength={200} disabled={disabled}
           placeholder={brand?.address ? `${brand.address} (Brand kit)` : "Type an address"} onChange={(e) => onChange({ text: e.target.value }, "text")} /></Field>
-        {c("color", "Colour", "#5b6b7c")}
+        {b("icon", "Map-pin icon")}{c("color", "Colour", "#5b6b7c")}
         {info(<>Empty uses the office address from the <Link to="/settings/brand">Brand kit</Link>. You can also double-click it on the canvas.</>)}</>}
       {block.type === "delegation" && <>
         {t("prefix", "Words before the name", "on behalf of")}

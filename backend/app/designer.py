@@ -298,7 +298,15 @@ def render_block(b: dict, s: dict) -> str:
             a = (f'<a href="{href}" style="color:{ink};text-decoration:none;">{value}</a>' if href else value)
             if labels.get(f) is not None:
                 label = esc(fixed(labels.get(f))[:20])  # "" hides this label
-            item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
+            if show_labels and p.get("label_style") == "icons":
+                # A small round pictogram in the accent colour instead of a letter.
+                from .config import settings
+                kind = {"booking_url": "website", "personal_linkedin": "website", "office": "address"}.get(f, f)
+                px = max(14, fs + 3)
+                item = (f'<img src="{settings.base_url}/icons/glyph/{kind}/{accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
+                        f'alt="" style="display:inline-block;border:0;width:{px}px;height:{px}px;vertical-align:middle;">&nbsp;&nbsp;{a}')
+            else:
+                item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
             # A typed value is always shown; a per-person one only when that person has it.
             items.append(("" if own else f, item))
 
@@ -382,8 +390,12 @@ def render_block(b: dict, s: dict) -> str:
                 look = f'width="{px}" height="{px}" alt="{label}" style="display:block;border:0;width:{px}px;height:{px}px;"'
                 link = f'<a href="{own or url}" style="display:inline-block;margin-right:7px;text-decoration:none;">'
                 own_icon = f"{link}<img src=\"{{{{icon_{n}}}}}\" {look}></a>"
+                # White icons (on a coloured band) get their mark in the accent colour so it stays visible.
+                query = [f"shape={shape}"] if shape != "circle" else []
+                if tint.lower() in ("#ffffff", "#fff"):
+                    query.append(f"ink={accent[1:].lower()}")
                 made = (f'{link}<img src="{settings.base_url}/icons/{n}/{tint[1:].lower()}/{px}.png'
-                        f'{"" if shape == "circle" else "?shape=" + shape}" {look}></a>')
+                        f'{("?" + "&amp;".join(query)) if query else ""}" {look}></a>')
                 a = f"{{{{#icon_{n}}}}}{own_icon}{{{{/icon_{n}}}}}{{{{^icon_{n}}}}}{made}{{{{/icon_{n}}}}}"
             elif style == "text":
                 # Spacing, not separators: a person without one of the links would get a stray "·".
@@ -403,7 +415,13 @@ def render_block(b: dict, s: dict) -> str:
     if t == "address":
         own = esc(fixed(p.get("text")))
         style = f"font-size:{fs - 2}px;color:{color(p.get('color'), muted)};"
-        return _cell(own, style, "2px 0") if own else "{{#address}}" + _cell("{{address}}", style, "2px 0") + "{{/address}}"
+        pin = ""
+        if p.get("icon"):
+            from .config import settings
+            px = max(14, fs + 3)
+            pin = (f'<img src="{settings.base_url}/icons/glyph/address/{accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
+                   f'alt="" style="display:inline-block;border:0;width:{px}px;height:{px}px;vertical-align:middle;">&nbsp;&nbsp;')
+        return _cell(pin + own, style, "2px 0") if own else "{{#address}}" + _cell(pin + "{{address}}", style, "2px 0") + "{{/address}}"
     if t == "button":
         # "booking": each person's own booking link, and no button for anyone without one.
         per_person = p.get("link_to") == "booking"
@@ -667,15 +685,21 @@ def starter(kind: str, brand: dict | None = None) -> dict:
 
     # ---- the gallery (2 Dec 2026): designs following the Brand kit's colours and font
     if kind == "official":
-        # The full company signature: logo, every detail, clickable icons, then the legal line.
+        # The full company signature: logo, name and every detail with round contact icons, then a band
+        # in the brand colour with the website and the social icons, then the legal line.
         return rows(
-            ({"divider": True, "columns": [{"width": 28, "valign": "middle", "align": "center"}, {"valign": "middle"}]},
-             [(0, "logo", {}),
-              (1, "name", {"size": 18, "color": text}), (1, "title", {"show_company": True}), (1, "delegation", {}),
-              (1, "contact", {"fields": ["phone", "mobile", "email", "website", "office"]}), (1, "address", {}),
-              (1, "social", {"style": "icons", "colors": "network", "size": "medium", "linkedin_from": "person",
-                             "networks": ["linkedin", "website", "youtube", "twitter", "instagram", "facebook"]})]),
-            ({}, [(0, "divider", {"color": accent, "thickness": 2})] + [(0, t, p) for t, p in tail]))
+            ({"divider": True, "padding": 4, "columns": [{"width": 32, "valign": "middle", "align": "center"}, {"valign": "middle"}]},
+             [(0, "logo", {"width": 150}),
+              (1, "name", {"size": 20, "color": text}), (1, "title", {"show_company": True}), (1, "delegation", {}),
+              (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "mobile", "email", "website"], "label_style": "icons"}),
+              (1, "address", {"icon": True})]),
+            ({"background": accent, "padding": 8, "columns": [{"valign": "middle"}, {"width": 46, "align": "right", "valign": "middle"}]},
+             [(0, "text", {"text": "{{website_label}}", "color": "#ffffff", "bold": True, "size": 13}),
+              (1, "social", {"style": "icons", "colors": "custom", "color": "#ffffff", "size": "medium", "icon_shape": "circle",
+                             "linkedin_from": "person",
+                             "networks": ["linkedin", "youtube", "instagram", "facebook", "twitter"]})]),
+            ({}, [(0, t, p) for t, p in tail]))
     if kind == "basic":
         # A short signature: who you are and how to reach you.
         return rows(

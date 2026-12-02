@@ -835,3 +835,19 @@ None of this reaches the email HTML.
   - Rendered with the new inverted sections `{{^icon_x}}…{{/icon_x}}`: an uploaded icon replaces SignGuard's own; otherwise SignGuard's own is used.
   - Links go to each network's brand page. SignGuard does not draw the networks' logos itself.
 - New test `test_uploaded_icons_replace_signguards_and_shapes_work`.
+
+**Premium official design** (owner: "these are so basic")
+- The Official design was rebuilt:
+  - Larger logo (150 px) beside a divider.
+  - Name 20 px in navy; company in the brand colour.
+  - Contact lines with **round pictogram icons** (phone, mobile, envelope, globe, map pin) drawn by `icons.glyph` and served at `/icons/glyph/{kind}/{colour}/{px}.png`.
+  - A **full-width band in the brand colour** with the website in white and white round social icons. Their marks use the brand colour via `?ink=`.
+  - Then verification, banner and disclaimer.
+- Contact element: new option "Labels look like: Letters / Round icons". Address element: "Map-pin icon".
+- New test `test_official_design_uses_contact_icons_and_a_brand_band`. Not yet run or seen in a browser.
+- **Cropping for logos and images:** the cropper has a "free" mode with frame choices Original / Wide 3:1 / 4:3 / Square, keeps transparency (PNG), and saves at the picture's own resolution up to 800 px wide (refused if over 512 KB). Used for the Brand kit logo ("Crop logo" for the current one) and for the Logo and Image elements ("Crop image").
+- **Owner asked why Outlook shows only text:** the live rules still point at the install templates "Full external" and "Short internal", which are text-only HTML with no logo or icons. Fixed by approving VKnowTech official and basic and switching the rules (next step). Also noted: Outlook can hold back pictures in *received* mail from new senders until "Download pictures" is clicked. All SignGuard images are https and have alt text, so the text still reads.
+- **Cropper bug found on live** (owner: "the photo was not dragged"). Reproduced with "Adjust photo" on the admin's picture (704×270 logo on white):
+  - The dimming outside the circle was **white**, so on a white picture the frame was invisible.
+  - The picture was held to the frame's edges: a real mouse drag moved it 85 px and then stopped.
+  - **Fix:** dark dimming (55%) with a white ring, a "Drag to move" hint, free dragging (the picture only has to keep about 24 px inside the frame), and zoom from 40% to 400%. Gaps are white for photos and transparent for logos. Not yet re-tested on live; it needs the push.
