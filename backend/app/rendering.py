@@ -18,6 +18,8 @@ FIELDS = (
     # Brand kit fields (same for everyone, set in Brand kit)
     "logo_url", "website", "address", "brand_color", "linkedin_url", "twitter_url",
     "facebook_url", "instagram_url", "youtube_url", "website_label",
+    # Set per email: which kind it is, and the sender's feedback address.
+    "is_new", "is_reply", "feedback_url",
 )
 
 BANNER_MARK = "<!--sg:banner-->"

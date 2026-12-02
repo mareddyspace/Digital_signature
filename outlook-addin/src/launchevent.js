@@ -117,7 +117,9 @@ function sgPost(path, body, interactive, retries, onRetry) {
   }).catch(function (err) {
     if (!err || !err.sgRetry || left <= 0) throw (err && err.sgRetry ? new Error(err.message) : err);
     if (onRetry) onRetry();
-    return sgWait(left > 1 ? 8000 : 15000).then(function () { return sgPost(path, body, interactive, left - 1, onRetry); });
+    // 8 + 12 + 15 + 20 s: a free Render server can take about 50 s to wake up.
+    var pause = left > 3 ? 8000 : left > 2 ? 12000 : left > 1 ? 15000 : 20000;
+    return sgWait(pause).then(function () { return sgPost(path, body, interactive, left - 1, onRetry); });
   });
 }
 
@@ -230,9 +232,9 @@ function sgInsert(item, sig) {
 function sgApplySignature(event) {
   var item = Office.context.mailbox.item;
   sgRequest(item)
-    // Up to 3 attempts over about 25 seconds: enough for the server to wake up.
+    // Up to 5 attempts over about 55 seconds: enough for a sleeping server to wake up.
     .then(function (body) {
-      return sgPost("/addin/signature", body, false, 2, function () {
+      return sgPost("/addin/signature", body, false, 4, function () {
         sgNotify(item, "SignGuard is starting up; your signature will be added in a moment.", false);
       });
     })

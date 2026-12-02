@@ -344,3 +344,18 @@ class Asset(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary)
     created_by: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class FeedbackResponse(Base):
+    """A recipient's answer to a signature's feedback question (Great / OK / Poor)."""
+
+    __tablename__ = "feedback_responses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    sender_email: Mapped[str] = mapped_column(String(320), index=True)
+    department: Mapped[str] = mapped_column(String(200), default="")
+    rating: Mapped[str] = mapped_column(String(10))
+    comment: Mapped[str] = mapped_column(String(500), default="")
+    # Keyed hash of the responder's network address, only to ignore repeats; not reversible.
+    source_hash: Mapped[str] = mapped_column(String(64), default="")
+

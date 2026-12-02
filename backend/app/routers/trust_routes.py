@@ -224,7 +224,8 @@ def my_trust(db: Session = Depends(get_db), user: Employee = Depends(current_use
     trust.expire_due(db)
     names = _names(db)
     external = signature.build(db, user, ["customer@example.com"], "new", dry_run=True)
-    internal = signature.build(db, user, [f"colleague@{settings.internal_domains[0]}"], "new", dry_run=True) if settings.internal_domains else None
+    domains = signature.internal_domains(db)
+    internal = signature.build(db, user, [f"colleague@{domains[0]}"], "new", dry_run=True) if domains else None
     # The version people paste into Outlook or Gmail settings: no per-email verification code.
     for_mail_apps = signature.build(db, user, ["customer@example.com"], "new", static=True)
     perms = db.scalars(select(MailboxPermission).where(

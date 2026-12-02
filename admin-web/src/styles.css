@@ -746,3 +746,4 @@ th[aria-sort="ascending"] .th-arrow, th[aria-sort="descending"] .th-arrow { colo
 .photo-edit { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; flex-wrap: wrap; }
 .photo-thumb { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line); flex: none; }
 .photo-thumb.empty { display: inline-flex; align-items: center; justify-content: center; background: var(--surface-2); color: var(--quiet); font-weight: 700; }
+.photo-thumb.small { width: 40px; height: 40px; font-size: 12px; }

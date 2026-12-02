@@ -1,7 +1,8 @@
 import "./SignatureEditor.css";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, fmt, type Brand, type ComplianceReport, type Design, type DesignBlock, type BlockType, type Employee } from "../api";
+import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeformDesign } from "../api";
+import FreeformStudio from "./FreeformStudio";
 import { Badge, ImageUpload, ScoreBadge, SeverityBadge, StateBadge, useConfirm, useLoad } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
@@ -21,7 +22,8 @@ const TOOLBOX: { group: string; items: { type: BlockType; label: string; hint: s
   ] },
   { group: "Images", items: [
     { type: "logo", label: "Logo", hint: "From the brand kit" },
-    { type: "photo", label: "Photo", hint: "From the directory" },
+    { type: "photo", label: "Photo", hint: "Each person's photo" },
+    { type: "image", label: "Image", hint: "Upload any picture" },
   ] },
   { group: "Company", items: [
     { type: "address", label: "Address", hint: "From the brand kit" },
@@ -33,6 +35,7 @@ const TOOLBOX: { group: string; items: { type: BlockType; label: string; hint: s
     { type: "divider", label: "Divider", hint: "Horizontal line" },
     { type: "spacer", label: "Spacer", hint: "Vertical space" },
     { type: "emoji", label: "Emoji", hint: "Sun, night or cloud" },
+    { type: "feedback", label: "Feedback", hint: "Great / OK / Poor" },
   ] },
   { group: "Placed by rules", items: [
     { type: "verification", label: "Verification code", hint: "External email only" },
@@ -40,31 +43,37 @@ const TOOLBOX: { group: string; items: { type: BlockType; label: string; hint: s
     { type: "disclaimer", label: "Disclaimers", hint: "Chosen per email" },
   ] },
 ];
-const LABEL: Record<string, string> = Object.fromEntries(TOOLBOX.flatMap((g) => g.items.map((i) => [i.type, i.label])));
-const NETWORKS: [string, string, keyof Brand][] = [
-  ["linkedin", "LinkedIn", "linkedin_url"], ["twitter", "X", "twitter_url"], ["facebook", "Facebook", "facebook_url"],
-  ["instagram", "Instagram", "instagram_url"], ["youtube", "YouTube", "youtube_url"],
+export const LABEL: Record<string, string> = Object.fromEntries(TOOLBOX.flatMap((g) => g.items.map((i) => [i.type, i.label])));
+/** key, name, Brand kit field (null: only a link typed in the signature), short mark, own colour. Matches designer.py. */
+const NETWORKS: [string, string, keyof Brand | null, string, string][] = [
+  ["linkedin", "LinkedIn", "linkedin_url", "in", "#0a66c2"], ["twitter", "X", "twitter_url", "X", "#000000"],
+  ["facebook", "Facebook", "facebook_url", "f", "#1877f2"], ["instagram", "Instagram", "instagram_url", "IG", "#c13584"],
+  ["youtube", "YouTube", "youtube_url", "YT", "#ff0000"], ["github", "GitHub", null, "GH", "#24292f"],
+  ["whatsapp", "WhatsApp", null, "WA", "#25d366"], ["tiktok", "TikTok", null, "TT", "#010101"],
 ];
+const SOCIAL_SIZE: Record<string, number> = { small: -3, medium: -1, large: 1 };
+const rowId = () => `r${Date.now().toString(36)}${(seq++).toString(36)}`;
+const COLUMN: DesignColumn = { width: 0, align: "left", valign: "top" };
 const CONTACT = ["phone", "mobile", "email", "website"];
 /** The emoji element's only choices: value, name, character. Matches EMOJIS in backend/app/designer.py. */
 const EMOJIS: [string, string, string][] = [["sun", "Sun", "\u2600\uFE0F"], ["night", "Night", "\uD83C\uDF19"], ["cloud", "Cloud", "\u2601\uFE0F"]];
 /** Elements whose words are typed in the designer (double-click on the canvas). */
-const TYPED: Partial<Record<BlockType, string>> = { text: "text", button: "label" };
-/** Elements filled in per person from their profile, so there is nothing to type. */
-const FROM_PROFILE = new Set<BlockType>(["name", "title", "contact", "photo"]);
+const TYPED: Partial<Record<BlockType, string>> = { text: "text", button: "label", name: "text", title: "text", address: "text" };
+/** Typed text as the server uses it: spaces collapsed; "" means each person's own value. */
+const typedText = (v: unknown) => String(v ?? "").split(/\s+/).filter(Boolean).join(" ");
 const NEW_KEY = "application/x-signguard-new";
+let seq = 0;
 const MOVE_KEY = "application/x-signguard-move";
 
-let seq = 0;
 const newId = () => `b${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 // ---------------------------------------------------------------- history (undo/redo)
 
-function useHistory(initial: Design | null) {
-  const [state, setState] = useState<{ past: Design[]; now: Design | null; future: Design[] }>({ past: [], now: initial, future: [] });
+function useHistory(initial: AnyDesign | null) {
+  const [state, setState] = useState<{ past: AnyDesign[]; now: AnyDesign | null; future: AnyDesign[] }>({ past: [], now: initial, future: [] });
   const last = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   /** Typing in one field within a second counts as one undo step. */
-  const commit = useCallback((d: Design, key = "") => {
+  const commit = useCallback((d: AnyDesign, key = "") => {
     // Decide outside the state updater: React may run an updater twice, and a side effect in it
     // made every edit look like a repeat of the one before, so nothing was ever recorded.
     const t = Date.now();
@@ -73,10 +82,12 @@ function useHistory(initial: Design | null) {
     setState((s) => (!s.now ? { past: [], now: d, future: [] }
       : { past: coalesce ? s.past : [...s.past.slice(-49), s.now], now: d, future: [] }));
   }, []);
-  const reset = useCallback((d: Design | null) => setState({ past: [], now: d, future: [] }), []);
+  /** Replace the current design without an undo step (a text box growing to fit its text). */
+  const patch = useCallback((d: AnyDesign) => setState((s) => ({ ...s, now: d })), []);
+  const reset = useCallback((d: AnyDesign | null) => setState({ past: [], now: d, future: [] }), []);
   const undo = useCallback(() => setState((s) => s.past.length && s.now ? { past: s.past.slice(0, -1), now: s.past[s.past.length - 1], future: [s.now, ...s.future] } : s), []);
   const redo = useCallback(() => setState((s) => s.future.length && s.now ? { past: [...s.past, s.now], now: s.future[0], future: s.future.slice(1) } : s), []);
-  return { design: state.now, commit, reset, undo, redo, canUndo: state.past.length > 0, canRedo: state.future.length > 0 };
+  return { design: state.now, commit, patch, reset, undo, redo, canUndo: state.past.length > 0, canRedo: state.future.length > 0 };
 }
 
 // ---------------------------------------------------------------- page
@@ -98,14 +109,24 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   // "Two admins" with only one admin: nobody can ever approve that admin's own change.
   const soloAdmin = approvalMode === "two_admins" && approval.data?.admins !== undefined && approval.data.admins < 2;
   const hist = useHistory(null);
-  const design = hist.design;
+  const anyDesign = hist.design;
+  // Rows-and-columns designs use the designer below; freeform ones use FreeformStudio.
+  const design = anyDesign && !isFreeform(anyDesign) ? anyDesign : null;
+  const ff = isFreeform(anyDesign) ? anyDesign : null;
+  const [layoutProblems, setLayoutProblems] = useState<string[]>([]);
   const [html, setHtml] = useState("");
   const [mode, setMode] = useState<Mode>(params.get("panel") === "history" ? "history" : "design");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelectedBlock] = useState<string | null>(null);
+  const [selectedRow, setSelectedRow] = useState<string | null>(null);
+  // One thing is selected at a time: an element or a row.
+  const setSelected = (id: string | null) => { setSelectedBlock(id); if (id) setSelectedRow(null); };
+  const selectRow = (id: string | null) => { setSelectedRow(id); if (id) setSelectedBlock(null); };
   const [previewAs, setPreviewAs] = useState(me.email);
   const [audience, setAudience] = useState<"external" | "internal">("external");
   const [onBehalf, setOnBehalf] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  // Preview a new email or a reply: elements can be set to show on only one of them.
+  const [conversation, setConversation] = useState<"new" | "reply">("new");
   const [rendered, setRendered] = useState("");
   const [report, setReport] = useState<ComplianceReport | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
@@ -118,6 +139,8 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [rejectNote, setRejectNote] = useState("");
   // Dashed outlines, tags and drop gaps on the canvas; off shows the design as recipients see it.
   const [guides, setGuides] = useState(true);
+  // Bumped when a person's details change here (their photo), so the preview renders again.
+  const [renderTick, setRenderTick] = useState(0);
 
   const canEdit = me.role === "admin" || me.role === "dept_admin";
   const latest = tpl?.latest;
@@ -147,14 +170,15 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     const t = setTimeout(async () => {
       try {
         let source = html;
-        if (design) {
-          const c = await api<{ html: string; compliance: ComplianceReport }>("/designer/compile", { body: { design } });
+        if (anyDesign) {
+          const c = await api<{ html: string; compliance: ComplianceReport; layout_problems?: string[] }>("/designer/compile", { body: { design: anyDesign } });
+          if (mine === renderSeq.current) setLayoutProblems(c.layout_problems ?? []);
           if (mine !== renderSeq.current) return;
           source = c.html;
           setHtml(c.html);
         }
         const r = await api<{ html: string; compliance: ComplianceReport; problems?: string[] }>("/templates/preview", {
-          body: { html: source, employee_email: previewAs, with_code: audience === "external", with_extras: audience === "external", on_behalf_of_email: onBehalf || null },
+          body: { html: source, employee_email: previewAs, with_code: audience === "external", with_extras: audience === "external", on_behalf_of_email: onBehalf || null, message_type: conversation },
         });
         if (mine !== renderSeq.current) return;
         setRendered(r.html);
@@ -166,10 +190,10 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     }, 280);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(design), design ? "" : html, previewAs, audience, onBehalf, tpl?.id]);
+  }, [JSON.stringify(anyDesign), anyDesign ? "" : html, previewAs, audience, onBehalf, tpl?.id, renderTick, conversation]);
 
   const savedDesign = JSON.stringify(latest?.design ?? null);
-  const dirty = !!latest && (JSON.stringify(design) !== savedDesign || (!design && html !== latest.html));
+  const dirty = !!latest && (JSON.stringify(anyDesign) !== savedDesign || (!anyDesign && html !== latest.html));
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -189,8 +213,8 @@ export default function SignatureEditor({ me }: { me: Employee }) {
 
   const saveDraft = async () => {
     let source = html;
-    if (design) source = (await api<{ html: string }>("/designer/compile", { body: { design } })).html;
-    await api(`/templates/${tid}`, { method: "PUT", body: { html: source, design } });
+    if (anyDesign) source = (await api<{ html: string }>("/designer/compile", { body: { design: anyDesign } })).html;
+    await api(`/templates/${tid}`, { method: "PUT", body: { html: source, design: anyDesign } });
   };
   const save = () => run(saveDraft, "Draft saved.");
   // One click from the designer: unsaved changes are saved as the draft, then submitted.
@@ -200,41 +224,63 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   // The same checks the server runs on Submit, shown before anyone clicks.
   const blockers = [
     ...problems,
+    ...layoutProblems,
     ...(brand.data?.enforce_compliance && report ? [
       ...(report.score < brand.data.min_compliance_score ? [`Brand score ${report.score} is below the required ${brand.data.min_compliance_score}`] : []),
       ...report.issues.filter((i) => i.severity === "critical" || i.severity === "error").map((i) => i.message),
     ] : []),
   ];
+  /** The Photo element's upload: saved on the previewed person's profile, like on People. */
+  const setPersonPhoto = async (url: string) => {
+    if (!person) return;
+    setError(null); setNotice(null);
+    try {
+      await api(`/employees/${person.id}/details`, { method: "PUT", body: { photo_url: url } });
+      people.reload();
+      setRenderTick((n) => n + 1);
+      setNotice(url ? `Saved as ${person.name}'s photo. Every signature with a Photo element now shows it for ${person.name.split(" ")[0]}.` : `Removed ${person.name}'s photo.`);
+    } catch (e) { setError((e as Error).message); }
+  };
   const withdraw = () => run(() => api(`/templates/${tid}/withdraw`, { body: {} }), "Withdrawn: this version is a draft again.");
 
   // ---- design mutations
-  const update = (d: Design, key = "") => { if (!readOnly) hist.commit(d, key); };
+  const update = (d: AnyDesign, key = "") => { if (!readOnly) hist.commit(d, key); };
   const setBlocks = (blocks: DesignBlock[]) => design && update({ settings: design.settings, blocks });
   const setSettings = (patch: Partial<Design["settings"]>, key = "") => design && update({ settings: { ...design.settings, ...patch }, blocks: design.blocks }, key);
   const setProps = (bid: string, patch: Record<string, unknown>, key = "") =>
     design && update({ settings: design.settings, blocks: design.blocks.map((b) => (b.id === bid ? { ...b, props: { ...b.props, ...patch } } : b)) }, key ? `${bid}:${key}` : "");
-  const split = design?.settings.layout === "split";
-  const inCol = (col: string) => (design ? (split ? design.blocks.filter((b) => b.col === col) : design.blocks) : []);
+  const rows = design?.settings.rows ?? [];
+  const cell = (row: string, col: number) => (design ? design.blocks.filter((b) => b.row === row && b.col === col) : []);
+  const setRows = (next: DesignRow[], blocks?: DesignBlock[]) => design && update({ settings: { ...design.settings, rows: next }, blocks: blocks ?? design.blocks });
 
-  const place = (block: DesignBlock, col: "left" | "right", index: number) => {
+  /** Put a block at position `index` of a cell (row + column). The list order inside a cell is what counts. */
+  const place = (block: DesignBlock, row: string, col: number, index: number) => {
     if (!design) return;
     const rest = design.blocks.filter((b) => b.id !== block.id);
-    const target = split ? rest.filter((b) => b.col === col) : rest;
+    const target = rest.filter((b) => b.row === row && b.col === col);
     const anchor = target[index];
     const at = anchor ? rest.indexOf(anchor) : target.length ? rest.indexOf(target[target.length - 1]) + 1 : rest.length;
-    rest.splice(at, 0, { ...block, col });
+    rest.splice(at, 0, { ...block, row, col });
     setBlocks(rest);
     setSelected(block.id);
   };
-  const addBlock = (type: BlockType, col?: "left" | "right", index?: number) => {
-    const c = col ?? (split && (type === "logo" || type === "photo") ? "left" : "right");
-    place({ id: newId(), type, col: c, props: {} }, c, index ?? inCol(c).length);
+  /** A click in the toolbox adds after the selected element (in its cell), else at the end of the selected
+   *  row's first column, else at the end of the last row. */
+  const addBlock = (type: BlockType, row?: string, col?: number, index?: number) => {
+    if (!design || !rows.length) return;
+    let r = row, c = col ?? 0, i = index;
+    if (r === undefined) {
+      const sel = design.blocks.find((b) => b.id === selected);
+      if (sel) { r = sel.row; c = sel.col; i = cell(sel.row, sel.col).indexOf(sel) + 1; }
+      else { r = selectedRow ?? rows[rows.length - 1].id; c = 0; }
+    }
+    place({ id: newId(), type, row: r, col: c, props: {} }, r, c, i ?? cell(r, c).length);
   };
   const removeBlock = (bid: string) => { if (design) { setBlocks(design.blocks.filter((b) => b.id !== bid)); setSelected(null); } };
   const moveBlock = (bid: string, dir: -1 | 1) => {
     if (!design) return;
     const b = design.blocks.find((x) => x.id === bid)!;
-    const list = inCol(b.col);
+    const list = cell(b.row, b.col);
     const i = list.indexOf(b);
     if (i + dir < 0 || i + dir >= list.length) return;
     const all = [...design.blocks];
@@ -242,10 +288,75 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     [all[a], all[o]] = [all[o], all[a]];
     setBlocks(all);
   };
+  /** Alt+Left/Right: into the column beside it, at the end. */
+  const moveSide = (bid: string, dir: -1 | 1) => {
+    if (!design) return;
+    const b = design.blocks.find((x) => x.id === bid)!;
+    const r = rows.find((x) => x.id === b.row);
+    if (!r || b.col + dir < 0 || b.col + dir >= r.columns.length) return;
+    place(b, b.row, b.col + dir, cell(b.row, b.col + dir).length);
+  };
   const duplicateBlock = (bid: string) => {
     if (!design) return;
     const b = design.blocks.find((x) => x.id === bid)!;
-    place({ ...b, id: newId(), props: { ...b.props } }, b.col, inCol(b.col).indexOf(b) + 1);
+    place({ ...b, id: newId(), props: { ...b.props } }, b.row, b.col, cell(b.row, b.col).indexOf(b) + 1);
+  };
+
+  /** Dropped on a row's left or right edge: a new column there, holding the element. */
+  const dropBeside = (rowId: string, side: "left" | "right", type?: BlockType, moveId?: string) => {
+    if (!design) return;
+    const r = rows.find((x) => x.id === rowId);
+    if (!r) return;
+    const moving = moveId ? design.blocks.find((b) => b.id === moveId) : undefined;
+    if (!type && !moving) return;
+    if (r.columns.length >= 4) {
+      // Already 4 columns: it goes into the outermost one instead.
+      const col = side === "left" ? 0 : r.columns.length - 1;
+      if (moving) place(moving, rowId, col, side === "left" ? 0 : cell(rowId, col).length); else addBlock(type!, rowId, col, 0);
+      return;
+    }
+    const columns = side === "left" ? [{ ...COLUMN }, ...r.columns] : [...r.columns, { ...COLUMN, align: "right" as const }];
+    let blocks = design.blocks.filter((b) => b.id !== moveId);
+    if (side === "left") blocks = blocks.map((b) => (b.row === rowId ? { ...b, col: b.col + 1 } : b));
+    const block: DesignBlock = moving ? { ...moving, row: rowId, col: side === "left" ? 0 : columns.length - 1 }
+      : { id: newId(), type: type!, row: rowId, col: side === "left" ? 0 : columns.length - 1, props: {} };
+    update({ settings: { ...design.settings, rows: rows.map((x) => (x.id === rowId ? { ...x, columns } : x)) }, blocks: [...blocks, block] });
+    setSelected(block.id);
+  };
+
+  // ---- rows and columns
+  const addRow = (columns = 1, after?: string) => {
+    const id = rowId();
+    const next = [...rows];
+    const at = after ? next.findIndex((r) => r.id === after) + 1 : next.length;
+    next.splice(at, 0, { id, columns: Array.from({ length: columns }, () => ({ ...COLUMN })), divider: false });
+    setRows(next);
+    selectRow(id);
+  };
+  const removeRow = async (id: string) => {
+    if (!design || rows.length < 2) return;
+    const inside = design.blocks.filter((b) => b.row === id).length;
+    if (inside && !await ask({ title: "Delete this row?", detail: `Its ${inside} element${inside === 1 ? "" : "s"} are deleted too. You can undo this.`, confirm: "Delete row", danger: true })) return;
+    setRows(rows.filter((r) => r.id !== id), design.blocks.filter((b) => b.row !== id));
+    selectRow(null);
+  };
+  const moveRow = (id: string, dir: -1 | 1) => {
+    const i = rows.findIndex((r) => r.id === id);
+    if (i + dir < 0 || i + dir >= rows.length) return;
+    const next = [...rows];
+    [next[i], next[i + dir]] = [next[i + dir], next[i]];
+    setRows(next);
+  };
+  const updateRow = (id: string, patch: Partial<DesignRow>, key = "") => {
+    if (!design) return;
+    const r = rows.find((x) => x.id === id)!;
+    let blocks = design.blocks;
+    if (patch.columns && patch.columns.length < r.columns.length) {
+      // Fewer columns: elements in removed columns move into the last one that's left.
+      const last = patch.columns.length - 1;
+      blocks = blocks.map((b) => (b.row === id && b.col > last ? { ...b, col: last } : b));
+    }
+    update({ settings: { ...design.settings, rows: rows.map((x) => (x.id === id ? { ...x, ...patch } : x)) }, blocks }, key ? `${id}:${key}` : "");
   };
 
   // Keyboard: Delete removes, Ctrl+Z / Ctrl+Y undo/redo, Alt+arrows move.
@@ -260,14 +371,16 @@ export default function SignatureEditor({ me }: { me: Employee }) {
       if (typing) return;
       if (selected && (e.key === "Delete" || e.key === "Backspace") && !readOnly) { e.preventDefault(); removeBlock(selected); }
       else if (selected && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !readOnly) { e.preventDefault(); moveBlock(selected, e.key === "ArrowUp" ? -1 : 1); }
-      else if (e.key === "Escape") setSelected(null);
+      else if (selected && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !readOnly) { e.preventDefault(); moveSide(selected, e.key === "ArrowLeft" ? -1 : 1); }
+      else if (selectedRow && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !readOnly) { e.preventDefault(); moveRow(selectedRow, e.key === "ArrowUp" ? -1 : 1); }
+      else if (e.key === "Escape") { setSelected(null); selectRow(null); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   });
 
   const toDesigner = async () => {
-    if (design) { setMode("design"); return; }
+    if (anyDesign) { setMode("design"); return; }
     if (readOnly) return;
     if (!await ask({ title: "Rebuild in the designer?", detail: "SignGuard rebuilds this signature as designer elements: the same fields in the same order, with its font, sizes and colours. Check it on the canvas and in the preview. Nothing is saved until you click Save draft, and the live version stays in use until the new one is approved.", confirm: "Rebuild" })) return;
     try {
@@ -283,6 +396,27 @@ export default function SignatureEditor({ me }: { me: Employee }) {
 
   const blk = design?.blocks.find((b) => b.id === selected) ?? null;
 
+  // Shared by both editors.
+  const lockBar = readOnly ? (
+<div className="se-lock" role="status">
+                <span className="se-lock-icon" aria-hidden="true">🔒</span>
+                <div>
+                  <strong>{!canEdit ? "View only" : `Locked: version ${latest?.number} is waiting for approval`}</strong>
+                  <span>{!canEdit ? " Changing signatures needs the Admin or Department admin role."
+                    : soloAdmin ? " Approvals need two admins and you're the only one, so nobody can approve it. Withdraw it to keep editing, or switch approvals to one admin."
+                    : " It can't be changed until it's approved, rejected or withdrawn."}</span>
+                </div>
+                {pending && (latest?.created_by === me.email || me.role === "admin") && <button className="small" disabled={busy} onClick={withdraw}>Withdraw to edit</button>}
+                {pending && soloAdmin && me.role === "admin" && <Link className="small-link" to="/settings/automation">Approval settings</Link>}
+              </div>
+  ) : null;
+  const previewPane = (
+<PreviewPane open={showPreview} onToggle={() => setShowPreview(!showPreview)} html={rendered} people={people.data ?? []}
+              previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
+              onBehalf={onBehalf} setOnBehalf={setOnBehalf} device={device} setDevice={setDevice}
+              conversation={conversation} setConversation={setConversation} />
+  );
+
   return (
     <div className="se">
       <header className="se-bar">
@@ -296,15 +430,15 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           </span>
         </div>
         <div className="seg" role="tablist" aria-label="Editor view">
-          <button role="tab" aria-selected={mode === "design"} className={mode === "design" ? "on" : ""} onClick={toDesigner} disabled={!design && readOnly}>Design</button>
-          {!design && <button role="tab" aria-selected={mode === "html"} className={mode === "html" ? "on" : ""} onClick={() => setMode("html")}>Preview</button>}
+          <button role="tab" aria-selected={mode === "design"} className={mode === "design" ? "on" : ""} onClick={toDesigner} disabled={!anyDesign && readOnly}>Design</button>
+          {!anyDesign && <button role="tab" aria-selected={mode === "html"} className={mode === "html" ? "on" : ""} onClick={() => setMode("html")}>Preview</button>}
           <button role="tab" aria-selected={mode === "history"} className={mode === "history" ? "on" : ""} onClick={() => setMode("history")}>History</button>
         </div>
         <span className="header-spacer" />
         {mode === "design" && design && (
           <label className="check se-guides" title="Show element outlines on the canvas"><input type="checkbox" checked={guides} onChange={(e) => setGuides(e.target.checked)} /> Guides</label>
         )}
-        {mode === "design" && design && !readOnly && (
+        {mode === "design" && anyDesign && !readOnly && (
           <span className="row tight">
             <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!hist.canUndo} onClick={hist.undo}>↶</button>
             <button className="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!hist.canRedo} onClick={hist.redo}>↷</button>
@@ -333,15 +467,15 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
       </header>
 
-      {(error || notice || (pending && !(mode === "design" && design)) || tpl.integrity === false || (soloAdmin && canEdit && latest?.status === "draft") || (pending && me.role === "admin") || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
+      {(error || notice || (pending && !(mode === "design" && anyDesign)) || tpl.integrity === false || (soloAdmin && canEdit && latest?.status === "draft") || (pending && me.role === "admin") || latest?.status === "rejected" || (canEdit && !pending && latest?.status === "draft" && blockers.length > 0)) && (
         <div className="se-notes">
           {error && <div className="note bad">{error}</div>}
           {notice && <div className="note good">{notice}</div>}
-          {pending && !(mode === "design" && design) && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved, rejected or withdrawn.</div>}
+          {pending && !(mode === "design" && anyDesign) && <div className="note warn">Version {latest!.number} by {latest!.created_by} is waiting for approval{latest!.created_by === me.email && approvalMode === "two_admins" ? "; another admin must approve it." : "."} It can't be edited until it's approved, rejected or withdrawn.</div>}
           {canEdit && !pending && latest?.status === "draft" && blockers.length > 0 && (
             <div className="note warn">This version can't be submitted yet. Fix: {blockers.join("; ")}{brand.data?.enforce_compliance ? " (the brand kit enforces compliance)" : ""}.</div>
           )}
-          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email && !(mode === "design" && design))) && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
+          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email && !(mode === "design" && anyDesign))) && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
           {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."} Make a change and save it to start a new version.</div>; })()}
           {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (
             <label className="field">Reason if you reject (the author sees it)
@@ -350,6 +484,12 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           )}
           {tpl.integrity === false && <div className="note bad">The live version doesn't match what was approved, so SignGuard is not using it. Save and submit a new version.</div>}
         </div>
+      )}
+
+      {mode === "design" && ff && (
+        <FreeformStudio design={ff} brand={brand.data} person={person} readOnly={readOnly} canUpload={me.role === "admin"}
+          onChange={(d, key) => update(d, key)} onPatch={(d: FreeformDesign) => { if (!readOnly) hist.patch(d); }}
+          onPersonPhoto={setPersonPhoto} problems={layoutProblems} lockBar={lockBar} preview={previewPane} />
       )}
 
       {mode === "design" && design && (
@@ -371,25 +511,14 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           </aside>
 
           <section className="se-center">
-            {readOnly && (
-              <div className="se-lock" role="status">
-                <span className="se-lock-icon" aria-hidden="true">🔒</span>
-                <div>
-                  <strong>{!canEdit ? "View only" : `Locked: version ${latest?.number} is waiting for approval`}</strong>
-                  <span>{!canEdit ? " Changing signatures needs the Admin or Department admin role."
-                    : soloAdmin ? " Approvals need two admins and you're the only one, so nobody can approve it. Withdraw it to keep editing, or switch approvals to one admin."
-                    : " It can't be changed until it's approved, rejected or withdrawn."}</span>
-                </div>
-                {pending && (latest?.created_by === me.email || me.role === "admin") && <button className="small" disabled={busy} onClick={withdraw}>Withdraw to edit</button>}
-                {pending && soloAdmin && me.role === "admin" && <Link className="small-link" to="/settings/automation">Approval settings</Link>}
-              </div>
-            )}
-            <Canvas design={design} brand={brand.data} person={person} selected={selected} readOnly={readOnly} guides={guides}
-              onSelect={setSelected} onAdd={addBlock} onPlace={place} onRemove={removeBlock} onMove={moveBlock} onDuplicate={duplicateBlock}
+            {lockBar}
+            <Canvas design={design} brand={brand.data} person={person} selected={selected} selectedRow={selectedRow} readOnly={readOnly} guides={guides}
+              onSelect={(id) => { setSelected(id); if (!id) selectRow(null); }} onSelectRow={selectRow} onAddRow={() => addRow(1)}
+              onAdd={addBlock} onPlace={place} onRemove={removeBlock} onMove={moveBlock} onDuplicate={duplicateBlock} onBeside={dropBeside}
+              onColumnWidth={(rid, ci, pct) => { const r = rows.find((x) => x.id === rid); if (r) updateRow(rid, { columns: r.columns.map((c, j) => (j === ci ? { ...c, width: pct } : c)) }, `w${ci}`); }}
+              onWidth={(w) => setSettings({ width: w }, "w")}
               onEdit={(bid, patch, key) => setProps(bid, patch, key)} />
-            <PreviewPane open={showPreview} onToggle={() => setShowPreview(!showPreview)} html={rendered} people={people.data ?? []}
-              previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
-              onBehalf={onBehalf} setOnBehalf={setOnBehalf} device={device} setDevice={setDevice} />
+            {previewPane}
           </section>
 
           <aside className="se-props">
@@ -400,16 +529,20 @@ export default function SignatureEditor({ me }: { me: Employee }) {
               </button>
             </div>
             {sidePanel === "checks" ? <Checks report={report} /> : blk ? (
-              <BlockProps block={blk} brand={brand.data} disabled={readOnly} person={person} canUpload={me.role === "admin"} onChange={(p, k) => setProps(blk.id, p, k)}
+              <BlockProps block={blk} brand={brand.data} disabled={readOnly} person={person} canUpload={me.role === "admin"} onPersonPhoto={setPersonPhoto} onChange={(p, k) => setProps(blk.id, p, k)}
                 onDelete={() => removeBlock(blk.id)} onDuplicate={() => duplicateBlock(blk.id)} onDone={() => setSelected(null)} />
             ) : (
-              <SignatureProps design={design} disabled={readOnly} onChange={setSettings} />
+              selectedRow && rows.some((r) => r.id === selectedRow) ? (
+                <RowProps row={rows.find((r) => r.id === selectedRow)!} index={rows.findIndex((r) => r.id === selectedRow)} count={rows.length} disabled={readOnly}
+                  onChange={(patch, key) => updateRow(selectedRow, patch, key)} onMove={(d) => moveRow(selectedRow, d)}
+                  onAddBelow={(n) => addRow(n, selectedRow)} onDelete={() => removeRow(selectedRow)} onDone={() => selectRow(null)} />
+              ) : <SignatureProps design={design} disabled={readOnly} onChange={setSettings} onAddRow={addRow} />
             )}
           </aside>
         </div>
       )}
 
-      {mode === "html" && !design && (
+      {mode === "html" && !anyDesign && (
         <OlderHtmlView rendered={rendered} report={report} people={people.data ?? []}
           previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
           onBehalf={onBehalf} setOnBehalf={setOnBehalf} canConvert={!readOnly} onConvert={toDesigner} />
@@ -448,121 +581,225 @@ const WHEN: Partial<Record<BlockType, string>> = {
 };
 
 interface CanvasProps {
-  design: Design; brand: Brand | null; person?: Employee; selected: string | null; readOnly: boolean; guides: boolean;
-  onSelect: (id: string | null) => void; onAdd: (t: BlockType, col?: "left" | "right", index?: number) => void;
-  onPlace: (b: DesignBlock, col: "left" | "right", index: number) => void; onRemove: (id: string) => void;
+  design: Design; brand: Brand | null; person?: Employee; selected: string | null; selectedRow: string | null; readOnly: boolean; guides: boolean;
+  onSelect: (id: string | null) => void; onSelectRow: (id: string | null) => void; onAddRow: () => void;
+  onAdd: (t: BlockType, row?: string, col?: number, index?: number) => void;
+  onPlace: (b: DesignBlock, row: string, col: number, index: number) => void; onRemove: (id: string) => void;
   onMove: (id: string, dir: -1 | 1) => void; onDuplicate: (id: string) => void;
   onEdit: (id: string, patch: Record<string, unknown>, key: string) => void;
+  onBeside: (row: string, side: "left" | "right", type?: BlockType, moveId?: string) => void;
+  onColumnWidth: (row: string, col: number, percent: number) => void;
+  onWidth: (px: number) => void;
 }
 
-function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, onAdd, onPlace, onRemove, onMove, onDuplicate, onEdit }: CanvasProps) {
+/** Pictures that can be resized by dragging: the property, its limits and its default. */
+const RESIZE: Partial<Record<BlockType, [string, number, number, number]>> = {
+  logo: ["width", 40, 300, 120], image: ["width", 16, 600, 160], photo: ["size", 40, 140, 72],
+};
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Follow the mouse from a mousedown until release; `move` gets the distance moved. */
+function dragFrom(e: { clientX: number; preventDefault: () => void; stopPropagation: () => void }, move: (dx: number, x: number) => void, done?: () => void) {
+  e.preventDefault(); e.stopPropagation();
+  const x0 = e.clientX;
+  const onMove = (ev: MouseEvent) => move(ev.clientX - x0, ev.clientX);
+  const onUp = () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); document.body.classList.remove("sg-resizing"); done?.(); };
+  document.body.classList.add("sg-resizing");
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+}
+
+const VALIGN = { top: "flex-start", middle: "center", bottom: "flex-end" } as const;
+
+function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides, onSelect, onSelectRow, onAddRow, onAdd, onPlace, onRemove, onMove, onDuplicate, onEdit, onBeside, onColumnWidth, onWidth }: CanvasProps) {
+  // What is being resized, and its size now, for the label next to the handle.
+  const [sizing, setSizing] = useState<{ key: string; text: string } | null>(null);
+  const resizeBlock = (b: DesignBlock) => (e: ReactMouseEvent) => {
+    const [prop, lo, hi, d] = RESIZE[b.type]!;
+    const start = num(b.props[prop], b.type === "logo" ? brand?.logo_width ?? d : d);
+    dragFrom(e, (dx) => {
+      const v = clamp(Math.round(start + dx), lo, hi);
+      onEdit(b.id, { [prop]: v }, prop);
+      setSizing({ key: b.id, text: `${v} px` });
+    }, () => setSizing(null));
+  };
+  const resizeColumn = (row: DesignRow, ci: number) => (e: ReactMouseEvent) => {
+    const cellEl = (e.currentTarget as HTMLElement).parentElement!;
+    const rowW = cellEl.parentElement!.getBoundingClientRect().width;
+    const left = cellEl.getBoundingClientRect().left;
+    dragFrom(e, (_dx, x) => {
+      const pct = clamp(Math.round(((x - left) / rowW) * 100), 10, 90);
+      onColumnWidth(row.id, ci, pct);
+      setSizing({ key: `${row.id}:${ci}`, text: `${pct}%` });
+    }, () => setSizing(null));
+  };
+  const resizeSignature = (e: ReactMouseEvent) => {
+    const start = design.settings.width;
+    dragFrom(e, (dx) => {
+      const w = clamp(Math.round((start + dx) / 10) * 10, 280, 700);
+      onWidth(w);
+      setSizing({ key: "sig", text: `${w} px wide` });
+    }, () => setSizing(null));
+  };
+  // True while anything is dragged over the signature, so the "beside" strips show.
+  const [dragOver, setDragOver] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => { if (editing && editing !== selected) setEditing(null); }, [selected, editing]);
   const firstName = person?.name.split(" ")[0] ?? "each person";
   const hint = (b: DesignBlock) => WHEN[b.type]
+    ?? (b.props.show_on === "new" ? "Only on new emails" : b.props.show_on === "replies" ? "Only on replies and forwards" : null)
     ?? (selected !== b.id || readOnly ? null
-      : TYPED[b.type] ? (editing === b.id ? "Typing: click outside or press Esc when done" : "Double-click to type")
-      : FROM_PROFILE.has(b.type) ? `From ${firstName}'s profile: each person gets their own` : null);
+      : editing === b.id ? (b.type === "text" || b.type === "button" ? "Typing: click outside or press Esc when done" : "Fixed text for everyone; leave empty for each person's own. Esc when done")
+      : (b.type === "name" || b.type === "title") ? (typedText(b.props.text) ? "Fixed text: double-click to change" : `${firstName}'s own: double-click to type fixed text instead`)
+      : b.type === "address" ? (typedText(b.props.text) ? "Fixed text: double-click to change" : "Brand kit address: double-click to type your own")
+      : TYPED[b.type] ? "Double-click to type"
+      : b.type === "contact" ? `${firstName}'s own details: type fixed ones or change the labels in Properties`
+      : b.type === "photo" ? `${firstName}'s photo: upload it in Properties` : null);
   const [drop, setDrop] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const s = design.settings;
-  const split = s.layout === "split";
-  const tail = split ? design.blocks.filter((b) => b.type === "banner" || b.type === "disclaimer") : [];
-  const list = (col: "left" | "right") => {
-    const base = split ? design.blocks.filter((b) => b.col === col && !(b.type === "banner" || b.type === "disclaimer")) : design.blocks;
-    return base;
-  };
+  const cellBlocks = (row: string, col: number) => design.blocks.filter((b) => b.row === row && b.col === col);
 
-  const handleDrop = (e: DragEvent, col: "left" | "right", index: number) => {
-    e.preventDefault(); e.stopPropagation(); setDrop(null); setDragging(null);
+  const side = (row: DesignRow, where: "left" | "right") => {
+    const key = `${row.id}:${where}`;
+    return (
+      <div className={`cv-side ${where} ${drop === key ? "on" : ""}`} aria-hidden="true"
+        onDragOver={(e) => { if (!readOnly) { e.preventDefault(); e.stopPropagation(); setDrop(key); } }}
+        onDragLeave={() => setDrop((d) => (d === key ? null : d))}
+        onDrop={(e) => {
+          e.preventDefault(); e.stopPropagation(); setDrop(null); setDragging(null); setDragOver(false);
+          if (readOnly) return;
+          const type = e.dataTransfer.getData(NEW_KEY) as BlockType;
+          const mid = e.dataTransfer.getData(MOVE_KEY);
+          onBeside(row.id, where, type || undefined, mid || undefined);
+        }}>
+        <span>{where === "right" ? "Put it on the right" : "Put it on the left"}</span>
+      </div>
+    );
+  };
+  const handleDrop = (e: DragEvent, row: string, col: number, index: number) => {
+    e.preventDefault(); e.stopPropagation(); setDrop(null); setDragging(null); setDragOver(false);
     if (readOnly) return;
     const type = e.dataTransfer.getData(NEW_KEY) as BlockType;
     const mid = e.dataTransfer.getData(MOVE_KEY);
-    if (type) onAdd(type, col, index);
+    if (type) onAdd(type, row, col, index);
     else if (mid) {
       const b = design.blocks.find((x) => x.id === mid);
       if (!b) return;
-      const items = list(col);
-      const from = items.indexOf(b);
-      onPlace(b, col, from >= 0 && from < index ? index - 1 : index);
+      const from = b.row === row && b.col === col ? cellBlocks(row, col).indexOf(b) : -1;
+      onPlace(b, row, col, from >= 0 && from < index ? index - 1 : index);
     }
   };
-  const zone = (col: "left" | "right", index: number) => {
-    const key = `${col}:${index}`;
+  const zone = (row: string, col: number, index: number) => {
+    const key = `${row}:${col}:${index}`;
     return (
       <div key={`z${key}`} className={`cv-drop ${drop === key ? "on" : ""}`}
         onDragOver={(e) => { if (!readOnly) { e.preventDefault(); e.stopPropagation(); setDrop(key); } }}
         onDragLeave={() => setDrop((d) => (d === key ? null : d))}
-        onDrop={(e) => handleDrop(e, col, index)} />
+        onDrop={(e) => handleDrop(e, row, col, index)} />
     );
   };
-  const column = (col: "left" | "right") => {
-    const items = list(col);
-    return (
-      <div className={`cv-col ${col}`}>
-        {zone(col, 0)}
-        {items.map((b, i) => (
-          <div key={b.id}>
-            <div className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""}`}
-              draggable={!readOnly && editing !== b.id} tabIndex={0} role="button" aria-label={`${LABEL[b.type]} element`} aria-pressed={selected === b.id}
-              onDoubleClick={(e) => { if (!readOnly && TYPED[b.type]) { e.stopPropagation(); onSelect(b.id); setEditing(b.id); } }}
-              onDragStart={(e) => { e.dataTransfer.setData(MOVE_KEY, b.id); e.dataTransfer.effectAllowed = "move"; setDragging(b.id); }}
-              onDragEnd={() => setDragging(null)}
-              onClick={(e) => { e.stopPropagation(); onSelect(b.id); }}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" || editing === b.id) return;
-                if (selected === b.id && TYPED[b.type] && !readOnly) setEditing(b.id); else onSelect(b.id);
-              }}>
-              <span className="cv-tag">{LABEL[b.type]}</span>
-              {hint(b) && <span className="cv-when">{hint(b)}</span>}
-              {selected === b.id && !readOnly && (
-                <span className="cv-tools" onClick={(e) => e.stopPropagation()}>
-                  <button className="icon" aria-label="Move up" title="Move up (Alt+↑)" onClick={() => onMove(b.id, -1)} disabled={i === 0}>↑</button>
-                  <button className="icon" aria-label="Move down" title="Move down (Alt+↓)" onClick={() => onMove(b.id, 1)} disabled={i === items.length - 1}>↓</button>
-                  <button className="icon" aria-label="Duplicate" title="Duplicate" onClick={() => onDuplicate(b.id)}>⧉</button>
-                  <button className="icon" aria-label="Delete" title="Delete (Del)" onClick={() => onRemove(b.id)}>✕</button>
-                </span>
-              )}
-              {editing === b.id ? <InlineText block={b} s={s} onChange={(patch, key) => onEdit(b.id, patch, key)} onDone={() => setEditing(null)} />
-                : <BlockView block={b} s={s} brand={brand} person={person} />}
-            </div>
-            {zone(col, i + 1)}
-          </div>
-        ))}
-        {items.length === 0 && <div className="cv-empty">{split ? (col === "left" ? "Logo or photo" : "Details") : "Drag elements here"}</div>}
+  const element = (b: DesignBlock, i: number, count: number) => (
+    <div key={b.id}>
+      <div className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""}`}
+        draggable={!readOnly && editing !== b.id} tabIndex={0} role="button" aria-label={`${LABEL[b.type]} element`} aria-pressed={selected === b.id}
+        onDoubleClick={(e) => { if (!readOnly && TYPED[b.type]) { e.stopPropagation(); onSelect(b.id); setEditing(b.id); } }}
+        onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData(MOVE_KEY, b.id); e.dataTransfer.effectAllowed = "move"; setDragging(b.id); }}
+        onDragEnd={() => setDragging(null)}
+        onClick={(e) => { e.stopPropagation(); onSelect(b.id); }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || editing === b.id) return;
+          if (selected === b.id && TYPED[b.type] && !readOnly) setEditing(b.id); else onSelect(b.id);
+        }}>
+        <span className="cv-tag">{LABEL[b.type]}</span>
+        {hint(b) && <span className="cv-when">{hint(b)}</span>}
+        {selected === b.id && !readOnly && (
+          <span className="cv-tools" onClick={(e) => e.stopPropagation()}>
+            <button className="icon" aria-label="Move up" title="Move up (Alt+↑)" onClick={() => onMove(b.id, -1)} disabled={i === 0}>↑</button>
+            <button className="icon" aria-label="Move down" title="Move down (Alt+↓)" onClick={() => onMove(b.id, 1)} disabled={i === count - 1}>↓</button>
+            <button className="icon" aria-label="Duplicate" title="Duplicate" onClick={() => onDuplicate(b.id)}>⧉</button>
+            <button className="icon" aria-label="Delete" title="Delete (Del)" onClick={() => onRemove(b.id)}>✕</button>
+          </span>
+        )}
+        <div style={{ paddingTop: num(b.props.space_above, 0), paddingBottom: num(b.props.space_below, 0),
+          ...(b.props.align === "center" || b.props.align === "right" ? { display: "flex", flexDirection: "column", alignItems: b.props.align === "right" ? "flex-end" : "center", textAlign: b.props.align as "center" | "right" } : {}) }}>
+          {editing === b.id ? <InlineText block={b} s={s} person={person} brand={brand} onChange={(patch, key) => onEdit(b.id, patch, key)} onDone={() => setEditing(null)} />
+            : RESIZE[b.type] ? (
+              // The handle sits on the picture's own corner.
+              <span className="cv-pic">
+                <BlockView block={b} s={s} brand={brand} person={person} />
+                {selected === b.id && !readOnly && (
+                  <span className="cv-resize" title="Drag to resize" aria-hidden="true" onMouseDown={resizeBlock(b)} onClick={(e) => e.stopPropagation()}>
+                    {sizing?.key === b.id && <span className="cv-size">{sizing.text}</span>}
+                  </span>
+                )}
+              </span>
+            ) : <BlockView block={b} s={s} brand={brand} person={person} />}
+        </div>
       </div>
+    </div>
+  );
+  const column = (row: DesignRow, col: number) => {
+    const items = cellBlocks(row.id, col);
+    return (
+      <>
+        {zone(row.id, col, 0)}
+        {items.map((b, i) => <div key={b.id}>{element(b, i, items.length)}{zone(row.id, col, i + 1)}</div>)}
+        {items.length === 0 && <div className="cv-empty">{readOnly ? "Empty" : "Drag elements here"}</div>}
+      </>
     );
   };
 
   return (
-    <div className={`cv-wrap ${guides ? "" : "no-guides"}`} onClick={() => onSelect(null)}
+    <div className={`cv-wrap ${guides ? "" : "no-guides"} ${dragOver && !readOnly ? "dragging-any" : ""}`} onClick={() => { onSelect(null); onSelectRow(null); }}
+      onDragEnter={() => setDragOver(true)}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); }}
       onDragOver={(e) => { if (dragging) e.preventDefault(); }}
-      onDrop={(e) => { const mid = e.dataTransfer.getData(MOVE_KEY); if (mid && !readOnly) { e.preventDefault(); onRemove(mid); } setDragging(null); setDrop(null); }}>
+      onDrop={(e) => { setDragOver(false); const mid = e.dataTransfer.getData(MOVE_KEY); if (mid && !readOnly) { e.preventDefault(); onRemove(mid); } setDragging(null); setDrop(null); }}>
       <div className="cv-sheet" style={{ width: Math.min(s.width + 48, 760) }}
         onDragOver={(e) => { if (!readOnly) { e.preventDefault(); e.stopPropagation(); } }}
         onDrop={(e) => {
           // Dropped on the signature but not on a gap: new elements go to the end; moves are cancelled.
-          e.preventDefault(); e.stopPropagation(); setDrop(null); setDragging(null);
+          e.preventDefault(); e.stopPropagation(); setDrop(null); setDragging(null); setDragOver(false);
           const type = e.dataTransfer.getData(NEW_KEY) as BlockType;
           if (type && !readOnly) onAdd(type);
         }}>
         <div className="cv-sig" style={{ fontFamily: s.font, fontSize: s.font_size, color: s.text_color, maxWidth: s.width }}>
-          {split ? (
-            <>
-              <div className="cv-split">
-                <div style={{ borderRight: s.divider !== false && list("left").length ? `2px solid ${s.accent}` : undefined, paddingRight: 16 }}>{column("left")}</div>
-                <div style={{ paddingLeft: 16, flex: 1 }}>{column("right")}</div>
+          {s.rows.map((row, ri) => (
+            <div key={row.id} className={`cv-row ${selectedRow === row.id ? "sel" : ""}`}
+              style={{ background: row.background || undefined, padding: row.padding ? `${14 + row.padding}px ${10 + row.padding}px ${4 + row.padding}px` : undefined }}
+              onClick={(e) => { e.stopPropagation(); onSelectRow(row.id); }}>
+              <button type="button" className="cv-row-tag" onClick={(e) => { e.stopPropagation(); onSelectRow(row.id); }}
+                title="Select this row to change its columns">Row {ri + 1}{row.columns.length > 1 ? ` · ${row.columns.length} columns` : ""}</button>
+              {!readOnly && side(row, "left")}
+              {!readOnly && side(row, "right")}
+              <div className="cv-cols">
+                {row.columns.map((c, ci) => (
+                  <div key={ci} className="cv-cell"
+                    style={{
+                      flex: c.width ? `0 0 ${c.width}%` : "1 1 0", alignSelf: VALIGN[c.valign], textAlign: c.align,
+                      borderRight: row.divider && ci < row.columns.length - 1 ? `2px solid ${s.accent}` : undefined,
+                      paddingRight: ci < row.columns.length - 1 ? 16 : 0, paddingLeft: ci > 0 ? 16 : 0,
+                    }}>
+                    {column(row, ci)}
+                    {!readOnly && ci < row.columns.length - 1 && (
+                      <span className="cv-col-resize" title="Drag to change this column's width" aria-hidden="true"
+                        onMouseDown={resizeColumn(row, ci)} onClick={(e) => e.stopPropagation()}>
+                        {sizing?.key === `${row.id}:${ci}` && <span className="cv-size">{sizing.text}</span>}
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
-              {tail.map((b) => (
-                <div key={b.id} className={`cv-el rule ${selected === b.id ? "sel" : ""}`} onClick={(e) => { e.stopPropagation(); onSelect(b.id); }}
-                  draggable={!readOnly} onDragStart={(e) => { e.dataTransfer.setData(MOVE_KEY, b.id); setDragging(b.id); }} onDragEnd={() => setDragging(null)}>
-                  <span className="cv-tag">{LABEL[b.type]}</span>
-                  <BlockView block={b} s={s} brand={brand} person={person} />
-                </div>
-              ))}
-            </>
-          ) : column("right")}
+            </div>
+          ))}
+          {!readOnly && <button type="button" className="cv-add-row" onClick={(e) => { e.stopPropagation(); onAddRow(); }}>+ Add a row</button>}
         </div>
+        {!readOnly && (
+          <span className="cv-width" title="Drag to change the signature's width" aria-hidden="true" onMouseDown={resizeSignature} onClick={(e) => e.stopPropagation()}>
+            {sizing?.key === "sig" && <span className="cv-size">{sizing.text}</span>}
+          </span>
+        )}
       </div>
       {dragging && !readOnly && <div className="cv-trash">Drop outside the signature to remove</div>}
     </div>
@@ -570,10 +807,23 @@ function Canvas({ design, brand, person, selected, readOnly, guides, onSelect, o
 }
 
 /** Typing straight on the canvas, for elements whose words are part of the design. */
-function InlineText({ block, s, onChange, onDone }: { block: DesignBlock; s: Design["settings"]; onChange: (patch: Record<string, unknown>, key: string) => void; onDone: () => void }) {
+export function InlineText({ block, s, person, brand, onChange, onDone }: { block: DesignBlock; s: Design["settings"]; person?: Employee; brand: Brand | null; onChange: (patch: Record<string, unknown>, key: string) => void; onDone: () => void }) {
   const p = block.props;
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
-  const keys = (e: ReactKeyboardEvent) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && block.type === "button")) { e.preventDefault(); onDone(); } };
+  const keys = (e: ReactKeyboardEvent) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && block.type !== "text")) { e.preventDefault(); onDone(); } };
+  if (block.type === "name" || block.type === "title") {
+    const own = block.type === "name" ? person?.name : person?.job_title;
+    return <input autoFocus className="cv-inline" maxLength={200} value={String(p.text ?? "")}
+      aria-label={block.type === "name" ? "Fixed name" : "Fixed job title"} placeholder={own ? `${own} (each person's own)` : "Each person's own"}
+      style={{ fontSize: block.type === "name" ? num(p.size, s.font_size + 4) : s.font_size, fontWeight: block.type === "name" && p.bold !== false ? 700 : 400, fontFamily: s.font }}
+      onChange={(e) => onChange({ text: e.target.value }, "text")} onBlur={onDone} onKeyDown={keys} onClick={stop} onMouseDown={stop} />;
+  }
+  if (block.type === "address") {
+    return <input autoFocus className="cv-inline" maxLength={200} value={String(p.text ?? "")} aria-label="Fixed address"
+      placeholder={brand?.address ? `${brand.address} (from the Brand kit)` : "Type an address"}
+      style={{ fontSize: s.font_size - 2, fontFamily: s.font }}
+      onChange={(e) => onChange({ text: e.target.value }, "text")} onBlur={onDone} onKeyDown={keys} onClick={stop} onMouseDown={stop} />;
+  }
   if (block.type === "button") {
     return <input autoFocus className="cv-inline button" aria-label="Button label" maxLength={60} value={String(p.label ?? "Book a meeting")}
       style={{ background: hex(p.color, s.accent), fontSize: s.font_size - 1 }}
@@ -587,10 +837,10 @@ function InlineText({ block, s, onChange, onDone }: { block: DesignBlock; s: Des
 }
 
 const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
-const num = (v: unknown, d: number) => (typeof v === "number" && !Number.isNaN(v) ? v : d);
+export const num = (v: unknown, d: number) => (typeof v === "number" && !Number.isNaN(v) ? v : d);
 
 /** Mirrors backend/app/designer.py closely enough to design by eye; the preview pane shows the exact output. */
-function BlockView({ block, s, brand, person }: { block: DesignBlock; s: Design["settings"]; brand: Brand | null; person?: Employee }) {
+export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: Design["settings"]; brand: Brand | null; person?: Employee }) {
   const p = block.props;
   const fs = s.font_size;
   const accent = hex(p.color, s.accent);
@@ -614,28 +864,50 @@ function BlockView({ block, s, brand, person }: { block: DesignBlock; s: Design[
           {who.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>, { paddingBottom: 8 });
     }
     case "name":
-      return row(who.name, { fontSize: num(p.size, fs + 4), fontWeight: p.bold === false ? 400 : 700, color: hex(p.color, s.text_color), lineHeight: 1.3 });
+      return row(typedText(p.text) || who.name, { fontSize: num(p.size, fs + 4), fontWeight: p.bold === false ? 400 : 700, color: hex(p.color, s.text_color), lineHeight: 1.3 });
     case "title": {
-      const parts = [who.job_title];
-      if (p.show_department !== false && who.department) parts.push(who.department);
+      const own = typedText(p.text);
+      const parts = [own || who.job_title];
+      if (p.show_department !== false && who.department && !own) parts.push(who.department);
       if (p.show_company) parts.push(brand?.company_name || "Company");
       return row(parts.filter(Boolean).join(" | "), { color: accent, paddingBottom: 6 });
     }
     case "contact": {
       const fields = (p.fields as string[] | undefined) ?? CONTACT;
+      const typed = (p.values ?? {}) as Record<string, unknown>;
+      const pick = (f: string, own: string) => typedText(typed[f]) || own;
       const vals: Record<string, [string, string]> = {
-        phone: ["T", who.phone], mobile: ["M", who.mobile], email: ["E", who.email], website: ["W", site.replace(/^https?:\/\//, "").replace(/\/$/, "")],
+        phone: ["T", pick("phone", who.phone)], mobile: ["M", pick("mobile", who.mobile)], email: ["E", pick("email", who.email)],
+        website: ["W", pick("website", site).replace(/^https?:\/\//, "").replace(/\/$/, "")],
       };
+      const labels = (p.labels ?? {}) as Record<string, string | undefined>;
+      const showLabels = p.show_labels !== false;
+      const labelOf = (f: string) => (labels[f] !== undefined ? typedText(labels[f]).slice(0, 20) : vals[f][0]);
       const items = fields.filter((f) => vals[f]?.[1]).map((f) => (
         <span key={f} style={{ marginRight: p.inline ? 12 : 0, display: p.inline ? "inline" : "block", padding: p.inline ? 0 : "1px 0" }}>
-          <b style={{ color: accent }}>{vals[f][0]}</b>&nbsp;{vals[f][1]}
+          {showLabels && labelOf(f) && <><b style={{ color: accent }}>{labelOf(f)}</b>&nbsp;</>}{vals[f][1]}
         </span>
       ));
       return row(items.length ? items : <span className="cv-dim">No contact details for this person</span>, { fontSize: fs - 1 });
     }
     case "text":
-      return row(String(p.text || "") || <span className="cv-dim">Type text in Properties</span>,
-        { fontSize: num(p.size, fs - 1), color: hex(p.color, s.text_color), fontStyle: p.italic ? "italic" : undefined, whiteSpace: "pre-wrap", padding: "4px 0" });
+      return row(String(p.text || "") || <span className="cv-dim">Double-click to type</span>,
+        { fontSize: num(p.size, fs - 1), color: hex(p.color, s.text_color), fontStyle: p.italic ? "italic" : undefined, fontWeight: p.bold ? 700 : undefined,
+          textDecoration: p.link ? "underline" : undefined, whiteSpace: "pre-wrap", padding: "4px 0" });
+    case "image": {
+      const w = num(p.width, 160);
+      return typeof p.src === "string" && /^https?:\/\//i.test(p.src)
+        ? row(<img src={p.src} width={w} alt={String(p.alt ?? "")} style={{ display: "inline-block", maxWidth: "100%", borderRadius: num(p.radius, 0) }} />, { padding: "4px 0" })
+        : <div className="cv-ph" style={{ width: Math.min(w, 240), height: 60 }}>Image: upload one in Properties</div>;
+    }
+    case "feedback": {
+      const tint = hex(p.color, accent);
+      const labels = (p.labels ?? {}) as Record<string, string>;
+      return row(<><span style={{ color: muted, fontSize: fs - 1 }}>{typedText(p.question) || "How did we do?"}</span>&nbsp;{" "}
+        {([["great", "Great"], ["ok", "OK"], ["poor", "Poor"]] as const).map(([k, d]) => (
+          <span key={k} style={{ display: "inline-block", margin: "0 6px 0 0", padding: "3px 10px", border: `1px solid ${tint}`, borderRadius: 3, color: tint, fontSize: fs - 2, fontWeight: 700 }}>{typedText(labels[k]).slice(0, 20) || d}</span>
+        ))}</>, { padding: "6px 0 2px" });
+    }
     case "divider":
       return <div style={{ padding: "8px 0" }}><div style={{ borderTop: `${num(p.thickness, 1)}px solid ${hex(p.color, "#e1e6ec")}` }} /></div>;
     case "spacer":
@@ -646,24 +918,34 @@ function BlockView({ block, s, brand, person }: { block: DesignBlock; s: Design[
     }
     case "social": {
       const nets = (p.networks as string[] | undefined) ?? ["linkedin", "twitter"];
+      const urls = (p.urls ?? {}) as Record<string, string>;
+      const style = p.style === "circles" || p.style === "text" ? p.style : "buttons";
+      const size = fs + (SOCIAL_SIZE[String(p.size)] ?? SOCIAL_SIZE.small);
       return row(nets.map((n) => {
         const meta = NETWORKS.find((x) => x[0] === n);
         if (!meta) return null;
-        const has = !!brand?.[meta[2]];
-        return <span key={n} className={has ? "" : "cv-missing"} title={has ? "" : "No link in the brand kit: hidden in email"}
-          style={{ display: "inline-block", marginRight: 6, padding: "3px 8px", background: accent, color: "#fff", borderRadius: 3, fontSize: fs - 3, fontWeight: 700 }}>{meta[1]}</span>;
+        const own = /^https?:\/\/\S+$/i.test(typedText(urls[n]));
+        const has = own || (!!meta[2] && !!brand?.[meta[2]]);
+        const tint = p.colors === "network" ? meta[4] : p.colors === "grey" ? "#5b6b7c" : p.colors === "custom" ? hex(p.color, accent) : accent;
+        const look: CSSProperties = style === "text"
+          ? { display: "inline-block", marginRight: 14, color: tint, fontSize: size, fontWeight: 700 }
+          : style === "circles"
+            ? { display: "inline-block", marginRight: 6, width: size * 2 + 2, height: size * 2 + 2, lineHeight: `${size * 2 + 2}px`, textAlign: "center", background: tint, color: "#fff", borderRadius: "50%", fontSize: size, fontWeight: 700 }
+            : { display: "inline-block", marginRight: 6, padding: "3px 8px", background: tint, color: "#fff", borderRadius: 3, fontSize: size, fontWeight: 700 };
+        return <span key={n} className={has ? "" : "cv-missing"} title={has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then"}
+          style={look}>{style === "circles" ? meta[3] : meta[1]}</span>;
       }), { padding: "6px 0 2px" });
     }
     case "address":
-      return row(brand?.address || <span className="cv-dim">Address (set in Brand kit)</span>, { fontSize: fs - 2, color: muted });
+      return row(typedText(p.text) || brand?.address || <span className="cv-dim">Address: double-click to type one, or set it in the Brand kit</span>, { fontSize: fs - 2, color: hex(p.color, muted) });
     case "button":
       return row(<span className={p.url ? "" : "cv-missing"} title={p.url ? "" : "Add a link: buttons without one are left out"}
         style={{ display: "inline-block", padding: "7px 14px", background: hex(p.color, accent), color: "#fff", borderRadius: 4, fontWeight: 700, fontSize: fs - 1 }}>
         {String(p.label || "Book a meeting")}</span>, { padding: "8px 0 2px" });
     case "delegation":
-      return row(<>on behalf of <b>Arjun Rao</b>, Finance Director</>, { fontSize: fs - 1, color: muted, opacity: 0.7 });
+      return row(<>{typedText(p.prefix).slice(0, 60) || "on behalf of"} <b>Arjun Rao</b>, Finance Director</>, { fontSize: fs - 1, color: muted, opacity: 0.7 });
     case "verification":
-      return row(<><span style={{ color: muted }}>Verify this email at verify.contoso.com with code</span> <b style={{ letterSpacing: 1 }}>SG-7K4P-Q2MX</b></>, { fontSize: fs - 3, paddingTop: 8 });
+      return row(<><span style={{ color: muted }}>{(typedText(p.prefix).slice(0, 120) || "Verify this email at {{verify_url}} with code").replace("{{verify_url}}", "verify.contoso.com")}</span> <b style={{ letterSpacing: 1 }}>SG-7K4P-Q2MX</b></>, { fontSize: fs - 3, paddingTop: 8 });
     case "banner":
       return <div className="cv-ph wide">Campaign banner · chosen by audience on each email</div>;
     case "disclaimer":
@@ -675,11 +957,11 @@ function BlockView({ block, s, brand, person }: { block: DesignBlock; s: Design[
 
 // ---------------------------------------------------------------- properties
 
-function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return <label className="pp-field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-function ColorInput({ value, onChange, disabled, fallback }: { value: string; onChange: (v: string) => void; disabled?: boolean; fallback: string }) {
+export function ColorInput({ value, onChange, disabled, fallback }: { value: string; onChange: (v: string) => void; disabled?: boolean; fallback: string }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const valid = /^#[0-9a-f]{6}$/i.test(value);
@@ -692,18 +974,72 @@ function ColorInput({ value, onChange, disabled, fallback }: { value: string; on
   );
 }
 
-function SignatureProps({ design, onChange, disabled }: { design: Design; onChange: (p: Partial<Design["settings"]>, key?: string) => void; disabled: boolean }) {
+function RowProps({ row, index, count, disabled, onChange, onMove, onAddBelow, onDelete, onDone }: {
+  row: DesignRow; index: number; count: number; disabled: boolean;
+  onChange: (patch: Partial<DesignRow>, key?: string) => void; onMove: (dir: -1 | 1) => void;
+  onAddBelow: (columns: number) => void; onDelete: () => void; onDone: () => void;
+}) {
+  const n = row.columns.length;
+  const setCount = (k: number) => onChange({ columns: Array.from({ length: k }, (_, i) => row.columns[i] ?? { ...COLUMN }) });
+  const setCol = (i: number, patch: Partial<DesignColumn>, key = "") => onChange({ columns: row.columns.map((c, j) => (j === i ? { ...c, ...patch } : c)) }, key);
+  return (
+    <div className="pp">
+      <div className="pp-head"><strong>Row {index + 1}</strong><button className="link-button" onClick={onDone}>Done</button></div>
+      <Field label="Columns side by side">
+        <div className="seg">
+          {[1, 2, 3, 4].map((k) => <button key={k} className={n === k ? "on" : ""} disabled={disabled} onClick={() => setCount(k)}>{k}</button>)}
+        </div>
+      </Field>
+      {n > 1 && <label className="check"><input type="checkbox" checked={row.divider} disabled={disabled} onChange={(e) => onChange({ divider: e.target.checked })} /> Line between columns</label>}
+      <Field label="Background"><ColorInput value={row.background ?? ""} fallback="#ffffff" disabled={disabled} onChange={(v) => onChange({ background: v }, "bg")} /></Field>
+      <Field label="Inner space (px)"><input type="number" min={0} max={32} value={row.padding ?? 0} disabled={disabled} onChange={(e) => onChange({ padding: Number(e.target.value) }, "pad")} /></Field>
+      {row.columns.map((c, i) => (
+        <div key={i} className="pp-col">
+          <div className="pp-col-head">{n > 1 ? `Column ${i + 1}` : "Column"}</div>
+          {n > 1 && (
+            <Field label="Width (% of the signature)" hint="Empty: as wide as its content">
+              <input type="number" min={10} max={90} step={5} value={c.width || ""} placeholder="Auto" disabled={disabled}
+                onChange={(e) => setCol(i, { width: e.target.value ? Number(e.target.value) : 0 }, `w${i}`)} />
+            </Field>
+          )}
+          <Field label="Align">
+            <div className="seg">
+              {(["left", "center", "right"] as const).map((a) => <button key={a} className={c.align === a ? "on" : ""} disabled={disabled} onClick={() => setCol(i, { align: a })}>{a[0].toUpperCase() + a.slice(1)}</button>)}
+            </div>
+          </Field>
+          {n > 1 && (
+            <Field label="Vertical">
+              <div className="seg">
+                {(["top", "middle", "bottom"] as const).map((v) => <button key={v} className={c.valign === v ? "on" : ""} disabled={disabled} onClick={() => setCol(i, { valign: v })}>{v[0].toUpperCase() + v.slice(1)}</button>)}
+              </div>
+            </Field>
+          )}
+        </div>
+      ))}
+      {n > 1 && <p className="pp-info">With fewer columns, elements from the removed ones move into the last column.</p>}
+      {!disabled && (
+        <div className="pp-actions wrap">
+          <button className="secondary small" disabled={index === 0} onClick={() => onMove(-1)}>Move up</button>
+          <button className="secondary small" disabled={index === count - 1} onClick={() => onMove(1)}>Move down</button>
+          <button className="secondary small" onClick={() => onAddBelow(n)}>Add a row below</button>
+          <button className="danger small" disabled={count < 2} onClick={onDelete}>Delete row</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SignatureProps({ design, onChange, onAddRow, disabled }: { design: Design; onChange: (p: Partial<Design["settings"]>, key?: string) => void; onAddRow: (columns: number) => void; disabled: boolean }) {
   const s = design.settings;
   return (
     <div className="pp">
-      <div className="pp-head"><strong>Signature</strong><span className="sub">Select an element to edit it</span></div>
-      <Field label="Layout">
-        <div className="seg">
-          <button className={s.layout !== "split" ? "on" : ""} disabled={disabled} onClick={() => onChange({ layout: "stack" })}>One column</button>
-          <button className={s.layout === "split" ? "on" : ""} disabled={disabled} onClick={() => onChange({ layout: "split" })}>Two columns</button>
-        </div>
-      </Field>
-      {s.layout === "split" && <label className="check"><input type="checkbox" checked={s.divider !== false} disabled={disabled} onChange={(e) => onChange({ divider: e.target.checked })} /> Line between columns</label>}
+      <div className="pp-head"><strong>Signature</strong><span className="sub">Select an element or a row to edit it</span></div>
+      <div className="pp-field"><span>Layout</span>
+        <p className="pp-info" style={{ margin: 0 }}>Rows stack top to bottom; each row has up to 4 columns side by side. Drag elements into any column. Click a row's tag on the canvas to change its columns.</p>
+        <span className="row tight">
+          {[1, 2, 3].map((n) => <button key={n} type="button" className="secondary small" disabled={disabled} onClick={() => onAddRow(n)}>+ Row with {n} column{n > 1 ? "s" : ""}</button>)}
+        </span>
+      </div>
       <Field label="Font">
         <select value={s.font} disabled={disabled} onChange={(e) => onChange({ font: e.target.value })}>
           {FONTS.map((f) => <option key={f} value={f}>{f.split(",")[0].replace(/'/g, "")}</option>)}
@@ -719,8 +1055,8 @@ function SignatureProps({ design, onChange, disabled }: { design: Design; onChan
   );
 }
 
-function BlockProps({ block, brand, person, canUpload, onChange, onDelete, onDuplicate, onDone, disabled }: {
-  block: DesignBlock; brand: Brand | null; person?: Employee; canUpload: boolean; onChange: (p: Record<string, unknown>, key?: string) => void;
+export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onChange, onDelete, onDuplicate, onDone, disabled }: {
+  block: DesignBlock; brand: Brand | null; person?: Employee; canUpload: boolean; onPersonPhoto: (url: string) => void; onChange: (p: Record<string, unknown>, key?: string) => void;
   onDelete: () => void; onDuplicate: () => void; onDone: () => void; disabled: boolean;
 }) {
   const p = block.props;
@@ -749,7 +1085,16 @@ function BlockProps({ block, brand, person, canUpload, onChange, onDelete, onDup
   };
   const info = (text: ReactNode) => <p className="pp-info">{text}</p>;
   const who = person?.name ?? "this person";
-  const profile = (what: string) => info(<>Filled in for each person from their profile, so there's nothing to type here. In the preview it shows {who}'s {what}. To change someone's, open <Link to="/people">People</Link>.</>);
+  const profile = (what: string) => info(<>Left empty, each person gets their own {what} from their profile (the preview shows {who}'s). Type fixed text only for a signature everyone shares, such as a team or shared mailbox. To change one person's details, open <Link to="/people">People</Link>.</>);
+  const fixedField = (label: string, own?: string) => (
+    <Field label={`${label} (optional fixed text)`}>
+      <input value={String(p.text ?? "")} maxLength={200} disabled={disabled} placeholder={own ? `${own} (each person's own)` : "Each person's own"}
+        onChange={(e) => onChange({ text: e.target.value }, "text")} />
+    </Field>
+  );
+  const values = (p.values ?? {}) as Record<string, string>;
+  const local = person?.local_fields ?? [];
+  const photoFromDirectory = !!person?.photo_url && !local.includes("photo_url");
   const ownLogo = typeof p.src === "string" && !!p.src;
   return (
     <div className="pp">
@@ -764,18 +1109,72 @@ function BlockProps({ block, brand, person, canUpload, onChange, onDelete, onDup
         </div>
         {n("width", "Width (px)", 40, 300, brand?.logo_width ?? 120)}{t("alt", "Alt text", "{{company}}")}{t("link", "Link", "{{website}}")}</>}
       {block.type === "photo" && <>
+        <div className="pp-field"><span>{who}'s photo</span>
+          <span className="row tight">
+            {person?.photo_url ? <img src={person.photo_url} alt="" className="photo-thumb small" /> : <span className="photo-thumb small empty" aria-hidden="true">{who.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span>}
+            {canUpload && person && !photoFromDirectory && <ImageUpload label={person.photo_url ? "Change photo" : `Upload ${who.split(" ")[0]}'s photo`} onUploaded={onPersonPhoto} />}
+            {canUpload && person?.photo_url && !photoFromDirectory && <button type="button" className="link-button" onClick={() => onPersonPhoto("")}>Remove</button>}
+          </span>
+          <small>{photoFromDirectory ? "From your directory; change it in Microsoft 365." : "Saved on their profile, so each person gets their own photo. Pick another person in the preview to upload theirs."}{!canUpload ? " Only admins can upload photos." : ""}</small>
+        </div>
         <Field label="Shape"><div className="seg">
           <button className={p.shape !== "square" ? "on" : ""} disabled={disabled} onClick={() => onChange({ shape: "circle" })}>Circle</button>
           <button className={p.shape === "square" ? "on" : ""} disabled={disabled} onClick={() => onChange({ shape: "square" })}>Square</button>
         </div></Field>
         {n("size", "Size (px)", 40, 140, 72)}
-        {info(<>Each person's own photo. Upload photos on <Link to="/people">People</Link>; you can also let people upload their own in <Link to="/settings/automation">Automation</Link>. Left out for anyone without a photo{person && !person.photo_url ? `, such as ${who} right now` : ""}.</>)}</>}
-      {block.type === "name" && <>{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}{c("color", "Colour", "#1f2933")}{profile("name")}</>}
-      {block.type === "title" && <>{b("show_department", "Department", true)}{b("show_company", "Company name")}{c("color", "Colour", "#2878d0")}{profile("job title and department")}</>}
-      {block.type === "contact" && <>{multi("fields", [["phone", "Phone"], ["mobile", "Mobile"], ["email", "Email"], ["website", "Website"]], CONTACT)}{b("inline", "All on one line")}{profile("phone numbers and email; empty ones are left out")}</>}
+        {info(<>Left out for anyone without a photo. You can also upload photos on <Link to="/people">People</Link>, or let people upload their own (<Link to="/settings/automation">Automation</Link>).</>)}</>}
+      {block.type === "name" && <>{fixedField("Name", person?.name)}{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}{c("color", "Colour", "#1f2933")}{profile("name")}</>}
+      {block.type === "title" && <>{fixedField("Job title", person?.job_title)}{b("show_department", "Department", true)}{b("show_company", "Company name")}{c("color", "Colour", "#2878d0")}{profile("job title and department")}</>}
+      {block.type === "contact" && <>{multi("fields", [["phone", "Phone"], ["mobile", "Mobile"], ["email", "Email"], ["website", "Website"]], CONTACT)}
+        {((p.fields as string[] | undefined) ?? CONTACT).map((f) => {
+          const label = { phone: "Phone", mobile: "Mobile", email: "Email", website: "Website" }[f] ?? f;
+          const own = f === "website" ? brand?.website : person?.[f as "phone" | "mobile" | "email"];
+          return (
+            <Field key={f} label={`${label} (optional fixed text)`}>
+              <input value={values[f] ?? ""} maxLength={200} disabled={disabled} placeholder={own ? `${own} (${f === "website" ? "from the Brand kit" : "each person's own"})` : f === "website" ? "From the Brand kit" : "Each person's own"}
+                onChange={(e) => onChange({ values: { ...values, [f]: e.target.value } }, `v-${f}`)} />
+            </Field>
+          );
+        })}
+        {b("show_labels", "Show labels", true)}
+        {p.show_labels !== false && (
+          <div className="pp-pair wrap">
+            {((p.fields as string[] | undefined) ?? CONTACT).map((f) => (
+              <Field key={f} label={`Label: ${({ phone: "Phone", mobile: "Mobile", email: "Email", website: "Website" } as Record<string, string>)[f] ?? f}`}>
+                <input value={(p.labels as Record<string, string> | undefined)?.[f] ?? { phone: "T", mobile: "M", email: "E", website: "W" }[f] ?? ""} maxLength={20} disabled={disabled}
+                  onChange={(e) => onChange({ labels: { ...((p.labels as Record<string, string>) ?? {}), [f]: e.target.value } }, `l-${f}`)} />
+              </Field>
+            ))}
+          </div>
+        )}
+        {b("inline", "All on one line")}{profile("phone numbers and email (empty ones are left out)")}</>}
       {block.type === "text" && <>
         <Field label="Text"><textarea rows={3} value={String(p.text ?? "")} disabled={disabled} onChange={(e) => onChange({ text: e.target.value }, "text")} /></Field>
-        {n("size", "Size (px)", 9, 20, 12)}{b("italic", "Italic")}{c("color", "Colour", "#1f2933")}{info("You can also double-click the text on the canvas and type there. Placeholders such as {{company}} work.")}</>}
+        {n("size", "Size (px)", 9, 20, 12)}{b("bold", "Bold")}{b("italic", "Italic")}{c("color", "Colour", "#1f2933")}
+        {t("link", "Link (optional)", "https:// or mailto:", "Makes the whole text a link")}
+        {info("You can also double-click the text on the canvas and type there. Placeholders such as {{company}} work.")}</>}
+      {block.type === "image" && <>
+        <div className="pp-field"><span>Picture</span>
+          <span className="row tight">
+            {canUpload && <ImageUpload disabled={disabled} label={p.src ? "Replace image" : "Upload image"} onUploaded={(url) => onChange({ src: url })} />}
+          </span>
+          <small>PNG, JPEG or GIF up to 512 KB, such as an award, a certification badge or an app store button.{!canUpload ? " Only admins can upload images." : ""}</small>
+        </div>
+        {t("src", "Or an image address", "https://")}
+        {n("width", "Width (px)", 16, 600, 160)}{n("radius", "Rounded corners (px)", 0, 50, 0)}
+        {t("alt", "Alt text", "Describe the picture")}{t("link", "Link (optional)", "https://")}</>}
+      {block.type === "feedback" && <>
+        {t("question", "Question", "How did we do?")}
+        <div className="pp-pair wrap">
+          {([["great", "Great"], ["ok", "OK"], ["poor", "Poor"]] as const).map(([k, d]) => (
+            <Field key={k} label={`Answer: ${d}`}>
+              <input value={(p.labels as Record<string, string> | undefined)?.[k] ?? ""} placeholder={d} maxLength={20} disabled={disabled}
+                onChange={(e) => onChange({ labels: { ...((p.labels as Record<string, string>) ?? {}), [k]: e.target.value } }, `fb-${k}`)} />
+            </Field>
+          ))}
+        </div>
+        {c("color", "Colour", "#2878d0")}
+        {info(<>Recipients click an answer, then confirm on a SignGuard page (link scanners can't answer for them). Answers appear under <Link to="/analytics">Analytics</Link>. Tip: show it only on replies.</>)}</>}
       {block.type === "divider" && <>{c("color", "Colour", "#e1e6ec")}{n("thickness", "Thickness", 1, 6, 1)}</>}
       {block.type === "spacer" && n("height", "Height (px)", 2, 40, 8)}
       {block.type === "emoji" && <>
@@ -791,14 +1190,76 @@ function BlockProps({ block, brand, person, canUpload, onChange, onDelete, onDup
         </div>
         {n("size", "Size (px)", 12, 36, 20)}
       </>}
-      {block.type === "social" && <>{multi("networks", NETWORKS.map(([v, l]) => [v, l]), ["linkedin", "twitter"])}{info("Links are set once in the Brand kit. Networks without a link are hidden in email (shown faded here).")}</>}
+      {block.type === "social" && (() => {
+        const urls = (p.urls ?? {}) as Record<string, string>;
+        const chosen = (p.networks as string[] | undefined) ?? ["linkedin", "twitter"];
+        const style = (p.style as string) ?? "buttons";
+        const colors = (p.colors as string) ?? "accent";
+        const seg = (k: string, cur: string, options: [string, string][]) => (
+          <div className="seg">{options.map(([v, l]) => <button key={v} className={cur === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ [k]: v })}>{l}</button>)}</div>
+        );
+        return <>
+          <Field label="Style">{seg("style", style, [["buttons", "Buttons"], ["circles", "Round"], ["text", "Text links"]])}</Field>
+          <Field label="Colour">{seg("colors", colors, [["accent", "Brand"], ["network", "Each network's"], ["grey", "Grey"], ["custom", "Custom"]])}</Field>
+          {colors === "custom" && c("color", "Custom colour", "#2878d0")}
+          <Field label="Size">{seg("size", (p.size as string) ?? "small", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]])}</Field>
+          <div className="pp-field"><span>Networks and links</span></div>
+          {NETWORKS.map(([key, label, field]) => {
+            const on = chosen.includes(key);
+            const brandUrl = field ? String(brand?.[field] ?? "") : "";
+            return (
+              <div key={key} className="pp-net">
+                <label className="check"><input type="checkbox" checked={on} disabled={disabled}
+                  onChange={(e) => onChange({ networks: e.target.checked ? NETWORKS.map((n) => n[0]).filter((x) => x === key || chosen.includes(x)) : chosen.filter((x) => x !== key) })} /> {label}</label>
+                {on && <input value={urls[key] ?? ""} maxLength={300} disabled={disabled} aria-label={`${label} link`}
+                  placeholder={brandUrl ? `${brandUrl} (Brand kit)` : "https://… (needed to show it)"}
+                  onChange={(e) => onChange({ urls: { ...urls, [key]: e.target.value } }, `u-${key}`)} />}
+              </div>
+            );
+          })}
+          {info(<>Empty links use the <Link to="/settings/brand">Brand kit</Link>'s, so one change there updates every signature. A network with no link is left out of the email (faded here). Round marks show as squares in older Outlook for Windows.</>)}
+        </>;
+      })()}
       {block.type === "button" && <>{t("label", "Label", "Book a meeting")}{t("url", "Link", "https://", "Must start with https://")}{c("color", "Colour", "#2878d0")}
         {info(p.url ? "Double-click the button on the canvas to change its label." : "Add a link: a button without one is left out of the email.")}</>}
-      {block.type === "address" && info(<>Shows the office address from the <Link to="/settings/brand">Brand kit</Link>.</>)}
-      {block.type === "delegation" && info("Shown only when someone sends with an approved delegation, e.g. \"on behalf of Arjun Rao, Finance Director\".")}
-      {block.type === "verification" && info("Shown only on external email. Recipients check the code on your public verify page.")}
+      {block.type === "address" && <>
+        <Field label="Address (optional fixed text)"><input value={String(p.text ?? "")} maxLength={200} disabled={disabled}
+          placeholder={brand?.address ? `${brand.address} (Brand kit)` : "Type an address"} onChange={(e) => onChange({ text: e.target.value }, "text")} /></Field>
+        {c("color", "Colour", "#5b6b7c")}
+        {info(<>Empty uses the office address from the <Link to="/settings/brand">Brand kit</Link>. You can also double-click it on the canvas.</>)}</>}
+      {block.type === "delegation" && <>
+        {t("prefix", "Words before the name", "on behalf of")}
+        {info("Shown only when someone sends with an approved delegation, e.g. \"on behalf of Arjun Rao, Finance Director\". The name and title fill in by themselves.")}</>}
+      {block.type === "verification" && <>
+        <Field label="Words before the code" hint="{{verify_url}} becomes your verify page's address">
+          <input value={String(p.prefix ?? "")} maxLength={120} disabled={disabled} placeholder="Verify this email at {{verify_url}} with code"
+            onChange={(e) => onChange({ prefix: e.target.value }, "prefix")} /></Field>
+        {info("Shown only on external email. The code itself is added for each email; recipients check it on your public verify page.")}</>}
       {block.type === "banner" && info(<>Where the campaign banner goes. Which banner appears depends on the sender's department and the recipients. Change the banners themselves in <Link to="/campaigns">Campaigns</Link>.</>)}
       {block.type === "disclaimer" && info(<>Where disclaimers go. Without this element they're added at the end. Change their wording in <Link to="/disclaimers">Disclaimers</Link>.</>)}
+      <div className="pp-common">
+        {block.type !== "banner" && block.type !== "disclaimer" && block.type !== "divider" && block.type !== "spacer" && (
+          <Field label="Position">
+            <div className="seg">
+              {([["left", "Left"], ["center", "Centre"], ["right", "Right"]] as const).map(([v, l]) => (
+                <button key={v} className={((p.align as string) ?? "left") === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ align: v === "left" ? undefined : v })}>{l}</button>
+              ))}
+            </div>
+          </Field>
+        )}
+        <div className="pp-pair">
+          {n("space_above", "Space above (px)", 0, 40, 0)}{n("space_below", "Space below (px)", 0, 40, 0)}
+        </div>
+        {block.type !== "banner" && block.type !== "disclaimer" && (
+          <Field label="Show on">
+            <div className="seg">
+              {([["", "All emails"], ["new", "New emails"], ["replies", "Replies"]] as const).map(([v, l]) => (
+                <button key={v} className={(p.show_on ?? "") === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ show_on: v || undefined })}>{l}</button>
+              ))}
+            </div>
+          </Field>
+        )}
+      </div>
       {!disabled && (
         <div className="pp-actions">
           <button className="secondary small" onClick={onDuplicate}>Duplicate</button>
@@ -850,13 +1311,23 @@ function PreviewControlsBar({ people, previewAs, setPreviewAs, audience, setAudi
   );
 }
 
-function PreviewPane({ open, onToggle, html, device, setDevice, ...c }: PreviewControls & { open: boolean; onToggle: () => void; html: string; device: "desktop" | "mobile"; setDevice: (d: "desktop" | "mobile") => void }) {
+function PreviewPane({ open, onToggle, html, device, setDevice, conversation, setConversation, ...c }: PreviewControls & {
+  open: boolean; onToggle: () => void; html: string; device: "desktop" | "mobile"; setDevice: (d: "desktop" | "mobile") => void;
+  conversation: "new" | "reply"; setConversation: (v: "new" | "reply") => void;
+}) {
+  const quoted = conversation === "reply"
+    ? `<div style="margin-top:18px;padding-top:10px;border-top:1px solid #e1e6ec;color:#5b6b7c;font-size:13px"><b>From:</b> Alex Morgan &lt;alex@customer.example&gt;<br><b>Sent:</b> Monday 10:14<br><b>Subject:</b> Proposal<br><br>Hi, could you send the proposal over?<br>Thanks, Alex</div>`
+    : "";
   return (
     <div className={`pv ${open ? "open" : ""}`}>
       <div className="pv-head">
         <button className="ghost small" onClick={onToggle} aria-expanded={open}>{open ? "▾" : "▸"} Preview as sent</button>
         {open && (
           <PreviewControlsBar {...c}>
+            <div className="seg" aria-label="Email">
+              <button className={conversation === "new" ? "on" : ""} onClick={() => setConversation("new")}>New email</button>
+              <button className={conversation === "reply" ? "on" : ""} onClick={() => setConversation("reply")}>Reply</button>
+            </div>
             <div className="seg" aria-label="Device">
               <button className={device === "desktop" ? "on" : ""} onClick={() => setDevice("desktop")}>Desktop</button>
               <button className={device === "mobile" ? "on" : ""} onClick={() => setDevice("mobile")}>Mobile</button>
@@ -868,7 +1339,7 @@ function PreviewPane({ open, onToggle, html, device, setDevice, ...c }: PreviewC
         <div className="pv-body">
           <div className={`pv-mail ${device}`}>
             <iframe sandbox="" title="Signature as sent"
-              srcDoc={`<!doctype html><html><body style="margin:16px;background:#fff;font:14px/1.5 Arial,sans-serif;color:#1d2733"><p style="margin:0 0 14px">Hi Alex,<br>Thanks for your time today. The proposal is attached.<br>Best regards,</p>${html}</body></html>`} />
+              srcDoc={`<!doctype html><html><body style="margin:16px;background:#fff;font:14px/1.5 Arial,sans-serif;color:#1d2733"><p style="margin:0 0 14px">${conversation === "reply" ? "Hi Alex,<br>Here it is, attached.<br>Best," : "Hi Alex,<br>Thanks for your time today. The proposal is attached.<br>Best regards,"}</p>${html}${quoted}</body></html>`} />
           </div>
         </div>
       )}

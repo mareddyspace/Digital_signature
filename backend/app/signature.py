@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, extras, integrity, verification
+from . import audit, extras, integrity, verification, feedback
 from .config import settings
 from .models import (
     Delegation,
@@ -39,7 +39,17 @@ def domain(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower() if "@" in email else ""
 
 
-def recipient_type(recipients: list[str]) -> str:
+def internal_domains(db: Session) -> list[str]:
+    """Domains whose people count as colleagues: INTERNAL_DOMAINS plus every domain in the directory.
+
+    The directory part means a new tenant works without setting INTERNAL_DOMAINS (whose default is
+    the sample contoso.com); guests are never synced, so their domains are never included.
+    """
+    found = {domain(e) for e in db.scalars(select(Employee.email).where(Employee.active))}
+    return sorted({d for d in [*settings.internal_domains, *found] if d})
+
+
+def recipient_type(recipients: list[str], internal: list[str] | set[str] | None = None) -> str:
     """'internal' only when every recipient is in an internal domain.
 
     With no recipients yet we assume external, so a customer never gets the short signature.
@@ -47,7 +57,8 @@ def recipient_type(recipients: list[str]) -> str:
     real = [r for r in recipients if r.strip()]
     if not real:
         return "external"
-    return "internal" if all(domain(r) in settings.internal_domains for r in real) else "external"
+    domains = set(settings.internal_domains if internal is None else internal)
+    return "internal" if all(domain(r) in domains for r in real) else "external"
 
 
 def active_delegation(db: Session, delegate: str, owner: str) -> Delegation | None:
@@ -138,7 +149,7 @@ def build(
     if static:
         dry_run = True
     message_type = "reply" if message_type in ("reply", "forward") else "new"
-    rtype = recipient_type(recipients)
+    rtype = recipient_type(recipients, internal_domains(db))
     warnings: list[str] = []
     owner: Employee | None = None
     delegation: Delegation | None = None
@@ -207,6 +218,10 @@ def build(
         "verify_url": settings.verify_url.split("://", 1)[-1],
         "verification_code": code_row.code if code_row else (
             "SG-XXXX-XXXX" if dry_run and not static and rtype == "external" else ""),
+        # Elements set to show only on new emails, or only on replies and forwards.
+        "is_new": "1" if message_type == "new" else "",
+        "is_reply": "1" if message_type == "reply" else "",
+        "feedback_url": feedback.url_for(sender.email),
     }
     if not brand.company_name:
         values["company"] = settings.company_name

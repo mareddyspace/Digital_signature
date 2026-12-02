@@ -243,3 +243,18 @@ def test_photo_upload_for_a_person_survives_sync(client, directory_of):
         assert "/img/" in r.json()["photo_url"] and r.json()["local_fields"] == ["photo_url"]
     finally:
         client.put("/api/settings/self-service", headers=ADMIN, json={"fields": []})
+
+
+def test_directory_domains_count_as_internal(client, directory_of):
+    from app import signature
+    directory_of([person("oid-dom-1", "first.person@vknowtech.ai", name="First Person"),
+                  person("oid-dom-2", "second.person@vknowtech.ai", name="Second Person")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        domains = signature.internal_domains(db)
+        assert "vknowtech.ai" in domains
+        assert signature.recipient_type(["second.person@vknowtech.ai"], domains) == "internal"
+        assert signature.recipient_type(["first.person@vknowtech.ai"], domains) == "internal"  # emailing yourself
+        assert signature.recipient_type(["second.person@vknowtech.ai", "x@customer.example"], domains) == "external"
+        assert signature.recipient_type([], domains) == "external"
+    assert "vknowtech.ai" in client.get("/api/settings/internal-domains", headers=ADMIN).json()["domains"]

@@ -179,17 +179,39 @@ export interface ComplianceReport {
 
 export type BlockType =
   | "logo" | "photo" | "name" | "title" | "contact" | "text" | "divider" | "spacer"
-  | "social" | "address" | "button" | "delegation" | "verification" | "banner" | "disclaimer" | "emoji";
+  | "social" | "address" | "button" | "delegation" | "verification" | "banner" | "disclaimer" | "emoji"
+  | "image" | "feedback";
 
 export interface DesignBlock {
   id: string;
   type: BlockType;
-  col: "left" | "right";
+  /** The row it sits in, and the column within that row (0 = first). */
+  row: string;
+  col: number;
   props: Record<string, unknown>;
 }
 
+export interface DesignColumn {
+  /** Percent of the signature's width; 0 = as wide as its content. */
+  width: number;
+  align: "left" | "center" | "right";
+  valign: "top" | "middle" | "bottom";
+}
+
+export interface DesignRow {
+  id: string;
+  columns: DesignColumn[];
+  /** A line in the accent colour between the columns. */
+  divider: boolean;
+  /** "#rrggbb" behind the whole row, or "". */
+  background?: string;
+  /** Space inside the row, in px. */
+  padding?: number;
+}
+
 export interface DesignSettings {
-  layout: "stack" | "split";
+  layout?: string;
+  rows: DesignRow[];
   font: string;
   text_color: string;
   accent: string;
@@ -203,6 +225,29 @@ export interface Design {
   settings: DesignSettings;
   blocks: DesignBlock[];
 }
+
+/** One element of a freeform signature: a box placed anywhere (px from its parent's top-left). */
+export interface FreeNode {
+  id: string;
+  type: BlockType | "shape" | "container" | "group";
+  x: number; y: number; w: number; h: number;
+  /** Degrees; kept only for pictures and shapes (email can't rotate text). */
+  rot: number;
+  /** Layer order within its parent. */
+  z: number;
+  props: Record<string, unknown>;
+  /** Containers and groups hold elements. */
+  children?: FreeNode[];
+}
+
+export interface FreeformDesign {
+  mode: "freeform";
+  settings: { width: number; font: string; font_size: number; text_color: string; accent: string; muted: string; background: string; grid: number };
+  nodes: FreeNode[];
+}
+
+export type AnyDesign = Design | FreeformDesign;
+export const isFreeform = (d: AnyDesign | null | undefined): d is FreeformDesign => !!d && (d as FreeformDesign).mode === "freeform";
 
 export interface Brand {
   company_name: string;

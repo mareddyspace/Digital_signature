@@ -1,3 +1,4 @@
+import os
 import asyncio
 import contextlib
 import logging
@@ -12,6 +13,7 @@ from .config import settings
 from .db import SessionLocal, engine
 from . import automation, migrate
 from .routers import addin, admin, assets, integrations, outlook_files, platform, trust_routes, verify
+from .routers import feedback as feedback_routes
 from .seed import seed, seed_platform
 
 log = logging.getLogger("signguard")
@@ -89,6 +91,7 @@ app.include_router(platform.public)
 app.include_router(integrations.router)
 app.include_router(outlook_files.router)
 app.include_router(assets.router)
+app.include_router(feedback_routes.router)
 
 
 @app.get("/api/health")
@@ -98,6 +101,8 @@ def health():
         "auth_mode": settings.auth_mode,
         "directory_source": settings.directory_source,
         "demo_read_only": settings.demo_read_only,
+        # Which code is answering: Render sets RENDER_GIT_COMMIT for each deploy; "local" elsewhere.
+        "build": (os.environ.get("RENDER_GIT_COMMIT") or "local")[:7],
     }
 
 

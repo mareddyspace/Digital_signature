@@ -52,11 +52,17 @@ export default function Rules({ me }: { me: Employee }) {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "rules";
   const setTab = (t: string) => setParams(t === "rules" ? {} : { tab: t });
+  const domains = useLoad(() => api<{ domains: string[] }>("/settings/internal-domains"));
   return (
     <Page
       title="Rules"
       intro="Rules decide which signature each email gets. SignGuard checks them from the top and uses the first rule whose senders, recipients and email type all match."
     >
+      {domains.data && (
+        <p className="hint" style={{ marginTop: 0 }}>
+          “Colleagues” (internal) means every recipient is at {domains.data.domains.length ? domains.data.domains.map((d, i) => <span key={d}>{i ? ", " : ""}<strong>{d}</strong></span>) : "no domain yet"}; any other recipient makes the email external. These are the domains of the people in your directory.
+        </p>
+      )}
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "rules"} className={tab === "rules" ? "on" : ""} onClick={() => setTab("rules")}>Rules</button>
         <button role="tab" aria-selected={tab === "tester"} className={tab === "tester" ? "on" : ""} onClick={() => setTab("tester")}>Rules tester</button>

@@ -138,3 +138,49 @@
 /* Typing on the canvas. */
 .cv-inline { display: block; width: 100%; box-sizing: border-box; margin: 2px 0; padding: 4px 6px; border: 2px solid var(--accent, #2878d0); border-radius: 4px; background: #fff; line-height: 1.45; resize: vertical; outline: none; }
 .cv-inline.button { display: inline-block; width: auto; min-width: 140px; color: #fff; font-weight: 700; padding: 7px 14px; }
+
+/* Rows and columns on the canvas. */
+.cv-row { position: relative; margin: 0 -10px 6px; padding: 14px 10px 4px; border: 1px dashed #d6dee8; border-radius: 4px; }
+.cv-row:hover { border-color: #b7c7dc; }
+.cv-row.sel { border: 1px solid var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.cv-row-tag { position: absolute; top: -9px; left: 8px; padding: 0 6px; height: 17px; border: 0; border-radius: 3px; background: #eef2f7; color: #5b6b7c; font: 600 10.5px/17px var(--font); cursor: pointer; }
+.cv-row.sel > .cv-row-tag { background: var(--accent); color: #fff; }
+.cv-cols { display: flex; align-items: stretch; }
+.cv-cell { min-width: 60px; box-sizing: border-box; }
+.cv-cell + .cv-cell { border-left: 1px dotted #d6dee8; }
+.cv-add-row { display: block; width: 100%; margin-top: 4px; padding: 6px; border: 1px dashed var(--line-strong); border-radius: 4px; background: transparent; color: var(--quiet); font: 600 12px var(--font); cursor: pointer; }
+.cv-add-row:hover { border-color: var(--accent); color: var(--accent); }
+.cv-wrap.no-guides .cv-row, .cv-wrap.no-guides .cv-cell + .cv-cell { border-color: transparent; box-shadow: none; }
+.cv-wrap.no-guides .cv-row-tag, .cv-wrap.no-guides .cv-add-row { display: none; }
+.pp-col { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+.pp-col-head { font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
+.pp-actions.wrap { flex-wrap: wrap; }
+.pp-pair.wrap { flex-wrap: wrap; }
+.pp-net { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.pp-net input:not([type]) { width: 100%; }
+.pp-common { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+
+/* While dragging: drop on a row's left or right edge to put the element beside the others. */
+.cv-side { position: absolute; top: 0; bottom: 0; width: 18px; display: none; align-items: center; justify-content: center; z-index: 2; border-radius: 4px; }
+.cv-side.left { left: -26px; }
+.cv-side.right { right: -26px; }
+.cv-wrap.dragging-any .cv-side { display: flex; background: rgba(40, 120, 208, 0.08); outline: 1px dashed #8fb3e6; }
+.cv-side span { display: none; }
+.cv-side.on { width: 120px; background: var(--accent-soft); outline: 2px dashed var(--accent); }
+.cv-side.on.right { right: -128px; }
+.cv-side.on.left { left: -128px; }
+.cv-side.on span { display: block; font: 600 11px var(--font); color: var(--accent); text-align: center; padding: 0 6px; }
+
+/* Resizing by dragging: pictures (corner), columns (their edge), the whole signature (right edge). */
+.cv-resize { position: absolute; right: -5px; bottom: -5px; width: 12px; height: 12px; background: #fff; border: 2px solid var(--accent); border-radius: 2px; cursor: nwse-resize; z-index: 3; }
+.cv-cell { position: relative; }
+.cv-col-resize { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 2; }
+.cv-col-resize:hover, body.sg-resizing .cv-col-resize { background: rgba(40, 120, 208, 0.25); }
+.cv-sheet { position: relative; }
+.cv-width { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: ew-resize; border-radius: 4px; }
+.cv-width:hover { background: rgba(40, 120, 208, 0.25); }
+.cv-size { position: absolute; top: -24px; right: 0; padding: 1px 6px; border-radius: 3px; background: #1f2933; color: #fff; font: 600 11px/18px var(--font); white-space: nowrap; pointer-events: none; }
+body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-select: none !important; }
+.cv-wrap.no-guides .cv-col-resize, .cv-wrap.no-guides .cv-width { display: none; }
+.cv-pic { position: relative; display: inline-block; max-width: 100%; }
+.cv-pic .cv-resize { right: -6px; bottom: 0; }

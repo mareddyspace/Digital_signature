@@ -132,6 +132,9 @@ def compile_design(body: DesignIn, db: Session = Depends(get_db), _: Employee = 
         raise HTTPException(422, str(exc)) from exc
     brand = extras.brand_dict(extras.get_brand(db))
     out = {"html": html, "compliance": compliance.check(html, brand)}
+    if body.design.get("mode") == "freeform":
+        from .. import freeform
+        out["layout_problems"] = freeform.problems(body.design)
     if body.editor:
         out["editor_html"] = designer.compile_design(body.design, marks=True)
     return out
@@ -151,8 +154,14 @@ def design_from_html(body: FromHtmlIn, db: Session = Depends(get_db), _: Employe
 @router.get("/designer/starters")
 def starters(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
     brand = extras.brand_dict(extras.get_brand(db))
-    return [{"id": k, "name": n, "design": designer.starter(k, brand)}
-            for k, n in (("corporate", "Corporate"), ("split", "Modern two-column"), ("minimal", "Minimal"))]
+    from .. import freeform
+    grid = [{"id": k, "name": n, "design": designer.normalize(designer.starter(k, brand))}
+            for k, n in (("corporate", "Corporate"), ("split", "Modern two-column"), ("beside", "Logo beside details"),
+                         ("card", "Card with photo"), ("centered", "Centred"), ("minimal", "Minimal"))]
+    # Freeform: place anything anywhere (freeform.py).
+    free = [{"id": k, "name": n, "design": freeform.starter(k, brand)}
+            for k, n in (("free-card", "Freeform: card, logo top right"), ("free-blank", "Freeform: blank"))]
+    return grid + free
 
 
 class AiIn(BaseModel):

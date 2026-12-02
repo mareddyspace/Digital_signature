@@ -408,6 +408,71 @@ Reported after the 1 Dec deploy: fields in the designer weren't accessible, the 
 
 Not changed: banner and disclaimer wording is still edited in Campaigns and Disclaimers (Properties links there).
 
+### 4.26 Rows and columns; every element editable; social link styles (1 Dec 2026)
+
+Asked for: "an edit option for everything", placement in both directions, better social links.
+
+- **Rows and columns.** A design is now rows (top to bottom), each with 1 to 4 columns side by side; any element goes in any column. A row's settings: number of columns, each column's width (% of the signature, or auto), horizontal and vertical alignment, a line between columns; move, add below, delete (undoable). Alt+Left/Right moves an element to the neighbouring column. Email can't position freely (Outlook ignores it), so this is the same table-based approach Exclaimer and CodeTwo use. Stored as `settings.rows` and `row`/`col` on each block; designs saved as "one column" or "two columns" convert automatically when read (`designer.normalize`); stored JSON and live HTML are untouched until the next save. Empty columns take no room in email.
+- **Fixed text instead of each person's own** (empty = each person's own, as before): Name, Job title (then without the department), each contact field (links rebuilt from what's typed: `tel:` digits only, `mailto:` only for an address, a website only if it looks like one), Address. Double-click Name, Job title or Address on the canvas to type.
+- **Wording:** contact labels (T, M, E, W, or hidden), the words before a delegate's name ("on behalf of"), the sentence before the verification code (`{{verify_url}}` allowed; the code is always added).
+- **Social links:** styles Buttons, Round (short marks such as "in"; Outlook for Windows shows them square) and Text links; colours Brand, each network's own, Grey or Custom; three sizes; GitHub, WhatsApp and TikTok added. Each network can have a link typed for this signature; empty uses the Brand kit's. Networks without a Brand kit field appear only with a typed link; an unsafe link is dropped with its network.
+- **Photo element:** "Upload <person>'s photo" saves it on the previewed person's profile (as on People).
+
+Tests: rows and columns, typed text, rewording and social styles (3 tests).
+
+### 4.27 Features from Exclaimer's designer (1 Dec 2026)
+
+Compared with Exclaimer's Signature Designer (toolbox sections Text & Fields, Social Media, Social Feeds, Legal & Compliance, Tables, Images & Icons, Calendars, QR codes, Feedback; properties for fonts, hyperlinks, spacing, borders and backgrounds; support.exclaimer.com article 360052425951). Added:
+
+- **Image element:** upload (or an https address), width, rounded corners, alt text, optional link. Left out of email until an image is set.
+- **Every element:** space above and below (0–40 px) and **Show on: all emails / new emails only / replies and forwards only**. The server sets `is_new` / `is_reply` per email (the add-in already sends whether it's a reply); banner and disclaimer always show, because without their place SignGuard would add them at the end anyway.
+- **Rows:** background colour and inner space.
+- **Text:** bold, and an optional link (https or mailto) on the whole text.
+- **Preview:** New email / Reply switch; the reply shows a quoted earlier message under the signature.
+- **Feedback element** ("How did we do? Great / OK / Poor", question and answers editable). Each sender's links carry a token signed with `CODE_SECRET`, so answers can't be made up for someone else. Opening a link only shows a SignGuard page; the answer is stored when the recipient presses Send (mail security scanners open every link by themselves), with an optional comment. Repeats from the same address within 10 minutes are ignored. Report: Analytics → Feedback from recipients (`GET /api/feedback`). Table `feedback_responses`, migration 0009.
+- **Position anywhere, without setting up columns first:** every element has Position Left / Centre / Right (in email: a nested table with `align`, which Outlook keeps). While dragging, a strip shows on each row's left and right edge; dropping there adds a column on that side holding the element (e.g. the logo top right beside the name; the new right column is right-aligned). At 4 columns it goes into the outermost column instead.
+- **Starting layouts:** Logo beside details, Card with photo (background, feedback on replies only), Centred, in addition to Corporate, Modern two-column and Minimal.
+
+Not added: QR codes (need an image generator; a later step), calendar booking (the Button element links to any booking page), social feeds, headline content above the email body.
+
+### 4.28 Resize by dragging; colleagues recognised from the directory (1 Dec 2026)
+
+- **Drag to resize** on the canvas: a selected Logo, Image or Photo has a handle on its corner (width or size, within each element's limits); the edge between two columns sets the left column's width (10–90 %); the signature's right edge sets its width (280–700 px, steps of 10). A label shows the value while dragging; each drag is one undo step.
+- **Bug: internal email got the external signature** (reported from Outlook, emailing yourself). Who counts as a colleague came only from `INTERNAL_DOMAINS`, whose default is the sample `contoso.com`, so on the vknowtech.ai tenant every recipient was external. Now the domains of everyone active in the directory also count (`signature.internal_domains`; guests are never synced). `INTERNAL_DOMAINS` still adds extra domains. The Rules page shows the domains in use (`GET /api/settings/internal-domains`). Still true by design: a new email with no recipients yet gets the external signature, and it switches when recipients are added (OnMessageRecipientsChanged).
+
+### 4.29 Freeform signatures, phase 1: format and email compiler (1 Dec 2026)
+
+Approved plan (1 Dec): a freeform editor (place, drag, resize, rotate anywhere; containers, groups, layers, guides, snapping) next to rows and columns, which stays; react-moveable and selecto for the canvas handles; rotation for pictures and shapes only; built in phases.
+
+Phase 1 (backend, `app/freeform.py`):
+- **Format:** `{"mode": "freeform", "settings": {...}, "nodes": [...]}`; each node has x, y, w, h (px from its parent's top-left), rotation, layer (z) and props; containers (box with background, border, radius, padding) and groups hold children, nested up to 5 deep; at most 120 elements. Rotation is kept only for image, logo, photo, shape and QR; on text it is set to 0 (email can't rotate live text).
+- **Compiler:** cuts the layout into horizontal bands (elements sharing vertical space), each band into columns, recursively, and writes nested tables with fixed widths, spacer cells for horizontal gaps and spacer rows for vertical gaps. Each element keeps its drawn width and height; longer content grows its box. A shape or container behind other elements becomes their cell background. `designer.normalize` / `compile_design` hand freeform designs to it, so preview, saved, published and Outlook output share one compiler.
+- **What email can't do** (`freeform.problems`): elements that overlap or interlock without a shape behind them are shown one under the other in email; this is reported by `/api/designer/compile` (`layout_problems`) and blocks Submit (422).
+- **Measured in a browser** (compiled HTML in a frame): every element's horizontal position matched the design exactly; vertical positions match when each box is as tall as its content (in the editor, text boxes will size to their content).
+- Tests: freeform compile (columns, gaps, backgrounds, rotation rules) and overlaps blocking Submit, saving and reopening as freeform.
+
+### 4.30 Audit of 2 Dec, step 1: freeform tested, deploy readiness (2 Dec 2026)
+
+Audit: Claude Doc "SignGuard audit: Outlook recipients, publishing, Studio and full product (2 Dec 2026)", approved 2 Dec. Root causes found: Render ran code from commit 1e1be98 (nothing later deployed); on Render, internal domains came only from INTERNAL_DOMAINS (default contoso.com); the add-in retried for about 23 s while a sleeping free server takes about 50 s to wake; one-admin approvals dead-end; the live database expires 9 Dec.
+
+**Freeform studio (phase 2), tested in the browser with real mouse and keyboard (local, 1366 px, 2 Dec):**
+
+| Action | Result |
+| --- | --- |
+| Drag an element | Pass: logo 420,20 to 351,63 (with grid snapping); Properties and Undo follow |
+| Resize with a corner handle | Pass: 120×44 to 168×72 |
+| Rotate a picture | Pass: 30° (snaps in 15° steps); text can't be rotated |
+| Undo ×3 (Ctrl+Z) | Pass: position, size and rotation restored; no longer marked Unsaved |
+| Shift-click to select two | **Failed, fixed:** the selection library didn't know the current selection; Shift-click is now handled by SignGuard, and a selection box can start from the grey area around the signature |
+| Group (Ctrl+G), copy and paste (Ctrl+C/V), delete, ungroup (Ctrl+Shift+G) | Pass: group of 2; copy pasted 16 px offset; ungroup restores exact positions |
+| Overlap check | Pass: pasted copy overlapping the original is listed and Submit is disabled ("Fix the checks first") |
+| Add from the toolbox, type on the canvas, nudge with Shift+arrows | Pass |
+| Save draft and reopen | **Failed, fixed:** saving sent the rows-and-columns design (empty for freeform), so the server dropped the design. Now it sends whichever design is open; after the fix the moved logo (351,63) was stored and reopened exactly |
+
+**Deploy readiness:**
+- `GET /api/health` reports `build` (the commit on Render, from RENDER_GIT_COMMIT; "local" elsewhere), so it's visible which code answers Outlook.
+- Add-in: up to 5 attempts over about 55 s (8, 12, 15, 20 s pauses) instead of about 23 s, for a free server waking up. Event script and task pane.
+
 ## 5. How to run the checks
 
 In VS Code terminals on the development PC:

@@ -81,7 +81,7 @@ cd ...\signature\admin-web; npx tsc --noEmit -p .;  npm test;  npm run build
 Outlook add-in locally: `cd ...\signature\outlook-addin; npm install; npm start` (https://localhost:3000).
 Online, the add-in manifest is https://signguard-7qwx.onrender.com/addin/manifest.xml.
 
-Database changes are Alembic migrations in `backend/migrations/versions/` (now 0001–0008). The server
+Database changes are Alembic migrations in `backend/migrations/versions/` (now 0001–0009). The server
 refuses to start until `python -m app.migrate` has been run.
 
 ## 5. Done (all committed)

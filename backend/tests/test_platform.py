@@ -1,5 +1,6 @@
 """Brand kit, designer, AI, compliance, banners, disclaimers, integrity, automation,
 assignments, deployments and analytics."""
+import pytest
 from conftest import ADMIN, ARJUN, LENA, SARA, as_user
 
 from app import compliance, designer, integrity
@@ -132,7 +133,8 @@ def test_ai_generation_rules_engine(client):
     body = r.json()
     assert body["engine"] == "rules" and len(body["variants"]) == 3
     first = body["variants"][0]
-    assert first["design"]["settings"]["layout"] == "split"
+    # "Two-column" is a row with two columns (logo and photo left, details right).
+    assert [len(r["columns"]) for r in first["design"]["settings"]["rows"]][0] == 2
     assert "{{verification_code}}" in first["html"] and first["compliance"]["score"] >= 80
     assert client.post("/api/ai/signature", headers=SARA, json={"prompt": "anything"}).status_code == 403
 
@@ -360,3 +362,177 @@ def test_older_html_signatures_rebuild_in_the_designer(client):
     assert designer.from_html("<p>hello</p>", {})["blocks"]  # nothing recognisable: a starter layout
     r = client.post("/api/designer/from-html", headers=ADMIN, json={"html": FULL})
     assert r.status_code == 200 and r.json()["design"]["blocks"][0]["type"] == "name"
+
+
+def test_typed_text_replaces_each_persons_value_only_when_set():
+    base = {"blocks": [
+        {"type": "name", "props": {"text": "Support <Team>"}},
+        {"type": "title", "props": {"text": "Customer care", "show_department": True}},
+        {"type": "contact", "props": {"fields": ["phone", "email", "website", "mobile"],
+                                      "values": {"phone": "+91 80 1234 5678", "email": "help@vknowtech.ai", "website": "vknowtech.ai"}}},
+    ]}
+    html = designer.compile_design(base)
+    assert "Support &lt;Team&gt;" in html and "{{name}}" not in html and "<Team>" not in html
+    assert "Customer care" in html and "{{job_title}}" not in html and "{{department}}" not in html
+    assert 'href="tel:+918012345678"' in html and 'href="mailto:help@vknowtech.ai"' in html
+    assert 'href="https://vknowtech.ai"' in html and "{{phone}}" not in html
+    assert "{{#mobile}}" in html  # not typed: still each person's own, left out when empty
+    # Empty typed text means each person's own value again.
+    plain = designer.compile_design({"blocks": [{"type": "name", "props": {"text": "  "}}, {"type": "contact", "props": {"values": {"phone": ""}}}]})
+    assert "{{name}}" in plain and "{{#phone}}" in plain
+    # A typed value can't smuggle a link.
+    bad = designer.compile_design({"blocks": [{"type": "contact", "props": {"fields": ["website"], "values": {"website": "javascript:alert(1)"}}}]})
+    assert "href=" not in bad and "javascript:alert(1)" in bad
+
+
+def test_rows_and_columns_layout(client):
+    g = {"settings": {"rows": [{"id": "top", "columns": [{"width": 30, "valign": "middle"}, {"align": "right"}], "divider": True},
+                               {"id": "bottom"}]},
+         "blocks": [{"type": "logo", "row": "top", "col": 0}, {"type": "name", "row": "top", "col": 1},
+                    {"type": "contact", "row": "bottom", "col": 7}, {"type": "address", "row": "missing"}]}
+    n = designer.normalize(g)
+    assert [(b["row"], b["col"]) for b in n["blocks"]] == [("top", 0), ("top", 1), ("bottom", 0), ("top", 0)]
+    assert designer.normalize(n) == n
+    html = designer.compile_design(g)
+    assert 'width="168"' in html and 'valign="middle"' in html and "border-right:2px solid" in html and 'align="right"' in html
+    # Older one- and two-column designs convert to rows and columns.
+    split = designer.normalize(designer.starter("split", {}))
+    assert [len(r["columns"]) for r in split["settings"]["rows"]] == [2, 1]
+    assert {b["type"]: (b["row"], b["col"]) for b in split["blocks"]}["logo"] == ("r1", 0)
+    assert {b["type"]: (b["row"], b["col"]) for b in split["blocks"]}["banner"] == ("r2", 0)
+    starters = client.get("/api/designer/starters", headers=ADMIN).json()
+    assert all("rows" in s["design"]["settings"] for s in starters if s["design"].get("mode") != "freeform")
+    with pytest.raises(designer.DesignError):
+        designer.normalize({"settings": {"rows": [{}] * 13}, "blocks": []})
+
+
+def test_every_element_can_be_reworded_and_social_links_styled():
+    d = {"blocks": [
+        {"type": "social", "props": {"style": "circles", "colors": "network", "networks": ["linkedin", "github", "whatsapp"],
+                                     "urls": {"github": "https://github.com/vknow", "whatsapp": "javascript:alert(1)"}}},
+        {"type": "contact", "props": {"fields": ["phone", "email"], "labels": {"phone": "Tel:", "email": ""}}},
+        {"type": "address", "props": {"text": "Hyderabad <HQ>"}},
+        {"type": "delegation", "props": {"prefix": "for"}},
+        {"type": "verification", "props": {"prefix": "Check at {{verify_url}}:"}},
+    ]}
+    html = designer.compile_design(d)
+    assert 'href="https://github.com/vknow"' in html and "#0a66c2" in html and "{{#linkedin_url}}" in html
+    assert "javascript:" not in html and ">WA<" not in html  # an unsafe link is dropped, so is that network
+    assert "Tel:" in html and ">E<" not in html and "Hyderabad &lt;HQ&gt;" in html
+    assert "for <b>{{on_behalf_of}}</b>" in html and "Check at {{verify_url}}:" in html and "{{verification_code}}" in html
+    text = designer.compile_design({"blocks": [{"type": "social", "props": {"style": "text", "size": "large"}}]})
+    assert "background:" not in text.split("<a ")[1] and "font-size:14px" in text
+
+
+def test_image_spacing_row_background_and_show_on():
+    d = {"settings": {"rows": [{"id": "r1", "background": "#f4f7fb", "padding": 12, "columns": [{}]}, {"id": "r2"}]},
+         "blocks": [
+             {"type": "image", "row": "r1", "props": {"src": "https://cdn.contoso.com/award.png", "width": 90, "link": "https://contoso.com", "alt": "Award"}},
+             {"type": "image", "row": "r1", "props": {"src": "javascript:alert(1)"}},
+             {"type": "text", "row": "r2", "props": {"text": "Book a call", "link": "https://cal.contoso.com", "space_above": 10}},
+             {"type": "text", "row": "r2", "props": {"text": "Thanks for your reply", "show_on": "replies"}},
+             {"type": "feedback", "row": "r2", "props": {"question": "Rate us", "labels": {"poor": "Not good"}}},
+             {"type": "disclaimer", "row": "r2", "props": {"show_on": "new"}},
+         ]}
+    html = designer.compile_design(d)
+    assert 'bgcolor="#f4f7fb"' in html and "padding:12px;" in html
+    assert 'src="https://cdn.contoso.com/award.png" width="90"' in html and "javascript:" not in html
+    assert '<a href="https://cal.contoso.com"' in html and "height:10px" in html
+    assert "{{#is_reply}}" in html and "Thanks for your reply" in html
+    assert "{{feedback_url}}/great" in html and "Not good" in html and "Rate us" in html
+    assert "{{#is_new}}<tr><td><!--sg:disclaimer-->" not in html  # banner/disclaimer always keep their place
+    from app.rendering import check_template
+    assert check_template(html) == []
+
+
+def test_preview_shows_reply_only_elements_on_replies(client):
+    who = client.get("/api/employees", headers=ADMIN).json()[0]["email"]
+    html = designer.compile_design({"blocks": [{"type": "text", "props": {"text": "NEW ONLY", "show_on": "new"}},
+                                               {"type": "text", "props": {"text": "REPLY ONLY", "show_on": "replies"}}]})
+    new = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": who}).json()["html"]
+    reply = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": who, "message_type": "reply"}).json()["html"]
+    assert "NEW ONLY" in new and "REPLY ONLY" not in new
+    assert "REPLY ONLY" in reply and "NEW ONLY" not in reply
+
+
+def test_feedback_answers_are_recorded_only_when_sent(client):
+    from app import feedback
+    who = client.get("/api/employees", headers=ADMIN).json()[0]
+    token = feedback.token_for(who["email"])
+    before = client.get("/api/feedback", headers=ADMIN).json()["total"]
+    page = client.get(f"/f/{token}/great")
+    assert page.status_code == 200 and "Send feedback" in page.text and who["name"] in page.text
+    assert client.get("/api/feedback", headers=ADMIN).json()["total"] == before  # opening a link records nothing
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    sent = client.post(f"/f/{token}", content="rating=great&comment=Very+helpful", headers=form)
+    assert sent.status_code == 200 and "Thank you" in sent.text
+    client.post(f"/f/{token}", content="rating=poor", headers=form)  # a repeat from the same place is ignored
+    report = client.get("/api/feedback", headers=ADMIN).json()
+    assert report["total"] == before + 1 and report["by_rating"]["great"] >= 1
+    assert any(c["comment"] == "Very helpful" for c in report["comments"])
+    # A token changed to point at someone else is refused.
+    forged = feedback.token_for("someone@else.com").split(".")[0] + "." + token.split(".")[1]
+    assert "isn't valid" in client.get(f"/f/{forged}/great").text
+    assert client.get("/api/feedback", headers=SARA).status_code == 403
+
+
+def test_any_element_can_be_aligned_right():
+    html = designer.compile_design({"blocks": [{"type": "logo", "props": {"align": "right"}}, {"type": "name", "props": {"align": "left"}}]})
+    assert '<td align="right" style="text-align:right;"><table cellpadding="0" cellspacing="0" border="0" align="right">{{#logo_url}}' in html
+    assert html.count('align="right"') == 2
+
+
+def _ff(id, t, x, y, w, h, **k):
+    return {"id": id, "type": t, "x": x, "y": y, "w": w, "h": h, **k}
+
+
+def test_freeform_layout_compiles_to_tables_with_exact_columns_and_gaps():
+    from app import freeform
+    d = {"mode": "freeform", "settings": {"width": 560}, "nodes": [
+        _ff("bg", "shape", 0, 0, 560, 120, props={"background": "#f4f7fb", "radius": 8}),
+        _ff("name", "name", 16, 16, 300, 33), _ff("title", "text", 16, 52, 300, 24, props={"text": "TITLE"}),
+        _ff("logo", "logo", 420, 16, 120, 48, rot=12),
+        _ff("contact", "text", 16, 140, 400, 24, props={"text": "CONTACT"}, rot=30),
+        _ff("box", "container", 0, 190, 560, 80, props={"background": "#e8eef6", "padding": 12},
+            children=[_ff("inner", "text", 10, 8, 200, 24, props={"text": "INNER"})]),
+    ]}
+    n = designer.normalize(d)
+    assert n["mode"] == "freeform" and {x["id"]: x["rot"] for x in n["nodes"]} == {"bg": 0, "name": 0, "title": 0, "logo": 12, "contact": 0, "box": 0}
+    assert designer.normalize(n) == n
+    html = designer.compile_design(d)
+    assert 'bgcolor="#f4f7fb"' in html and 'bgcolor="#e8eef6"' in html and "padding:12px" in html
+    assert 'width="104"' in html  # the gap between the name column (16+300) and the logo (420)
+    assert 'height="20"' in html  # 120 → 140: the gap above the contact line
+    assert "{{name}}" in html and "{{logo_url}}" in html and 'width="120"' in html
+    assert freeform.problems(d) == []  # the shape behind becomes a background, not an overlap
+    from app.rendering import check_template
+    assert check_template(html) == []
+
+
+def test_freeform_overlaps_are_reported_and_block_submit(client):
+    from app import freeform
+    bad = {"mode": "freeform", "nodes": [_ff("a", "text", 0, 0, 200, 30, props={"text": "A"}),
+                                         _ff("b", "text", 100, 10, 200, 30, props={"text": "B"})]}
+    assert freeform.problems(bad)
+    r = client.post("/api/designer/compile", headers=ADMIN, json={"design": bad}).json()
+    assert r["layout_problems"] and "A" in r["html"] and "B" in r["html"]  # still shown, one under the other
+    t = client.post("/api/templates", headers=ADMIN, json={"name": "Freeform overlap", "html": r["html"], "design": bad}).json()
+    assert t["latest"]["design"]["mode"] == "freeform"  # saved and reopened as freeform
+    sub = client.post(f"/api/templates/{t['id']}/submit", headers=ADMIN, json={})
+    assert sub.status_code == 422 and "overlap" in str(sub.json())
+    with pytest.raises(designer.DesignError):
+        designer.normalize({"mode": "freeform", "nodes": [_ff(f"n{i}", "text", 0, i * 20, 50, 20) for i in range(121)]})
+
+
+def test_freeform_starters_compile_without_problems(client):
+    from app import freeform
+    starters = {x["id"]: x for x in client.get("/api/designer/starters", headers=ADMIN).json()}
+    for k in ("free-card", "free-blank"):
+        d = starters[k]["design"]
+        assert d["mode"] == "freeform" and freeform.problems(d) == []
+        assert "{{name}}" in designer.compile_design(d)
+
+
+def test_health_says_which_build_answers(client):
+    body = client.get("/api/health").json()
+    assert body["ok"] and body["build"]  # "local" here; the commit on Render

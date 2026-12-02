@@ -1,0 +1,39 @@
+/* Freeform signature studio: elements placed anywhere on a canvas. */
+.ff-body { grid-template-columns: 230px minmax(0, 1fr) 300px; }
+.ff-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ff-tile { padding: 8px 6px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); font: 600 12px var(--font); color: var(--ink, #1f2933); cursor: grab; text-align: center; }
+.ff-tile:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.ff-bar { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface); font-size: 12.5px; }
+.ff-bar select { height: 28px; }
+.ff-crumbs { font-size: 12.5px; }
+.ff-wrap { flex: 1; min-height: 0; overflow: auto; padding: 32px; background: #eef1f5; }
+.ff-canvas { position: relative; margin: 0 auto; border: 1px solid #d6dee8; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1); background: #fff; }
+.ff-canvas.grid { background-image: linear-gradient(to right, rgba(40, 120, 208, 0.07) 1px, transparent 1px), linear-gradient(to bottom, rgba(40, 120, 208, 0.07) 1px, transparent 1px); background-size: var(--grid) var(--grid); }
+.ff-sig { position: absolute; left: 0; top: 0; transform-origin: 0 0; line-height: 1.45; }
+.ff-canvas.grid .ff-sig { background: transparent !important; }
+.ff-scope, .ff-level { position: absolute; inset: 0; }
+.ff-node { position: absolute; box-sizing: border-box; outline: 1px dashed transparent; }
+.ff-scope > .ff-node { cursor: move; }
+.ff-scope > .ff-node:hover { outline-color: #9fbbe6; }
+.ff-level > .ff-node { pointer-events: none; }
+.ff-node.locked { cursor: default; }
+.ff-node.ff-editing { cursor: text; outline: 2px solid var(--accent); }
+.ff-content { width: 100%; }
+.ff-content > div:first-child { padding-top: 0 !important; }
+.ff-inner { position: absolute; }
+.ff-kind { position: absolute; top: -16px; left: 0; font: 600 10px/14px var(--font); color: #7a8ca3; pointer-events: none; display: none; }
+.ff-scope > .ff-node:hover > .ff-kind { display: block; }
+.ff-scope-outline { position: absolute; top: 0; bottom: 0; outline: 2px dashed var(--accent); pointer-events: none; }
+.ff-problems { max-width: 700px; margin: 12px auto 0; }
+.ff-geo { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.ff-geo .pp-field:last-child { grid-column: 1 / -1; }
+.ff-align { display: flex; flex-wrap: wrap; gap: 4px; }
+.ff-note { margin: 4px 0 8px; font-size: 11.5px; color: var(--quiet); }
+.ff-layers { list-style: none; margin: 0; padding: 0; }
+.ff-layers li { display: flex; align-items: center; gap: 4px; border-radius: 4px; }
+.ff-layers li.on { background: var(--accent-soft); }
+.ff-layer { flex: 1; text-align: left; padding: 6px 8px; border: 0; background: transparent; font: 13px var(--font); cursor: pointer; }
+.ff-pp .pp-head { margin-bottom: 6px; }
+/* Moveable's handles in SignGuard's colour. */
+.ff-canvas .moveable-control { background: #fff !important; border: 2px solid var(--accent) !important; }
+.ff-canvas .moveable-line { background: var(--accent) !important; }

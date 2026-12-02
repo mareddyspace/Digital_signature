@@ -5,9 +5,14 @@ Outlook on the web, Gmail and Apple Mail all display the same way. Text typed in
 is HTML-escaped; {{placeholders}} pass through and are filled per employee by rendering.render.
 
 A design looks like:
-    {"settings": {"layout": "stack" | "split", "font": "...", "text_color": "#..",
-                  "accent": "#..", "width": 560, "font_size": 13},
-     "blocks": [{"id": "b1", "type": "name", "col": "right", "props": {...}}, ...]}
+    {"settings": {"font": "...", "text_color": "#..", "accent": "#..", "width": 560, "font_size": 13,
+                  "rows": [{"id": "r1", "divider": false,
+                            "columns": [{"width": 30, "align": "left", "valign": "top"}, {...}]}]},
+     "blocks": [{"id": "b1", "type": "name", "row": "r1", "col": 1, "props": {...}}, ...]}
+
+Rows stack top to bottom; a row's columns sit side by side (tables, so Outlook keeps them).
+Blocks are listed in order; a cell shows its blocks in that order. Older designs with
+"layout": "stack" | "split" and "col": "left" | "right" are converted by normalize().
 """
 from __future__ import annotations
 
@@ -31,7 +36,11 @@ SAFE_FONTS = (
 BLOCK_TYPES = (
     "logo", "photo", "name", "title", "contact", "text", "divider", "spacer",
     "social", "address", "button", "delegation", "verification", "banner", "disclaimer", "emoji",
+    "image", "feedback",
 )
+# Where an element shows: every email, only new ones, or only replies and forwards.
+SHOW_ON = {"new": "is_new", "replies": "is_reply"}
+FEEDBACK_CHOICES = (("great", "Great"), ("ok", "OK"), ("poor", "Poor"))
 # The emoji element offers exactly these three. HTML entities keep the stored HTML plain ASCII.
 EMOJIS = {
     "sun": ("Sun", "&#9728;&#65039;"),
@@ -44,7 +53,18 @@ SOCIAL_NETWORKS = {
     "facebook": ("Facebook", "{{facebook_url}}"),
     "instagram": ("Instagram", "{{instagram_url}}"),
     "youtube": ("YouTube", "{{youtube_url}}"),
+    # No Brand kit field: shown only when a link is typed for the signature.
+    "github": ("GitHub", ""),
+    "whatsapp": ("WhatsApp", ""),
+    "tiktok": ("TikTok", ""),
 }
+# Short marks for the round style, and each network's own colour.
+SOCIAL_MARKS = {"linkedin": "in", "twitter": "X", "facebook": "f", "instagram": "IG", "youtube": "YT",
+                "github": "GH", "whatsapp": "WA", "tiktok": "TT"}
+SOCIAL_COLORS = {"linkedin": "#0a66c2", "twitter": "#000000", "facebook": "#1877f2", "instagram": "#c13584",
+                 "youtube": "#ff0000", "github": "#24292f", "whatsapp": "#25d366", "tiktok": "#010101"}
+SOCIAL_STYLES = ("buttons", "circles", "text")
+SOCIAL_SIZES = {"small": -3, "medium": -1, "large": 1}
 CONTACT_FIELDS = {
     "phone": ("T", "{{phone}}", "tel:{{phone}}"),
     "mobile": ("M", "{{mobile}}", "tel:{{mobile}}"),
@@ -52,6 +72,30 @@ CONTACT_FIELDS = {
     "website": ("W", "{{website_label}}", "{{website}}"),
 }
 MAX_BLOCKS = 40
+MAX_ROWS = 12
+MAX_COLUMNS = 4
+ALIGN = ("left", "center", "right")
+VALIGN = ("top", "middle", "bottom")
+MAX_FIXED_TEXT = 200
+
+
+def fixed(value: Any) -> str:
+    """Text typed in the designer to use instead of each person's own value ("" = per person)."""
+    return " ".join(str(value or "").split())[:MAX_FIXED_TEXT]
+
+
+def _contact_fixed(field: str, value: str) -> tuple[str, str]:
+    """(shown text, link) for a contact value typed in the designer. Links are rebuilt, never copied."""
+    if field in ("phone", "mobile"):
+        digits = re.sub(r"[^0-9+]", "", value)
+        return esc(value), (f"tel:{digits}" if digits else "")
+    if field == "email":
+        return esc(value), (f"mailto:{esc(value)}" if re.fullmatch(r"[^@\s<>\"']+@[^@\s<>\"']+", value) else "")
+    bare = re.sub(r"^https?://", "", value, flags=re.I)
+    if not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/[^\s<>\"']*)?", bare):
+        return esc(value), ""  # not a web address: shown as text, no link
+    url = value if value.lower().startswith(("https://", "http://")) else f"https://{value}"
+    return esc(bare.rstrip("/")), safe_url(url)
 
 
 class DesignError(ValueError):
@@ -86,10 +130,44 @@ def safe_url(value: Any, allow_mailto: bool = False) -> str:
     return ""
 
 
+def _row(r: Any, i: int) -> dict:
+    r = r if isinstance(r, dict) else {}
+    cols = r.get("columns") if isinstance(r.get("columns"), list) else []
+    columns = []
+    for c in cols[:MAX_COLUMNS] or [{}]:
+        c = c if isinstance(c, dict) else {}
+        width = number(c.get("width"), 0, 10, 90) if c.get("width") else 0  # percent of the signature; 0 = auto
+        columns.append({
+            "width": width,
+            "align": c.get("align") if c.get("align") in ALIGN else "left",
+            "valign": c.get("valign") if c.get("valign") in VALIGN else "top",
+        })
+    return {"id": str(r.get("id") or f"r{i + 1}")[:40], "columns": columns, "divider": bool(r.get("divider", False)),
+            "background": color(r.get("background"), ""), "padding": number(r.get("padding"), 0, 0, 32)}
+
+
+def _legacy_rows(layout: str, divider: bool, blocks: list) -> tuple[list[dict], list[tuple[str, int]]]:
+    """Rows and each block's (row, column) for a design made before rows and columns existed."""
+    if layout != "split":
+        return [_row({"id": "r1"}, 0)], [("r1", 0)] * len(blocks)
+    tail = ("banner", "disclaimer")
+    rows = [_row({"id": "r1", "columns": [{"width": 0}, {"width": 0}], "divider": divider}, 0)]
+    if any(isinstance(b, dict) and b.get("type") in tail for b in blocks):
+        rows.append(_row({"id": "r2"}, 1))
+    places = []
+    for b in blocks:
+        b = b if isinstance(b, dict) else {}
+        places.append(("r2", 0) if b.get("type") in tail else ("r1", 0 if b.get("col") == "left" else 1))
+    return rows, places
+
+
 def normalize(design: Any) -> dict:
     """Validate and fill defaults. Raises DesignError on structural problems."""
     if not isinstance(design, dict):
         raise DesignError("Design must be an object")
+    if design.get("mode") == "freeform":
+        from . import freeform  # elements placed anywhere (freeform.py)
+        return freeform.normalize(design)
     s = design.get("settings") or {}
     blocks = design.get("blocks") or []
     if not isinstance(blocks, list):
@@ -97,24 +175,44 @@ def normalize(design: Any) -> dict:
     if len(blocks) > MAX_BLOCKS:
         raise DesignError(f"A signature can have at most {MAX_BLOCKS} blocks")
     font = s.get("font") if s.get("font") in SAFE_FONTS else SAFE_FONTS[0]
+    if isinstance(s.get("rows"), list) and s["rows"]:
+        if len(s["rows"]) > MAX_ROWS:
+            raise DesignError(f"A signature can have at most {MAX_ROWS} rows")
+        rows, seen = [], set()
+        for i, r in enumerate(s["rows"]):
+            row = _row(r, i)
+            if row["id"] in seen:
+                row["id"] = f"r{i + 1}x"
+            seen.add(row["id"])
+            rows.append(row)
+        by_id = {r["id"]: r for r in rows}
+        places = []
+        for b in blocks:
+            b = b if isinstance(b, dict) else {}
+            row = by_id.get(str(b.get("row") or "")) or rows[0]
+            col = b.get("col") if isinstance(b.get("col"), int) and not isinstance(b.get("col"), bool) else 0
+            places.append((row["id"], max(0, min(col, len(row["columns"]) - 1))))
+    else:
+        rows, places = _legacy_rows(s.get("layout"), bool(s.get("divider", True)), blocks)
     settings = {
-        "layout": "split" if s.get("layout") == "split" else "stack",
+        "layout": "grid",
         "font": font,
         "text_color": color(s.get("text_color"), "#1f2933"),
         "accent": color(s.get("accent"), "#2878d0"),
         "muted": color(s.get("muted"), "#5b6b7c"),
         "width": number(s.get("width"), 560, 280, 700),
         "font_size": number(s.get("font_size"), 13, 10, 16),
-        "divider": bool(s.get("divider", True)),
+        "rows": rows,
     }
     out = []
-    for i, b in enumerate(blocks):
+    for i, (b, (row_id, col)) in enumerate(zip(blocks, places)):
         if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
             raise DesignError(f"Block {i + 1} has an unknown type")
         out.append({
             "id": str(b.get("id") or f"b{i + 1}")[:40],
             "type": b["type"],
-            "col": "left" if b.get("col") == "left" else "right",
+            "row": row_id,
+            "col": col,
             "props": b.get("props") if isinstance(b.get("props"), dict) else {},
         })
     return {"settings": settings, "blocks": out}
@@ -152,12 +250,14 @@ def render_block(b: dict, s: dict) -> str:
         size = number(p.get("size"), fs + 4, 12, 26)
         weight = "bold" if p.get("bold", True) else "normal"
         c = color(p.get("color"), s["text_color"])
-        return _cell("{{name}}", f"font-size:{size}px;font-weight:{weight};color:{c};line-height:1.3;", "0 0 2px")
+        text = esc(fixed(p.get("text"))) or "{{name}}"
+        return _cell(text, f"font-size:{size}px;font-weight:{weight};color:{c};line-height:1.3;", "0 0 2px")
     if t == "title":
         show_dept = p.get("show_department", True)
         show_company = p.get("show_company", False)
-        parts = ["{{job_title}}"]
-        if show_dept:
+        own = esc(fixed(p.get("text")))
+        parts = [own or "{{job_title}}"]
+        if show_dept and not own:
             parts.append("{{#department}} | {{department}}{{/department}}")
         if show_company:
             parts.append(" | {{company}}")
@@ -165,29 +265,65 @@ def render_block(b: dict, s: dict) -> str:
     if t == "contact":
         fields = p.get("fields") or ["phone", "mobile", "email", "website"]
         inline = p.get("inline", False)
+        typed = p.get("values") if isinstance(p.get("values"), dict) else {}
+        labels = p.get("labels") if isinstance(p.get("labels"), dict) else {}
+        show_labels = p.get("show_labels", True) is not False
         items = []
         for f in fields:
             if f not in CONTACT_FIELDS:
                 continue
             label, value, href = CONTACT_FIELDS[f]
-            a = f'<a href="{href}" style="color:{s["text_color"]};text-decoration:none;">{value}</a>'
-            item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}'
-            items.append((f, item))
+            own = fixed(typed.get(f))
+            if own:
+                value, href = _contact_fixed(f, own)
+            a = (f'<a href="{href}" style="color:{s["text_color"]};text-decoration:none;">{value}</a>' if href else value)
+            if labels.get(f) is not None:
+                label = esc(fixed(labels.get(f))[:20])  # "" hides this label
+            item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
+            # A typed value is always shown; a per-person one only when that person has it.
+            items.append(("" if own else f, item))
+
+        def section(f: str, body: str) -> str:
+            return f"{{{{#{f}}}}}{body}{{{{/{f}}}}}" if f else body
         if inline:
-            joined = "".join(
-                f"{{{{#{f}}}}}{'&nbsp;&nbsp;' if n else ''}{item}{{{{/{f}}}}}" for n, (f, item) in enumerate(items)
-            )
+            joined = "".join(section(f, f"{'&nbsp;&nbsp;' if n else ''}{item}") for n, (f, item) in enumerate(items))
             return _cell(joined, f"font-size:{fs - 1}px;color:{s['text_color']};")
-        return "".join(
-            f"{{{{#{f}}}}}" + _cell(item, f"font-size:{fs - 1}px;color:{s['text_color']};", "1px 0") + f"{{{{/{f}}}}}"
-            for f, item in items
-        )
+        return "".join(section(f, _cell(item, f"font-size:{fs - 1}px;color:{s['text_color']};", "1px 0")) for f, item in items)
     if t == "text":
         text = esc(p.get("text", "")).replace("\n", "<br>")
         size = number(p.get("size"), fs - 1, 9, 20)
         c = color(p.get("color"), s["text_color"])
-        style = f"font-size:{size}px;color:{c};" + ("font-style:italic;" if p.get("italic") else "")
+        style = (f"font-size:{size}px;color:{c};" + ("font-style:italic;" if p.get("italic") else "")
+                 + ("font-weight:bold;" if p.get("bold") else ""))
+        link = safe_url(p.get("link"), allow_mailto=True)
+        if text and link:
+            text = f'<a href="{link}" style="color:{c};text-decoration:underline;">{text}</a>'
         return _cell(text, style, "4px 0") if text else ""
+    if t == "image":
+        src = safe_url(p.get("src"))
+        if not src:
+            return ""  # nothing uploaded yet
+        width = number(p.get("width"), 160, 16, 600)
+        radius = number(p.get("radius"), 0, 0, 50)
+        img = (f'<img src="{src}" width="{width}" alt="{esc(p.get("alt") or "")}" '
+               f'style="display:block;border:0;width:{width}px;max-width:100%;height:auto;'
+               f'{f"border-radius:{radius}px;" if radius else ""}">')
+        link = safe_url(p.get("link"), allow_mailto=True)
+        if link:
+            img = f'<a href="{link}" style="text-decoration:none;">{img}</a>'
+        return _cell(img, "", "4px 0")
+    if t == "feedback":
+        question = esc(fixed(p.get("question")) or "How did we do?")
+        tint = color(p.get("color"), accent)
+        labels = p.get("labels") if isinstance(p.get("labels"), dict) else {}
+        links = "".join(
+            f'<a href="{{{{feedback_url}}}}/{key}" style="display:inline-block;margin:0 6px 0 0;padding:3px 10px;'
+            f'border:1px solid {tint};border-radius:3px;color:{tint};font-size:{fs - 2}px;font-weight:bold;'
+            f'text-decoration:none;">{esc(fixed(labels.get(key))[:20]) or default}</a>'
+            for key, default in FEEDBACK_CHOICES
+        )
+        return ("{{#feedback_url}}" + _cell(f'<span style="color:{muted};font-size:{fs - 1}px;">{question}</span>&nbsp; {links}',
+                                            "", "6px 0 2px") + "{{/feedback_url}}")
     if t == "divider":
         c = color(p.get("color"), "#e1e6ec")
         thick = number(p.get("thickness"), 1, 1, 6)
@@ -204,18 +340,37 @@ def render_block(b: dict, s: dict) -> str:
         return f'<tr><td style="height:{h}px;font-size:1px;line-height:1px;">&nbsp;</td></tr>'
     if t == "social":
         nets = [n for n in (p.get("networks") or ["linkedin", "twitter"]) if n in SOCIAL_NETWORKS]
+        own_urls = p.get("urls") if isinstance(p.get("urls"), dict) else {}
+        style = p.get("style") if p.get("style") in SOCIAL_STYLES else "buttons"
+        size = fs + SOCIAL_SIZES.get(p.get("size"), SOCIAL_SIZES["small"])
+        scheme = p.get("colors") if p.get("colors") in ("accent", "network", "grey", "custom") else "accent"
         links = []
         for n in nets:
             label, url = SOCIAL_NETWORKS[n]
             field = url.strip("{}")
-            links.append(
-                f"{{{{#{field}}}}}<a href=\"{url}\" style=\"display:inline-block;margin-right:6px;padding:3px 8px;"
-                f"background:{accent};color:#ffffff;border-radius:3px;font-size:{fs - 3}px;text-decoration:none;"
-                f"font-weight:bold;\">{label}</a>{{{{/{field}}}}}"
-            )
+            own = safe_url(fixed(own_urls.get(n)))  # a link typed for this signature, else the Brand kit's
+            if not own and not url:
+                continue  # a network the Brand kit has no field for needs a typed link
+            tint = {"accent": accent, "network": SOCIAL_COLORS[n], "grey": "#5b6b7c"}.get(scheme, color(p.get("color"), accent))
+            if style == "text":
+                # Spacing, not separators: a person without one of the links would get a stray "·".
+                a = (f'<a href="{own or url}" style="display:inline-block;margin-right:14px;color:{tint};'
+                     f'font-size:{size}px;font-weight:bold;text-decoration:none;">{label}</a>')
+            elif style == "circles":
+                box = size * 2 + 2
+                a = (f'<a href="{own or url}" title="{label}" style="display:inline-block;margin-right:6px;width:{box}px;'
+                     f'height:{box}px;line-height:{box}px;text-align:center;background:{tint};color:#ffffff;'
+                     f'border-radius:50%;font-size:{size}px;font-weight:bold;text-decoration:none;">{SOCIAL_MARKS[n]}</a>')
+            else:
+                a = (f'<a href="{own or url}" style="display:inline-block;margin-right:6px;padding:3px 8px;'
+                     f'background:{tint};color:#ffffff;border-radius:3px;font-size:{size}px;text-decoration:none;'
+                     f'font-weight:bold;">{label}</a>')
+            links.append(a if own else f"{{{{#{field}}}}}{a}{{{{/{field}}}}}")
         return _cell("".join(links), "", "6px 0 2px") if links else ""
     if t == "address":
-        return "{{#address}}" + _cell("{{address}}", f"font-size:{fs - 2}px;color:{muted};", "2px 0") + "{{/address}}"
+        own = esc(fixed(p.get("text")))
+        style = f"font-size:{fs - 2}px;color:{color(p.get('color'), muted)};"
+        return _cell(own, style, "2px 0") if own else "{{#address}}" + _cell("{{address}}", style, "2px 0") + "{{/address}}"
     if t == "button":
         url = safe_url(p.get("url"))
         label = esc(p.get("label") or "Book a meeting")
@@ -228,12 +383,14 @@ def render_block(b: dict, s: dict) -> str:
             "", "8px 0 2px",
         )
     if t == "delegation":
+        prefix = esc(fixed(p.get("prefix"))[:60]) or "on behalf of"
         return ("{{#on_behalf_of}}" + _cell(
-            "on behalf of <b>{{on_behalf_of}}</b>{{#on_behalf_title}}, {{on_behalf_title}}{{/on_behalf_title}}",
+            f"{prefix} <b>{{{{on_behalf_of}}}}</b>{{{{#on_behalf_title}}}}, {{{{on_behalf_title}}}}{{{{/on_behalf_title}}}}",
             f"font-size:{fs - 1}px;color:{muted};", "0 0 4px") + "{{/on_behalf_of}}")
     if t == "verification":
+        prefix = esc(fixed(p.get("prefix"))[:120]) or "Verify this email at {{verify_url}} with code"
         return ("{{#verification_code}}" + _cell(
-            f'<span style="color:{muted};">Verify this email at {{{{verify_url}}}} with code</span> '
+            f'<span style="color:{muted};">{prefix}</span> '
             f'<b style="color:{s["text_color"]};letter-spacing:1px;">{{{{verification_code}}}}</b>',
             f"font-size:{fs - 3}px;", "8px 0 0") + "{{/verification_code}}")
     if t == "banner":
@@ -253,13 +410,30 @@ def strip_editor_marks(editor_html: str) -> str:
     return EDITOR_OPEN.sub("", editor_html).replace(EDITOR_CLOSE, "")
 
 
+def _gap(px: int) -> str:
+    return f'<tr><td style="height:{px}px;font-size:1px;line-height:1px;">&nbsp;</td></tr>'
+
+
 def _rows(blocks: list[dict], s: dict, marks: bool = False) -> str:
     out = []
     for b in blocks:
         r = render_block(b, s)
+        p = b["props"]
         if r.startswith("<!--sg:"):
             # Markers sit in their own row so the inserted banner/disclaimer gets full width.
             r = f"<tr><td>{r}</td></tr>"
+        elif r:
+            above, below = number(p.get("space_above"), 0, 0, 40), number(p.get("space_below"), 0, 0, 40)
+            r = (_gap(above) if above else "") + r + (_gap(below) if below else "")
+            if p.get("align") in ("center", "right"):
+                # A nested table with align is what keeps a picture or text at the right in Outlook too.
+                a = p["align"]
+                r = (f'<tr><td align="{a}" style="text-align:{a};"><table cellpadding="0" cellspacing="0" border="0" '
+                     f'align="{a}">{r}</table></td></tr>')
+            # Banner and disclaimer always show: without their marker SignGuard would add them at the end.
+            flag = SHOW_ON.get(p.get("show_on"))
+            if flag:
+                r = f"{{{{#{flag}}}}}{r}{{{{/{flag}}}}}"
         if marks:
             # Kept even when empty, so the editor can show "hidden in email" for it.
             r = (f'<tr data-sg-block="{esc(b["id"])}" data-sg-type="{b["type"]}"><td>'
@@ -269,25 +443,51 @@ def _rows(blocks: list[dict], s: dict, marks: bool = False) -> str:
     return "\n".join(out)
 
 
+def _cell_td(blocks: list[dict], s: dict, row: dict, i: int, first: bool, last: bool, marks: bool) -> str:
+    col = row["columns"][i]
+    style = f"padding:0 {0 if last else 16}px 0 {0 if first else 16}px;"
+    if row["divider"] and not last:
+        style += f'border-right:2px solid {s["accent"]};'
+    if col["align"] != "left":
+        style += f'text-align:{col["align"]};'
+    width = ""
+    if col["width"]:
+        px = round(s["width"] * col["width"] / 100)
+        width = f' width="{px}"'
+        style += f"width:{px}px;"
+    inner_align = f' align="{col["align"]}"' if col["align"] != "left" else ""
+    return (f'<td valign="{col["valign"]}"{width} style="{style}">'
+            f'<table cellpadding="0" cellspacing="0" border="0"{inner_align}>{_rows(blocks, s, marks)}</table></td>')
+
+
 def compile_design(design: Any, marks: bool = False) -> str:
+    if isinstance(design, dict) and design.get("mode") == "freeform":
+        from . import freeform
+        return freeform.compile_design(design)
     d = normalize(design)
     s, blocks = d["settings"], d["blocks"]
     base = (f'font-family:{s["font"]};font-size:{s["font_size"]}px;line-height:1.45;'
             f'color:{s["text_color"]};max-width:{s["width"]}px;')
     table = f'<table cellpadding="0" cellspacing="0" border="0" style="{base}">'
-    if s["layout"] == "split":
-        left = [b for b in blocks if b["col"] == "left" and b["type"] not in ("banner", "disclaimer")]
-        right = [b for b in blocks if b["col"] == "right" and b["type"] not in ("banner", "disclaimer")]
-        tail = [b for b in blocks if b["type"] in ("banner", "disclaimer")]
-        border = f'border-right:2px solid {s["accent"]};' if s["divider"] and left else ""
-        left_html = (f'<td valign="top" style="padding:0 16px 0 0;{border}">'
-                     f'<table cellpadding="0" cellspacing="0" border="0">{_rows(left, s, marks)}</table></td>') if left else ""
-        right_html = (f'<td valign="top" style="padding:0 0 0 {16 if left else 0}px;">'
-                      f'<table cellpadding="0" cellspacing="0" border="0">{_rows(right, s, marks)}</table></td>')
-        body = f"<tr><td><table cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>{left_html}{right_html}</tr></table></td></tr>"
-        tail_html = _rows(tail, s, marks)
-        return f"{table}\n{body}\n{tail_html}\n</table>" if tail_html else f"{table}\n{body}\n</table>"
-    return f"{table}\n{_rows(blocks, s, marks)}\n</table>"
+    parts = []
+    for row in s["rows"]:
+        cells = [[b for b in blocks if b["row"] == row["id"] and b["col"] == i] for i in range(len(row["columns"]))]
+        simple = len(cells) == 1 and row["columns"][0]["align"] == "left" and not row["background"] and not row["padding"]
+        if simple:
+            # One plain column: its blocks are rows of the signature itself.
+            body = _rows(cells[0], s, marks)
+            if body:
+                parts.append(body)
+            continue
+        filled = [i for i, c in enumerate(cells) if c]  # an empty column takes no room in email
+        if not filled:
+            continue
+        tds = "".join(_cell_td(cells[i], s, row, i, k == 0, k == len(filled) - 1, marks) for k, i in enumerate(filled))
+        bg = f' bgcolor="{row["background"]}"' if row["background"] else ""
+        box = (f'padding:{row["padding"]}px;' if row["padding"] else "") + (f'background:{row["background"]};' if row["background"] else "")
+        width = ' width="100%"' if row["background"] else ""
+        parts.append(f'<tr><td{bg} style="{box}"><table cellpadding="0" cellspacing="0" border="0"{width}><tr>{tds}</tr></table></td></tr>')
+    return f"{table}\n" + "\n".join(parts) + "\n</table>"
 
 
 # ---------- rebuilding a signature written in HTML before the designer existed ----------
@@ -408,6 +608,32 @@ def starter(kind: str, brand: dict | None = None) -> dict:
     def blk(n: int, t: str, col: str = "right", **props) -> dict:
         return {"id": f"b{n}", "type": t, "col": col, "props": props}
 
+    def grid(rows: list[dict], blocks: list[tuple[str, int, str, dict]], **extra) -> dict:
+        return {"settings": {**base, **extra, "rows": rows},
+                "blocks": [{"id": f"b{n + 1}", "type": t, "row": r, "col": c, "props": props}
+                           for n, (r, c, t, props) in enumerate(blocks)]}
+
+    if kind == "beside":
+        return grid(
+            [{"id": "r1", "divider": True, "columns": [{"width": 26, "valign": "middle"}, {}]}, {"id": "r2"}],
+            [("r1", 0, "logo", {}), ("r1", 1, "name", {}), ("r1", 1, "title", {}), ("r1", 1, "delegation", {}),
+             ("r1", 1, "contact", {}), ("r1", 1, "social", {"style": "circles", "colors": "network"}),
+             ("r2", 0, "verification", {}), ("r2", 0, "banner", {}), ("r2", 0, "disclaimer", {})])
+    if kind == "centered":
+        return grid(
+            [{"id": "r1", "columns": [{"align": "center"}]}, {"id": "r2"}],
+            [("r1", 0, "logo", {}), ("r1", 0, "name", {}), ("r1", 0, "title", {}), ("r1", 0, "delegation", {}),
+             ("r1", 0, "contact", {"inline": True}), ("r1", 0, "social", {"style": "text"}),
+             ("r2", 0, "verification", {}), ("r2", 0, "banner", {}), ("r2", 0, "disclaimer", {})])
+    if kind == "card":
+        return grid(
+            [{"id": "r1", "background": "#f4f7fb", "padding": 14, "columns": [{"width": 22, "valign": "middle"}, {}]},
+             {"id": "r2"}],
+            [("r1", 0, "photo", {}), ("r1", 1, "name", {}), ("r1", 1, "title", {"show_company": True}),
+             ("r1", 1, "delegation", {}), ("r1", 1, "contact", {"inline": True}),
+             ("r1", 1, "social", {"style": "buttons", "colors": "network"}),
+             ("r2", 0, "verification", {"space_above": 4}), ("r2", 0, "feedback", {"show_on": "replies"}),
+             ("r2", 0, "banner", {}), ("r2", 0, "disclaimer", {})])
     if kind == "split":
         return {"settings": {**base, "layout": "split"}, "blocks": [
             blk(1, "logo", "left"), blk(2, "photo", "left"),

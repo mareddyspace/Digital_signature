@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from "react";
-import { api } from "../api";
+import { api, fmtDate } from "../api";
 import { Badge, ErrorNote, Page, StatTile, useLoad } from "../ui";
 
 interface Data {
@@ -11,6 +11,14 @@ interface Data {
   campaigns: { id: number; name: string; state: string; impressions: number; clicks: number; ctr: number }[];
 }
 
+interface Feedback {
+  total: number;
+  by_rating: Record<"great" | "ok" | "poor", number>;
+  people: { email: string; name: string; great: number; ok: number; poor: number; total: number }[];
+  comments: { sender: string; rating: string; comment: string; created_at: string }[];
+}
+const RATING_TEXT: Record<string, string> = { great: "Great", ok: "OK", poor: "Poor" };
+
 // Validated categorical pair (CVD-safe on white): identity, not status.
 const SERIES = [
   { key: "external" as const, label: "External", color: "#2878d0" },
@@ -20,6 +28,7 @@ const SERIES = [
 export default function Analytics() {
   const [days, setDays] = useState(30);
   const { data, error } = useLoad(() => api<Data>(`/analytics?days=${days}`), [days]);
+  const fb = useLoad(() => api<Feedback>(`/feedback?days=${days}`), [days]);
   const [table, setTable] = useState(false);
   const t = data?.totals;
 
@@ -88,6 +97,31 @@ export default function Analytics() {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          <div className="card section">
+            <h2>Feedback from recipients</h2>
+            {!fb.data ? <p className="sub">{fb.error ?? "Loading…"}</p> : fb.data.total === 0 ? (
+              <p className="sub">No answers in this period. Add the Feedback element to a signature (Signatures → edit → Content → Feedback); answers appear here.</p>
+            ) : (
+              <>
+                <div className="row tight" style={{ marginBottom: 12 }}>
+                  {(["great", "ok", "poor"] as const).map((k) => (
+                    <Badge key={k} tone={k === "great" ? "good" : k === "poor" ? "bad" : "neutral"}>{RATING_TEXT[k]}: {fb.data!.by_rating[k] ?? 0} ({Math.round(((fb.data!.by_rating[k] ?? 0) * 100) / fb.data!.total)}%)</Badge>
+                  ))}
+                </div>
+                <table>
+                  <thead><tr><th>Sender</th><th>Great</th><th>OK</th><th>Poor</th><th>Answers</th></tr></thead>
+                  <tbody>{fb.data.people.map((p) => <tr key={p.email}><td>{p.name}<div className="sub">{p.email}</div></td><td>{p.great}</td><td>{p.ok}</td><td>{p.poor}</td><td>{p.total}</td></tr>)}</tbody>
+                </table>
+                {fb.data.comments.length > 0 && (
+                  <>
+                    <h3>Comments</h3>
+                    <ul className="plain">{fb.data.comments.map((c, i) => <li key={i}><Badge tone={c.rating === "great" ? "good" : c.rating === "poor" ? "bad" : "neutral"}>{RATING_TEXT[c.rating]}</Badge> “{c.comment}” <span className="sub">for {c.sender}, {fmtDate(c.created_at)}</span></li>)}</ul>
+                  </>
+                )}
+              </>
+            )}
           </div>
         </>
       )}

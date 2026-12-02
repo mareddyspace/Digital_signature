@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit, automation, compliance, deployments, designer, directory, extras, integrity, signature, trust
+from .. import audit, automation, compliance, deployments, designer, directory, extras, feedback, integrity, signature, trust
 from ..auth import ADMIN, ADMIN_OR_DEPT, APP_ROLES, CAN_READ_AUDIT, current_user, require_role
 from ..db import get_db
 from ..models import (
@@ -237,7 +237,13 @@ def _save_design(db: Session, version_id: int, design: dict | None) -> None:
 
 def _design(db: Session, version_id: int | None) -> dict | None:
     row = db.get(TemplateDesign, version_id) if version_id else None
-    return json.loads(row.design_json) if row else None
+    if not row:
+        return None
+    # Designs saved before rows and columns are converted on the way out; the stored JSON is untouched.
+    try:
+        return designer.normalize(json.loads(row.design_json))
+    except designer.DesignError:
+        return json.loads(row.design_json)
 
 
 def latest_version(db: Session, template_id: int) -> TemplateVersion | None:
@@ -354,6 +360,10 @@ def submit_template(template_id: int, db: Session = Depends(get_db), user: Emplo
     if not latest or latest.status != "draft":
         raise HTTPException(409, "There is no draft to submit")
     problems = check_template(latest.html)
+    design = _design(db, latest.id)
+    if design and design.get("mode") == "freeform":
+        from .. import freeform  # what email can't lay out as drawn (overlaps)
+        problems += freeform.problems(design)
     if problems:
         raise HTTPException(422, {"problems": problems})
     brand = extras.get_brand(db)
@@ -454,6 +464,8 @@ class PreviewIn(BaseModel):
     on_behalf_of_email: str | None = None
     # Add the banner and disclaimers this person would get for an external email.
     with_extras: bool = True
+    # A new email or a reply/forward: elements can be set to show on only one of them.
+    message_type: Literal["new", "reply"] = "new"
 
 
 @router.post("/templates/preview")
@@ -467,6 +479,9 @@ def preview_template(body: PreviewIn, db: Session = Depends(get_db), _: Employee
         "mobile": e.mobile, "email": e.email, "photo_url": e.photo_url,
         "verify_url": settings.verify_url.split("://", 1)[-1],
         "verification_code": "SG-7K4P-Q2MX" if body.with_code else "",
+        "is_new": "1" if body.message_type == "new" else "",
+        "is_reply": "1" if body.message_type == "reply" else "",
+        "feedback_url": feedback.url_for(e.email),
     }
     if owner:
         values.update(on_behalf_of=owner.name, on_behalf_title=owner.job_title, on_behalf_email=owner.email)
@@ -482,6 +497,14 @@ def preview_template(body: PreviewIn, db: Session = Depends(get_db), _: Employee
         rendered = place_extras(rendered)
     return {"html": rendered, "problems": check_template(body.html),
             "compliance": compliance.check(body.html, extras.brand_dict(brand))}
+
+
+# ---------- who counts as a colleague ----------
+
+@router.get("/settings/internal-domains")
+def get_internal_domains(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """Email to people only at these domains is internal; anything else is external."""
+    return {"domains": signature.internal_domains(db), "configured": settings.internal_domains}
 
 
 # ---------- approval setting ----------
