@@ -256,6 +256,8 @@ export const isFreeform = (d: AnyDesign | null | undefined): d is FreeformDesign
 export interface Brand {
   /** Uploaded icon per social network ({ linkedin: "https://…" }); SignGuard's own icon otherwise. */
   icon_images?: Record<string, string>;
+  /** Other versions of the logo: stacked, icon, mono, light, dark. */
+  logo_variants?: Record<string, string>;
   company_name: string;
   primary_color: string;
   secondary_color: string;

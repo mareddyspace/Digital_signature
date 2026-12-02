@@ -939,3 +939,79 @@ Not yet run.
 - **Bug found:** stray separators when the person has no job title (the live admin has none): ", VKNOWTECH AI" (Minimal Elegant), "· VKNOWTECH AI" (Sales & Marketing, Professional Profile), "| VKNOWTECH AI" (job-title element with company). **Fix:** separators sit inside `{{#job_title}}…{{/job_title}}` (and `{{^job_title}}{{#department}}` for the company). New test `test_no_stray_separators_when_someone_has_no_job_title`.
 - pytest **121 passed** (17:22), including `test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html` (its first run) and the separator test.
 - Not yet done: a received-email check in Outlook, Gmail and Apple Mail, and side-by-side screenshots of all 8 in Phone and Dark preview.
+
+### 4.40 Alignment system and logo presentation (2 Dec, evening)
+
+**Inspected first:** the canvas already had X/Y/W/H, align (to each other, or one element to its area), space evenly, nudge (1/10 px), grid snapping, smart guides with distances, groups, layers and undo. Missing were the reference point for aligning, exact gaps, automatic tidying, live overlap feedback, aspect lock for logos and images, logo versions and logo placements.
+
+**Added (freeform canvas)**
+- **Align to:** to each other / to the canvas (or the container being edited) / to the first element picked. A single element aligns to the canvas.
+- **Exact gaps:** "Gap (px)" with **Stack ↕** and **Row ↔**, which place the selection one after another exactly that far apart, in their current order.
+- **Tidy up** (for the selection, or the whole signature from the Signature panel):
+  - left edges within 6 px become one edge;
+  - top to bottom, anything overlapping what's already placed moves down to sit "gap" px below it;
+  - background shapes and containers stretch to keep covering what they covered.
+- **Live overlap warning:** accidental overlaps (not something on a background) get a red dashed outline while editing. The Signature panel says how many overlap.
+- **Aspect lock:** resizing a logo, image, photo or QR code keeps its proportions.
+
+**Added (logos)**
+- **Logo versions in the Brand kit:** stacked, icon only, mono, for light backgrounds, for dark backgrounds.
+  - Stored in `brand_kit.logo_variants` (migration **0013_logo_variants**); placeholders `{{logo_stacked}}`… .
+  - Upload with the cropper (transparent PNG kept). The dark version is shown on a dark tile.
+- **Logo element "Version":** compiled as `{{#logo_v}}…{{/logo_v}}{{^logo_v}}main logo{{/logo_v}}`, so a missing version falls back to the main logo.
+- **Logo placement presets:** top left, top centre, beside details (left or right; the details are narrowed to fit), footer (above the verification, banner and disclaimer), and "in a panel" (soft tint, 10 px padding, 8 px corners, hairline border).
+- **Never stretched:** email logos only ever get a width with `height:auto`. The canvas outlines a logo in amber, with an explanation, when its file is narrower than twice its shown width (soft on high-resolution screens).
+
+**Email limits:** Outlook for Windows ignores rounded corners (the logo panel shows square there) and `max-width` on images; the width attribute keeps the size right.
+
+**Tests:** `test_logo_versions_fall_back_to_the_main_logo_and_never_stretch`. Type check passes. Not yet run: pytest, browser checks.
+
+### 4.41 Four new premium designs, drafted against the live compiler (2 Dec, 17:50)
+
+- Reviewed the existing premium designs side by side on live, rendered in isolated frames with the real Brand kit: clean but sparse (loose spacing, weak hierarchy; the admin has no title or photo).
+- Drafted four layouts directly against live `/api/designer/compile` and `/api/templates/preview`:
+  - **Signature Bar:** brand-colour edge, 21 px name, spaced-capitals role in the brand colour, short rule, contact icons, logo and icons on the right.
+  - **Logo Panel:** logo in a soft brand-tinted panel beside the details.
+  - **Brand Header:** company band with the website, details in two columns, logo on the right.
+  - **Executive Card:** outlined card, logo, fine divider, brand-colour base line.
+- Live results after fixing two overlaps the compiler caught: 0 layout problems, compliance 100, 0 invalid links, 9–11 KB each.
+- Added to `freeform.PREMIUM` (now 12). Checked locally: 0 problems, clean HTML.
+- The premium-gallery test now expects all premium designs to have distinct layouts (≥ 12).
+
+### 4.42 Art-directed signature set (16), from the owner's review (2 Dec, 18:00)
+
+**Owner's critique, and what changed:**
+- **Logo Panel:** the panel now hugs the logo (164×76, centred on the details) instead of a large empty box.
+- **Brand Header:** the heavy blue bar is replaced by a 3 px brand rule, with spaced-capitals company and website above the name.
+- **Centred Classic:** one connected column on an 8 px rhythm.
+  - Bug fixed in the compiler: centred and right-aligned elements sat at the left in email, because the content was in a full-width inner table. Now a shrink-to-fit table placed with `align=` and `margin:0 auto` (Outlook honours `align`).
+- **Split Columns:** three equal 176 px columns divided by hairlines, centred on one middle line.
+- **CTA Showcase:** outlined button with an arrow; icons right-aligned.
+- **New buttons:** `style` (filled, outline, pill) and `arrow`.
+- **New concepts:** Executive Prestige (Georgia serif, hairline, one refined contact line), Monogram Identity (initials in a brand circle; new `{{initials}}` field), Asymmetric Modern, Tech Identity (Verdana, tinted strip), Personal Profile (photo, pill "Book a meeting" to the person's booking link), Campaign Signature (banner given pride of place, pill link home).
+- Kept and refined: Signature Bar, Executive Card, Footer Band, Photo Spotlight, Compact Pro.
+- **Checked locally:** all 16 have 0 layout problems, clean Outlook HTML, 9–11 KB.
+- **Preview page:** `docs/signature-options.html`, also published privately as an artifact. Pictures are embedded as data URIs (the chat preview blocks remote images; that's why the first preview showed no icons). SignGuard's own icons are drawn by `icons.py`; the logo is the live hosted file.
+- **Limits:**
+  - Rounded corners (card, panel, pill, monogram circle) show square in older Outlook for Windows.
+  - Campaign Signature shows its banner only while a campaign is live.
+  - The live admin has no job title or photo; the logo stands in for the photo.
+- **Not yet:** pytest; received-email test in Outlook and Gmail.
+
+### 4.43 Switching signatures in Outlook; the owner's choice of designs (2 Dec, 18:10)
+
+**Owner's choice**
+- Internal (colleagues and yourself): 3 Executive Card goes in automatically, with 1 Executive Prestige and 4 Logo Panel available to switch to in Outlook.
+- External: 5 Brand Header.
+- All 16 designs to be available in SignGuard: they're in `freeform.PREMIUM`, in the Premium gallery once deployed.
+
+**Switching in Outlook**
+- **Setting** `addin.choices` (`GET/PUT /api/settings/outlook-choices`; admin only; audited; only live signatures).
+- **Admin screen:** Rules → "Choices in Outlook", with one list for colleagues and one for people outside.
+- **`signature.build(choice=…)`:** the chosen signature is used only if it's among the admin's choices for that kind of email (internal or external), is live, and its integrity seal is intact. Otherwise the rule's signature stays. The reason says "chosen in Outlook: …".
+- The add-in response carries `choices` and `template_id`.
+- **SignGuard panel:** "Use a different signature" buttons. The pick is kept in the email's session data (`sgChoice`) and sent with every later request for that email (recipient changes, send-time re-check).
+
+**Test:** `test_people_can_switch_to_an_allowed_signature_in_outlook` covers: not offered → ignored; non-admin 403; unknown signature 422; offered → used, with the reason; internal choices don't apply to outside email. Type check and add-in JS parse pass. Not yet run: pytest, real Outlook.
+
+**Preview pictures:** the owner reported "images were not included". The current `docs/signature-options.html` embeds all 49 pictures (logo, contact and social icons). The first file sent at 17:51 had none, because the chat preview blocks remote images.

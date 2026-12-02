@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, fmt, type Brand, type Employee } from "../api";
+import { LOGO_VERSIONS } from "./SignatureEditor";
 import { AdjustPhoto, ErrorNote, ImageUpload, Page, ScoreBadge, Toggle, useAction, useLoad } from "../ui";
 
 type Report = { template_id: number; name: string; version: number; score: number; grade: string; issues: { severity: string; message: string }[] };
@@ -73,6 +74,22 @@ export default function BrandKit({ me }: { me: Employee }) {
             {form.logo_url && (
               <div className="logo-preview"><img src={form.logo_url} alt="Logo preview" width={form.logo_width} /></div>
             )}
+            <h3 style={{ marginTop: 18 }}>Logo versions</h3>
+            <p className="sub">Other versions your company provides. A signature's Logo element can use any of them (Properties → Version); where one isn't uploaded, the main logo is used. Upload PNGs with a transparent background, at least twice as wide as they're shown.</p>
+            <div className="icon-uploads">
+              {LOGO_VERSIONS.map(([v, label]) => {
+                const url = form.logo_variants?.[v];
+                const set_ = (u: string | undefined) => { const next = { ...(form.logo_variants ?? {}) }; if (u) next[v] = u; else delete next[v]; setForm({ ...form, logo_variants: next }); };
+                return (
+                  <div key={v} className={`icon-upload ${v === "dark" ? "on-dark" : ""}`}>
+                    {url ? <img src={url} alt={`${label} logo`} style={{ maxWidth: 90, maxHeight: 40 }} /> : <span className="sub" style={{ width: 90 }}>Not uploaded</span>}
+                    <span><b>{label}</b></span>
+                    {isAdmin && <ImageUpload crop="free" label={url ? "Replace" : "Upload"} onUploaded={(u) => set_(u)} />}
+                    {isAdmin && url && <button type="button" className="link-button" onClick={() => set_(undefined)}>Remove</button>}
+                  </div>
+                );
+              })}
+            </div>
           </div>
           <div className="card">
             <h2>Colours and type</h2>

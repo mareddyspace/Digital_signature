@@ -690,7 +690,7 @@ def test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html(clie
     from app.rendering import check_template, render
     starters = client.get("/api/designer/starters", headers=ADMIN).json()
     premium = [s for s in starters if s["group"] == "Premium"]
-    assert [s["id"] for s in premium] == list(freeform.PREMIUM)  # 8, in order
+    assert [s["id"] for s in premium] == list(freeform.PREMIUM)  # in order
     values = {"name": "Asha Rao", "job_title": "Head of Training", "department": "Learning", "company": "Acme",
               "phone": "+91 90000 00000", "email": "asha@acme.example", "website": "https://acme.example",
               "website_label": "acme.example", "logo_url": "https://acme.example/logo.png", "photo_url": "https://acme.example/p.jpg",
@@ -710,7 +710,7 @@ def test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html(clie
         for href in _re.findall(r'href="([^"]*)"', out):
             assert href.startswith(("https://", "mailto:", "tel:")), (s["id"], href)
         shapes.add(tuple(sorted((n["type"], n["x"], n["w"]) for n in d["nodes"])))
-    assert len(shapes) == 8  # genuinely different layouts, not one layout recoloured
+    assert len(shapes) == len(premium) >= 12  # genuinely different layouts, not one layout recoloured
     fonts = {s["design"]["settings"]["font"] for s in premium}
     assert len(fonts) >= 4
 
@@ -729,3 +729,25 @@ def test_no_stray_separators_when_someone_has_no_job_title(client):
     for kind in ("minimal-elegant", "creative-studio", "sales-marketing"):
         out = render(freeform.compile_design(freeform.premium(kind)), {"name": "A", "company": "VKNOWTECH AI"})
         assert ", VKNOWTECH AI" not in out and "· VKNOWTECH AI" not in out, kind
+
+
+def test_logo_versions_fall_back_to_the_main_logo_and_never_stretch(client):
+    from app.rendering import check_template, render
+    design = designer.normalize({"settings": {"rows": [{"id": "r1"}]}, "blocks": [
+        {"id": "l", "type": "logo", "row": "r1", "col": 0, "props": {"variant": "icon", "width": 48}}]})
+    html = designer.compile_design(design)
+    assert not check_template(html)
+    main = {"logo_url": "https://cdn.example/logo.png", "website": "https://x.example"}
+    uses_main = render(html, main)
+    assert 'src="https://cdn.example/logo.png"' in uses_main and "height:auto" in uses_main and 'width="48"' in uses_main
+    icon = render(html, {**main, "logo_icon": "https://cdn.example/icon.png"})
+    assert 'src="https://cdn.example/icon.png"' in icon and "logo.png" not in icon
+    assert render(html, {}).strip() == "" or "<img" not in render(html, {})  # no logo at all: nothing shown
+    brand = client.get("/api/brand", headers=ADMIN).json()
+    body = {k: brand[k] for k in brand if k not in ("fonts", "updated_by", "updated_at")}
+    assert client.put("/api/brand", headers=ADMIN, json={**body, "logo_variants": {"huge": "https://a.example/x.png"}}).status_code == 422
+    try:
+        ok = client.put("/api/brand", headers=ADMIN, json={**body, "logo_variants": {"dark": "https://cdn.example/dark.png"}})
+        assert ok.status_code == 200 and ok.json()["logo_variants"] == {"dark": "https://cdn.example/dark.png"}
+    finally:
+        client.put("/api/brand", headers=ADMIN, json={**body, "logo_variants": {}})

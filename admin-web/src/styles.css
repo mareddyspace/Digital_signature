@@ -793,3 +793,5 @@ th[aria-sort="ascending"] .th-arrow, th[aria-sort="descending"] .th-arrow { colo
 .gallery-card:hover:not(:disabled), .gallery-card:focus-visible { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .gallery-card .email-preview { flex: none; }
 .gallery-card b { font-size: 14px; }
+.icon-upload.on-dark { background: #1f2933; color: #fff; }
+.icon-upload.on-dark .sub { color: #c9d2dc; }

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import audit, signature, verification
 from ..auth import current_user
 from ..db import get_db
-from ..models import Employee, VerificationCode, utcnow
+from ..models import Employee, TemplateVersion, VerificationCode, utcnow
 
 router = APIRouter(prefix="/api/addin", tags=["add-in"])
 
@@ -21,6 +21,8 @@ class SignatureRequest(BaseModel):
     previous_code: str | None = None
     # "outlook" from the add-in, "simulator" from the admin web's preview page.
     client: Literal["outlook", "simulator"] = "outlook"
+    # A signature the person picked in the SignGuard panel (must be one of the admin's choices).
+    choice: int | None = None
 
 
 class SignatureResponse(BaseModel):
@@ -35,6 +37,8 @@ class SignatureResponse(BaseModel):
     campaign: str | None = None
     disclaimers: list[str] = []
     recipient_checks: list[dict] = []
+    choices: list[dict] = []
+    template_id: int | None = None
     # Which SignGuard build answered, so the Outlook panel can show it.
     build: str = ""
 
@@ -46,9 +50,13 @@ def get_signature(
     user: Employee = Depends(current_user),
 ):
     result = signature.build(
-        db, user, body.recipients, body.message_type, body.from_email, body.previous_code, source=body.client
+        db, user, body.recipients, body.message_type, body.from_email, body.previous_code, source=body.client,
+        choice=body.choice,
     )
-    out = {k: getattr(result, k) for k in SignatureResponse.model_fields if k != "build"}
+    out = {k: getattr(result, k) for k in SignatureResponse.model_fields if k not in ("build", "template_id")}
+    if result.template_version_id:
+        v = db.get(TemplateVersion, result.template_version_id)
+        out["template_id"] = v.template_id if v else None
     return SignatureResponse(**out, build=(os.environ.get("RENDER_GIT_COMMIT") or "local")[:7])
 
 

@@ -53,6 +53,8 @@ const NETWORKS: [string, string, keyof Brand | null, string, string][] = [
   ["website", "Website", "website", "www", "#5b6b7c"],
 ];
 const SOCIAL_SIZE: Record<string, number> = { small: -3, medium: -1, large: 1 };
+/** Logo versions a Brand kit can hold (match designer.LOGO_VARIANTS). */
+export const LOGO_VERSIONS: [string, string][] = [["stacked", "Stacked"], ["icon", "Icon only"], ["mono", "Mono"], ["light", "For light backgrounds"], ["dark", "For dark backgrounds"]];
 const rowId = () => `r${Date.now().toString(36)}${(seq++).toString(36)}`;
 const COLUMN: DesignColumn = { width: 0, align: "left", valign: "top" };
 const CONTACT = ["phone", "mobile", "email", "website"];
@@ -995,8 +997,12 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
   switch (block.type) {
     case "logo": {
       const w = num(p.width, brand?.logo_width ?? 120);
-      const src = typeof p.src === "string" && /^https?:\/\//i.test(p.src) ? p.src : brand?.logo_url;
-      return src ? row(<img src={src} width={w} alt={String(p.alt ?? brand?.company_name ?? "")} style={{ display: "block", maxWidth: w }} />, { paddingBottom: 8 })
+      const variant = typeof p.variant === "string" ? brand?.logo_variants?.[p.variant] : undefined;
+      const src = typeof p.src === "string" && /^https?:\/\//i.test(p.src) ? p.src : variant || brand?.logo_url;
+      // Never stretched: only the width is set. A file narrower than twice its shown width looks soft on
+      // high-resolution screens, so the canvas says so.
+      return src ? row(<img src={src} width={w} alt={String(p.alt ?? brand?.company_name ?? "")} style={{ display: "block", maxWidth: w, height: "auto" }}
+        onLoad={(e) => { const im = e.currentTarget; im.title = im.naturalWidth < w * 2 ? `This logo file is ${im.naturalWidth} px wide: upload one at least ${w * 2} px wide so it stays sharp on high-resolution screens.` : ""; im.classList.toggle("cv-soft", im.naturalWidth < w * 2); }} />, { paddingBottom: 8 })
         : <div className="cv-ph" style={{ width: w, height: Math.round(w * 0.35) }}>Logo: upload one in Properties</div>;
     }
     case "photo": {
@@ -1282,7 +1288,14 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           </span>
           <small>{ownLogo ? "This signature uses its own uploaded image." : brand?.logo_url ? "The Brand kit logo: changing it there updates every signature." : "No logo in the Brand kit yet. Upload one here, or in Brand kit for every signature."}{!canUpload ? " Only admins can upload images." : ""}</small>
         </div>
-        {n("width", "Width (px)", 40, 300, brand?.logo_width ?? 120)}{t("alt", "Alt text", "{{company}}")}{t("link", "Link", "{{website}}")}</>}
+        {!ownLogo && <Field label="Version">
+          <select value={String(p.variant ?? "")} disabled={disabled} onChange={(e) => onChange({ variant: e.target.value || undefined })}>
+            <option value="">Main logo</option>
+            {LOGO_VERSIONS.map(([v, l]) => <option key={v} value={v}>{l}{brand?.logo_variants?.[v] ? "" : " (not uploaded: main logo used)"}</option>)}
+          </select>
+        </Field>}
+        {n("width", "Width (px)", 16, 300, brand?.logo_width ?? 120)}{t("alt", "Alt text", "{{company}}")}{t("link", "Link", "{{website}}")}
+        {info("Only the width is set, so a logo keeps its shape and is never stretched. Upload logos at least twice as wide as they're shown, so they stay sharp.")}</>}
       {block.type === "photo" && <>
         <div className="pp-field"><span>{who}'s photo</span>
           <span className="row tight">

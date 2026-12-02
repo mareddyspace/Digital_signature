@@ -31,6 +31,10 @@ FIELDS = (
     # Icon images uploaded in the Brand kit, one per social network.
     "icon_linkedin", "icon_twitter", "icon_facebook", "icon_instagram", "icon_youtube", "icon_github",
     "icon_whatsapp", "icon_tiktok", "icon_website",
+    # Logo versions from the Brand kit.
+    "logo_stacked", "logo_icon", "logo_mono", "logo_light", "logo_dark",
+    # The person's initials (monogram designs).
+    "initials",
 )
 TEL_LINK = re.compile(r'href="tel:([^"]*)"', re.I)
 

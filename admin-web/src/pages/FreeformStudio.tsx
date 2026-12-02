@@ -187,10 +187,15 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
     setScope(next);
     setSelected(kids.map((k) => k.id));
   };
+  // What "align" lines elements up against: each other, the canvas (or the container being edited),
+  // or the element picked first.
+  const [alignTo, setAlignTo] = useState<"selection" | "canvas" | "first">("selection");
   const align = (how: "left" | "center" | "right" | "top" | "middle" | "bottom") => {
     if (!sel.length || readOnly) return;
-    // One element aligns to its container; several align to each other.
-    const box = sel.length === 1 ? { x: 0, y: 0, r: scopeW, b: Math.max(...scope.map((n) => n.y + n.h)) }
+    const first = scope.find((n) => n.id === selected[0]);
+    const to = sel.length === 1 ? "canvas" : alignTo;
+    const box = to === "canvas" ? { x: 0, y: 0, r: scopeW, b: Math.max(...scope.map((n) => n.y + n.h)) }
+      : to === "first" && first ? { x: first.x, y: first.y, r: first.x + first.w, b: first.y + first.h }
       : { x: Math.min(...sel.map((n) => n.x)), y: Math.min(...sel.map((n) => n.y)), r: Math.max(...sel.map((n) => n.x + n.w)), b: Math.max(...sel.map((n) => n.y + n.h)) };
     const p: Record<string, Partial<FreeNode>> = {};
     for (const n of sel) {
@@ -210,6 +215,103 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
     for (const n of sorted) { p[n.id] = { [axis]: Math.round(at) }; at += n[size] + gap; }
     patchNodes(p);
   };
+  // Place the selection one after another with an exact gap, in their current order.
+  const [gap, setGap] = useState(8);
+  const stack = (axis: "x" | "y") => {
+    if (sel.length < 2 || readOnly) return;
+    const size = axis === "x" ? "w" : "h";
+    const sorted = [...sel].sort((a, b) => a[axis] - b[axis]);
+    let at = sorted[0][axis];
+    const p: Record<string, Partial<FreeNode>> = {};
+    for (const n of sorted) { p[n.id] = { [axis]: Math.round(at) }; at += n[size] + gap; }
+    patchNodes(p);
+  };
+  // Tidy up: line up left edges that are nearly the same, then move anything that overlaps down to
+  // sit "gap" px below what it overlaps; backgrounds stretch to keep covering what they covered.
+  const tidy = () => {
+    if (readOnly) return;
+    const ids = sel.length > 1 ? new Set(sel.map((n) => n.id)) : new Set(scope.map((n) => n.id));
+    const isBack = (b: FreeNode) => (b.type === "shape" && b.props.shape !== "line") || BOXES.has(b.type);
+    const items = scope.filter((n) => ids.has(n.id) && !isBack(n) && !(n.type === "shape" && n.props.shape === "line"));
+    const backs = scope.filter((b) => isBack(b) && ids.has(b.id));
+    const within = (b: FreeNode, n: FreeNode) => n.x >= b.x - 1 && n.y >= b.y - 1 && n.x + n.w <= b.x + b.w + 1 && n.y + n.h <= b.y + b.h + 1;
+    const covers = new Map(backs.map((b) => [b.id, items.filter((n) => within(b, n)).map((n) => n.id)]));
+    const pad = new Map(backs.map((b) => { const kids = items.filter((n) => within(b, n)); return [b.id, kids.length ? b.y + b.h - Math.max(...kids.map((n) => n.y + n.h)) : 0]; }));
+    const next = new Map(items.map((n) => [n.id, { ...n }]));
+    // 1. Left edges within 6 px of each other become one edge.
+    const lefts = [...new Set(items.map((n) => n.x))].sort((a, b) => a - b);
+    const snap = new Map<number, number>();
+    for (const x of lefts) { const near = [...snap.values()].find((v) => Math.abs(v - x) <= 6); snap.set(x, near ?? x); }
+    for (const n of next.values()) n.x = snap.get(n.x) ?? n.x;
+    // 2. Top to bottom: nothing overlaps what's already placed.
+    const placed: FreeNode[] = [];
+    for (const n of [...next.values()].sort((a, b) => a.y - b.y || a.x - b.x)) {
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const q of placed) {
+          if (n.x < q.x + q.w && n.x + n.w > q.x && n.y < q.y + q.h && n.y + n.h > q.y) { n.y = q.y + q.h + gap; moved = true; }
+        }
+      }
+      placed.push(n);
+    }
+    const p: Record<string, Partial<FreeNode>> = {};
+    for (const n of next.values()) p[n.id] = { x: n.x, y: n.y };
+    for (const b of backs) {
+      const kids = (covers.get(b.id) ?? []).map((id) => next.get(id)!).filter(Boolean);
+      if (kids.length) p[b.id] = { h: Math.max(b.h, Math.max(...kids.map((n) => n.y + n.h)) + (pad.get(b.id) ?? 0) - b.y) };
+    }
+    patchNodes(p);
+  };
+  // Move the logo to a standard spot and shift everything else out of its way.
+  const placeLogo = (spot: LogoSpot) => {
+    if (!one || one.type !== "logo" || readOnly) return;
+    const logo = one, others = scope.filter((n) => n.id !== logo.id);
+    const top = others.length ? Math.min(...others.map((n) => n.y)) : 0;
+    const bottom = others.length ? Math.max(...others.map((n) => n.y + n.h)) : 0;
+    const left = others.length ? Math.min(...others.map((n) => n.x)) : 0;
+    const p: Record<string, Partial<FreeNode>> = {};
+    const shiftDown = (by: number) => others.forEach((n) => { p[n.id] = { y: n.y + by }; });
+    if (spot === "top-left" || spot === "top-centre") {
+      p[logo.id] = { x: spot === "top-left" ? left : Math.round((scopeW - logo.w) / 2), y: 0 };
+      shiftDown(Math.max(0, logo.h + gap * 2 - top));
+    } else if (spot === "footer") {
+      const rest = others.filter((n) => !["verification", "banner", "disclaimer"].includes(n.type));
+      const end = rest.length ? Math.max(...rest.map((n) => n.y + n.h)) : bottom;
+      p[logo.id] = { x: left, y: end + gap * 2 };
+      others.filter((n) => n.y >= end - 1 && !rest.includes(n)).forEach((n) => { p[n.id] = { y: n.y + logo.h + gap * 3 }; });
+    } else if (spot === "left" || spot === "right") {
+      // Beside the details: the logo takes a column, the details keep the rest of the width.
+      const details = others.filter((n) => !["verification", "banner", "disclaimer"].includes(n.type) && n.y < (bottom + top) / 2 + 80);
+      const dTop = details.length ? Math.min(...details.map((n) => n.y)) : 0, dBottom = details.length ? Math.max(...details.map((n) => n.y + n.h)) : logo.h;
+      const col = logo.w + gap * 3;
+      p[logo.id] = { x: spot === "left" ? 0 : scopeW - logo.w, y: Math.max(0, Math.round((dTop + dBottom - logo.h) / 2)) };
+      for (const n of details) {
+        const x = spot === "left" ? Math.max(n.x, col) : n.x;
+        p[n.id] = { x, w: Math.max(40, Math.min(n.w, (spot === "left" ? scopeW : scopeW - col) - x)) };
+      }
+    } else {
+      // In a panel: a soft tinted box with padding and rounded corners around the logo.
+      setProps(logo.id, { background: "#f4f7fb", pad: 10, radius: 8, border_width: 1, border_color: "#e1e6ec" });
+      return;
+    }
+    patchNodes(p);
+  };
+  // Elements that overlap by accident (not something on a background): outlined in red while editing.
+  const overlapping = useMemo(() => {
+    const isBack = (b: FreeNode) => (b.type === "shape" && b.props.shape !== "line") || BOXES.has(b.type);
+    const out = new Set<string>();
+    const items = scope.filter((n) => !(n.type === "shape" && n.props.shape === "line"));
+    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], b = items[j];
+      const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      if (ix <= 2 || iy <= 2) continue;
+      const inside = (o: FreeNode, n: FreeNode) => isBack(o) && n.x >= o.x - 1 && n.y >= o.y - 1 && n.x + n.w <= o.x + o.w + 1 && n.y + n.h <= o.y + o.h + 1;
+      if (inside(a, b) || inside(b, a)) continue;
+      out.add(a.id); out.add(b.id);
+    }
+    return out;
+  }, [scope]);
   const nudge = (dx: number, dy: number) => {
     if (!sel.length || readOnly) return;
     patchNodes(Object.fromEntries(sel.map((n) => [n.id, { x: Math.max(0, Math.min(n.x + dx, scopeW - n.w)), y: Math.max(0, n.y + dy) }])), "nudge");
@@ -388,7 +490,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
           <div ref={canvasRef} className={`ff-canvas ${showGrid ? "grid" : ""} ${outlines ? "outlines" : ""}`}
             style={{ width: s.width * zoom + 2, height: height * zoom, ["--grid" as string]: `${s.grid * zoom}px` }}>
             <div className="ff-sig" style={{ width: s.width, height, transform: `scale(${zoom})`, background: s.background || "#fff", fontFamily: s.font, fontSize: s.font_size, color: s.text_color }}>
-              <NodeList nodes={design.nodes} path={path} depth={0} s={fakeSettings} brand={brand} person={person} editing={editing} selected={selected}
+              <NodeList nodes={design.nodes} path={path} depth={0} s={fakeSettings} brand={brand} person={person} editing={editing} selected={selected} overlapping={overlapping}
                 onEnter={(id) => { if (!readOnly) { setPath([...path, id]); setSelected([]); } }}
                 onEdit={(id) => { if (!readOnly) { setSelected([id]); setEditing(id); } }}
                 onDoneEditing={() => setEditing(null)} onText={setProps} onMeasured={onMeasured} />
@@ -396,7 +498,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
             </div>
             {!readOnly && (
               <Moveable ref={moveableRef} target={targets} zoom={1 / zoom} origin={false}
-                draggable resizable rotatable={!!one && ROTATABLE.has(one.type)} keepRatio={!!one && (one.type === "photo" || one.props.shape === "circle")}
+                draggable resizable rotatable={!!one && ROTATABLE.has(one.type)} keepRatio={!!one && (["photo", "logo", "image", "qr"].includes(one.type) || one.props.shape === "circle")}
                 throttleDrag={0} throttleResize={0} throttleRotate={snap ? 15 : 0}
                 snappable={snap} snapGridWidth={snap ? s.grid : 0} snapGridHeight={snap ? s.grid : 0} isDisplaySnapDigit snapThreshold={5}
                 snapDirections={{ top: true, left: true, bottom: true, right: true, center: true, middle: true }}
@@ -434,7 +536,8 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
         ) : sel.length > 1 ? (
           <div className="pp">
             <div className="pp-head"><strong>{sel.length} elements</strong><button className="link-button" onClick={() => setSelected([])}>Done</button></div>
-            <AlignTools onAlign={align} onDistribute={distribute} count={sel.length} disabled={readOnly} />
+            <AlignTools onAlign={align} onDistribute={distribute} count={sel.length} disabled={readOnly}
+              alignTo={alignTo} setAlignTo={setAlignTo} gap={gap} setGap={setGap} onStack={stack} onTidy={tidy} />
             {!readOnly && <div className="pp-actions wrap">
               <button className="secondary small" onClick={group}>Group (Ctrl+G)</button>
               <button className="secondary small" onClick={duplicate}>Duplicate</button>
@@ -445,6 +548,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
           <div className="pp ff-pp">
             <Geometry node={one} disabled={readOnly} maxW={scopeW} onChange={(p, key) => patchNodes({ [one.id]: p }, key)} />
             <AlignTools onAlign={align} onDistribute={distribute} count={1} disabled={readOnly} />
+            {one.type === "logo" && !readOnly && <LogoPlacement onPlace={placeLogo} />}
             {one.type === "shape" || BOXES.has(one.type) ? (
               <BoxProps node={one} disabled={readOnly} onChange={(p, k) => setProps(one.id, p, k)}
                 onEnter={() => { setPath([...path, one.id]); setSelected([]); }} onUngroup={ungroup} />
@@ -467,7 +571,16 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
             )}
           </div>
         ) : (
-          <SignatureSettings s={s} disabled={readOnly} onChange={setSettings} />
+          <>
+            {!readOnly && <div className="pp" style={{ paddingBottom: 0 }}>
+              <div className="pp-field"><span>Layout</span>
+                <p className="ff-note">{overlapping.size ? `${overlapping.size} elements overlap (outlined in red).` : "Nothing overlaps."} Tidy up lines up nearly-equal left edges and puts {gap} px between anything that overlaps.</p>
+                <span className="row tight"><button className="secondary small" onClick={tidy}>Tidy up layout</button>
+                  <label className="ff-gap">Gap <input type="number" min={0} max={48} value={gap} onChange={(e) => setGap(Math.max(0, Math.min(48, Number(e.target.value) || 0)))} /> px</label></span>
+              </div>
+            </div>}
+            <SignatureSettings s={s} disabled={readOnly} onChange={setSettings} />
+          </>
         )}
       </aside>
     </div>
@@ -477,7 +590,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
 // ---------------------------------------------------------------- canvas nodes
 
 interface NodeListProps {
-  nodes: FreeNode[]; path: string[]; depth: number; s: Design["settings"]; brand: Brand | null; person?: Employee; editing: string | null; selected: string[];
+  nodes: FreeNode[]; path: string[]; depth: number; s: Design["settings"]; brand: Brand | null; person?: Employee; editing: string | null; selected: string[]; overlapping?: Set<string>;
   onEnter: (id: string) => void; onEdit: (id: string) => void; onDoneEditing: () => void;
   onText: (id: string, p: Record<string, unknown>, key: string) => void; onMeasured: (id: string, h: number) => void;
 }
@@ -504,7 +617,7 @@ function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; 
     return () => ro.disconnect();
   }, [n.id, texty, p.onMeasured]); // eslint-disable-line react-hooks/exhaustive-deps
   const style = { left: n.x, top: n.y, width: n.w, height: n.h, transform: n.rot ? `rotate(${n.rot}deg)` : undefined, zIndex: n.z };
-  const cls = `ff-node ${n.props.locked ? "locked" : ""} ${p.editing === n.id ? "ff-editing" : ""} ${inScope && p.selected.includes(n.id) ? "sel" : ""} t-${n.type}`;
+  const cls = `ff-node ${n.props.locked ? "locked" : ""} ${p.editing === n.id ? "ff-editing" : ""} ${inScope && p.selected.includes(n.id) ? "sel" : ""} ${inScope && p.overlapping?.has(n.id) ? "ff-overlap" : ""} t-${n.type}`;
   const tag = <span className="ff-tag">{label(n)}</span>;
   if (n.type === "container" || n.type === "group") {
     const pad = n.type === "container" ? num(n.props.padding, 0) : 0;
@@ -579,9 +692,20 @@ function Geometry({ node, disabled, maxW, onChange }: { node: FreeNode; disabled
   );
 }
 
-function AlignTools({ onAlign, onDistribute, count, disabled }: { onAlign: (h: "left" | "center" | "right" | "top" | "middle" | "bottom") => void; onDistribute: (a: "x" | "y") => void; count: number; disabled: boolean }) {
+function AlignTools({ onAlign, onDistribute, count, disabled, alignTo, setAlignTo, gap, setGap, onStack, onTidy }: {
+  onAlign: (h: "left" | "center" | "right" | "top" | "middle" | "bottom") => void; onDistribute: (a: "x" | "y") => void; count: number; disabled: boolean;
+  alignTo?: "selection" | "canvas" | "first"; setAlignTo?: (v: "selection" | "canvas" | "first") => void;
+  gap?: number; setGap?: (v: number) => void; onStack?: (a: "x" | "y") => void; onTidy?: () => void;
+}) {
   return (
-    <div className="pp-field"><span>{count > 1 ? "Align to each other" : "Align in its area"}</span>
+    <div className="pp-field"><span>{count > 1 ? "Align" : "Align on the canvas"}</span>
+      {count > 1 && setAlignTo && (
+        <div className="seg" style={{ marginBottom: 6 }} role="group" aria-label="Align to">
+          {([["selection", "To each other"], ["canvas", "To canvas"], ["first", "To first picked"]] as const).map(([v, l]) => (
+            <button key={v} type="button" className={alignTo === v ? "on" : ""} disabled={disabled} onClick={() => setAlignTo(v)}>{l}</button>
+          ))}
+        </div>
+      )}
       <div className="ff-align">
         {([["left", "⇤ Left"], ["center", "↔ Centre"], ["right", "⇥ Right"], ["top", "⤒ Top"], ["middle", "↕ Middle"], ["bottom", "⤓ Bottom"]] as const).map(([k, l]) => (
           <button key={k} className="secondary small" disabled={disabled} onClick={() => onAlign(k)}>{l}</button>
@@ -590,6 +714,28 @@ function AlignTools({ onAlign, onDistribute, count, disabled }: { onAlign: (h: "
           <button className="secondary small" disabled={disabled} onClick={() => onDistribute("x")}>Space evenly ↔</button>
           <button className="secondary small" disabled={disabled} onClick={() => onDistribute("y")}>Space evenly ↕</button>
         </>}
+      </div>
+      {count > 1 && onStack && setGap && (
+        <div className="ff-align" style={{ marginTop: 6 }}>
+          <label className="ff-gap">Gap <input type="number" min={0} max={48} value={gap} disabled={disabled} onChange={(e) => setGap(Math.max(0, Math.min(48, Number(e.target.value) || 0)))} /> px</label>
+          <button className="secondary small" disabled={disabled} onClick={() => onStack("y")} title="One under another, this many px apart">Stack ↕</button>
+          <button className="secondary small" disabled={disabled} onClick={() => onStack("x")} title="Side by side, this many px apart">Row ↔</button>
+          {onTidy && <button className="secondary small" disabled={disabled} onClick={onTidy}>Tidy up</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type LogoSpot = "top-left" | "top-centre" | "left" | "right" | "footer" | "panel";
+/** Professional places for the logo; the rest of the signature moves to make room. */
+function LogoPlacement({ onPlace }: { onPlace: (spot: LogoSpot) => void }) {
+  return (
+    <div className="pp-field"><span>Logo placement</span>
+      <div className="ff-align">
+        {([["top-left", "Top left"], ["top-centre", "Top centre"], ["left", "Beside details (left)"], ["right", "Beside details (right)"], ["footer", "Footer"], ["panel", "In a panel"]] as const).map(([k, l]) => (
+          <button key={k} type="button" className="secondary small" onClick={() => onPlace(k)}>{l}</button>
+        ))}
       </div>
     </div>
   );

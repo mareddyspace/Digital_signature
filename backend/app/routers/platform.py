@@ -76,6 +76,19 @@ class BrandIn(BaseModel):
     min_compliance_score: int = Field(default=70, ge=0, le=100)
     # Uploaded icon per social network, e.g. the network's official icon.
     icon_images: dict[str, str] = Field(default_factory=dict)
+    # Other versions of the logo.
+    logo_variants: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("logo_variants")
+    @classmethod
+    def _logos(cls, v: dict[str, str]) -> dict[str, str]:
+        out = {}
+        for k, url in v.items():
+            if k not in designer.LOGO_VARIANTS:
+                raise ValueError(f"Unknown logo version {k}")
+            if url:
+                out[k] = _check_url(url, f"{k} logo")
+        return out
 
     @field_validator("icon_images")
     @classmethod
@@ -124,12 +137,16 @@ def put_brand(body: BrandIn, db: Session = Depends(get_db), user: Employee = Dep
     b = extras.get_brand(db)
     data = body.model_dump()
     icons = data.pop("icon_images")
+    logos = data.pop("logo_variants")
     changed = {k: v for k, v in data.items() if getattr(b, k) != v}
     if icons != extras.icon_images(b):
         changed["icon_images"] = icons
+    if logos != extras.logo_variants(b):
+        changed["logo_variants"] = logos
     for k, v in data.items():
         setattr(b, k, v)
     b.icon_images = json.dumps(icons)
+    b.logo_variants = json.dumps(logos)
     b.updated_by, b.updated_at = user.email, utcnow()
     audit.record(db, user.email, "brand.updated", "brand", 1, changed=sorted(changed))
     db.commit()

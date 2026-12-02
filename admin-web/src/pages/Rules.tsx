@@ -67,12 +67,14 @@ export default function Rules({ me }: { me: Employee }) {
         <button role="tab" aria-selected={tab === "rules"} className={tab === "rules" ? "on" : ""} onClick={() => setTab("rules")}>Rules</button>
         <button role="tab" aria-selected={tab === "tester"} className={tab === "tester" ? "on" : ""} onClick={() => setTab("tester")}>Rules tester</button>
         <button role="tab" aria-selected={tab === "internal"} className={tab === "internal" ? "on" : ""} onClick={() => setTab("internal")}>Who counts as internal</button>
+        <button role="tab" aria-selected={tab === "choices"} className={tab === "choices" ? "on" : ""} onClick={() => setTab("choices")}>Choices in Outlook</button>
         <button role="tab" aria-selected={tab === "coverage"} className={tab === "coverage" ? "on" : ""} onClick={() => setTab("coverage")}>Coverage by department</button>
       </div>
       {tab === "rules" && <RuleList me={me} />}
       {tab === "tester" && <Tester me={me} />}
       {tab === "coverage" && <Coverage />}
       {tab === "internal" && <InternalDomains me={me} onSaved={domains.reload} />}
+      {tab === "choices" && <OutlookChoices me={me} />}
     </Page>
   );
 }
@@ -681,5 +683,48 @@ function InternalDomains({ me, onSaved }: { me: Employee; onSaved: () => void })
         <p className="sub">Try it in the <Link to="/rules?tab=tester">Rules tester</Link>: it shows why each recipient counts as internal or external.</p>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- choices in Outlook
+
+/** Signatures people may switch to in the SignGuard panel in Outlook. The rule's signature still goes in first. */
+function OutlookChoices({ me }: { me: Employee }) {
+  const templates = useLoad(() => api<TemplateRow[]>("/templates"));
+  const saved = useLoad(() => api<{ internal: number[]; external: number[] }>("/settings/outlook-choices"));
+  const [form, setForm] = useState<{ internal: number[]; external: number[] } | null>(null);
+  const [msg, setMsg] = useState<{ good: boolean; text: string } | null>(null);
+  useEffect(() => { if (saved.data && !form) setForm(saved.data); }, [saved.data, form]);
+  const live = (templates.data ?? []).filter((t) => t.live_version);
+  const canEdit = me.role === "admin";
+  if (!form) return <ErrorNote error={saved.error ?? templates.error} />;
+  const toggle = (k: "internal" | "external", id: number) =>
+    setForm({ ...form, [k]: form[k].includes(id) ? form[k].filter((x) => x !== id) : [...form[k], id] });
+  const save = async () => {
+    setMsg(null);
+    try { setForm(await api("/settings/outlook-choices", { method: "PUT", body: form })); setMsg({ good: true, text: "Saved. People see these in the SignGuard panel in Outlook from their next email." }); }
+    catch (e) { setMsg({ good: false, text: (e as Error).message }); }
+  };
+  const list = (k: "internal" | "external", title: string, hint: string) => (
+    <div className="card">
+      <h2>{title}</h2>
+      <p className="sub">{hint}</p>
+      {live.length === 0 ? <p className="sub">No live signatures yet.</p> : live.map((t) => (
+        <label key={t.id} className="check" style={{ display: "flex", gap: 8, padding: "4px 0" }}>
+          <input type="checkbox" checked={form[k].includes(t.id)} disabled={!canEdit} onChange={() => toggle(k, t.id)} /> {t.name}
+        </label>
+      ))}
+    </div>
+  );
+  return (
+    <>
+      <p className="hint" style={{ marginTop: 0 }}>Outlook puts in the signature your rules choose. People can switch to any signature ticked here from the SignGuard panel (Home ribbon → SignGuard), for that one email. Only live, approved signatures can be offered.</p>
+      <div className="two-wide">
+        {list("internal", "To colleagues (and yourself)", "Offered when every recipient is a colleague.")}
+        {list("external", "To people outside", "Offered when any recipient is outside the organisation.")}
+      </div>
+      {canEdit ? <div className="row" style={{ marginTop: 12 }}><button onClick={save}>Save</button></div> : <p className="sub">Only an admin can change this.</p>}
+      {msg && <div className={`note ${msg.good ? "good" : "bad"}`}>{msg.text}</div>}
+    </>
   );
 }

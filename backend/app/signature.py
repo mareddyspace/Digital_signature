@@ -39,6 +39,8 @@ class SignatureResult:
     template_version_id: int | None = None
     # One line per recipient: whether they count as a colleague and why.
     recipient_checks: list[dict] = field(default_factory=list)
+    # Other signatures the person may switch to for this email (from the admin's choices).
+    choices: list[dict] = field(default_factory=list)
 
 
 def person_values(e: Employee) -> dict[str, str]:
@@ -48,6 +50,8 @@ def person_values(e: Employee) -> dict[str, str]:
         "office": office, "office_location": e.office_location, "city": e.city, "country": e.country,
         "pronouns": e.pronouns, "credentials": e.credentials,
         "personal_linkedin": e.personal_linkedin, "booking_url": e.booking_url,
+        # For monogram designs: the first letters of the first two words of the name.
+        "initials": "".join(w[0] for w in (e.name or "").split()[:2] if w).upper(),
     }
 
 
@@ -56,6 +60,27 @@ def domain(email: str) -> str:
 
 
 RECIPIENT_SETTING = "recipients.rules"
+# Signatures people may switch to in Outlook, per kind of email: {"internal": [template ids], "external": [...]}.
+CHOICES_SETTING = "addin.choices"
+
+
+def choice_ids(db: Session) -> dict[str, list[int]]:
+    row = db.get(Setting, CHOICES_SETTING)
+    try:
+        data = json.loads(row.value) if row else {}
+    except ValueError:
+        data = {}
+    return {k: [int(i) for i in data.get(k, []) if str(i).isdigit()] for k in ("internal", "external")}
+
+
+def outlook_choices(db: Session, rtype: str) -> list[dict]:
+    """The live signatures someone may switch to for this kind of email."""
+    out = []
+    for tid in choice_ids(db).get(rtype, []):
+        t = db.get(Template, tid)
+        if t and t.live_version_id:
+            out.append({"id": t.id, "name": t.name})
+    return out
 DOMAIN_RE = re.compile(r"^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
@@ -223,6 +248,7 @@ def build(
     dry_run: bool = False,
     static: bool = False,
     source: str = "outlook",
+    choice: int | None = None,
 ) -> SignatureResult:
     """dry_run=True (policy tester, previews) never issues codes or writes audit events.
 
@@ -291,6 +317,15 @@ def build(
             reason="No signature policy matches this email", warnings=warnings, recipient_checks=checks,
         )
     policy, version = matched
+    # The person switched to another signature in Outlook: allowed only among the admin's choices
+    # for this kind of email, and only a live version whose seal is intact.
+    if choice and choice != version.template_id and choice in choice_ids(db).get(rtype, []):
+        chosen = db.get(Template, choice)
+        if chosen and chosen.live_version_id:
+            alt = db.get(TemplateVersion, chosen.live_version_id)
+            if alt and integrity.version_intact(db, alt) is not False:
+                version = alt
+                reason_bits.append(f"chosen in Outlook: {chosen.name}")
     template = db.get(Template, version.template_id)
 
     code_row = None
@@ -373,4 +408,5 @@ def build(
         campaign=campaign.name if campaign else None,
         disclaimers=[d.name for d in disclaimers],
         template_version_id=version.id,
+        choices=outlook_choices(db, rtype),
     )

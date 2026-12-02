@@ -192,9 +192,14 @@ def _leaf(n: dict, s: dict) -> str:
     align = p.get("text_align") if p.get("text_align") in ("center", "right") else ""
     if align:
         look += f"text-align:{align};"
-    body = _table(rows, inner, f"margin:0 auto;" if align == "center" else "") if rows else "&nbsp;"
     if align and rows:
-        body = f'<table cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td align="{align}">{body}</td></tr></table>'
+        # Centred or right-aligned: the content table shrinks to its content and the table itself is
+        # placed with align= (which Outlook honours); a full-width inner table would keep text at the left.
+        body = (f'<table cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td align="{align}" style="text-align:{align};">'
+                f'<table cellpadding="0" cellspacing="0" border="0" align="{align}" style="margin:0 {"auto" if align == "center" else "0 0 auto"};">'
+                f'{rows}</table></td></tr></table>')
+    else:
+        body = _table(rows, inner) if rows else "&nbsp;"
     box_h = max(1, h - 2 * margin)
     # The box keeps its drawn height, so what follows stays where it was drawn; longer content grows it.
     cell = f'<td{bg} valign="top" height="{box_h}" style="height:{box_h}px;{look}">{body}</td>'
@@ -420,6 +425,11 @@ def starter(kind: str, brand: dict | None = None) -> dict:
 # (primary = accent, secondary = text). Thin rules and accent bars rather than large colour areas,
 # which can fail in dark mode; one call to action at most; three to five icons.
 
+# The ten best (2 Dec, owner: "best 10 should be here"), drafted and checked against the live compiler.
+BEST = ("executive-prestige", "signature-bar", "executive-card", "logo-panel", "brand-header", "split-columns",
+        "centred-classic", "cta-showcase", "monogram-identity", "asymmetric-modern", "tech-identity",
+        "personal-profile", "campaign-signature", "footer-band", "photo-spotlight", "compact-pro")
+
 PREMIUM = {
     "executive-luxury": ("Executive Luxury", "Serif type, spaced capitals, a fine rule: quiet and senior"),
     "modern-corporate": ("Modern Corporate", "Logo beside a brand-colour bar, contact icons, clean grid"),
@@ -429,6 +439,22 @@ PREMIUM = {
     "sales-marketing": ("Sales & Marketing", "Round photo, booking button and a campaign banner"),
     "professional-profile": ("Professional Profile", "Centred: photo, name, contact and logo"),
     "brand-campaign": ("Brand Campaign", "Brand bar, then a tinted panel with a website call to action"),
+    "signature-bar": ("Signature Bar", "Brand-colour edge, strong name, spaced role line, logo and icons on the right"),
+    "logo-panel": ("Logo Panel", "Logo in a soft brand-tinted panel beside the details"),
+    "brand-header": ("Brand Header", "Company band across the top, details in two columns, logo on the right"),
+    "executive-card": ("Executive Card", "Outlined card, logo, fine divider and a brand-colour base line"),
+    "footer-band": ("Footer Band", "Details on white; logo, website and icons in a soft brand-tinted footer"),
+    "centred-classic": ("Centred Classic", "Logo on top, centred name, short rule, one line of contact and icons"),
+    "split-columns": ("Split Columns", "Who you are, how to reach you and the logo, divided by fine lines"),
+    "cta-showcase": ("CTA Showcase", "Logo and details with a button to the website"),
+    "photo-spotlight": ("Photo Spotlight", "Round photo first, logo signing off, brand rule above the icons"),
+    "compact-pro": ("Compact Pro", "Icon logo and two tidy lines: light but designed"),
+    "executive-prestige": ("Executive Prestige", "Serif name over a fine rule, one refined line of contact, logo signing off"),
+    "monogram-identity": ("Monogram Identity", "Initials in a brand-colour circle, details beside, logo on the right"),
+    "asymmetric-modern": ("Asymmetric Modern", "Large name on the left, an accent rule set in, contact stacked on the right"),
+    "tech-identity": ("Tech Identity", "Tinted top strip with logo and website, contact in two tidy columns"),
+    "personal-profile": ("Personal Profile", "Round photo first, a pill button to book a meeting"),
+    "campaign-signature": ("Campaign Signature", "Details, the campaign banner given pride of place, a link home"),
 }
 
 
@@ -528,6 +554,193 @@ def premium(kind: str, brand: dict | None = None) -> dict:
               networks=["linkedin", "youtube", "instagram", "facebook"], **centre),
             n("logo", "logo", 210, 236, 140, 54, **centre),
         ] + tail(304)
+    elif kind in BEST:
+        # Art-directed set (2 Dec, revised from the owner's review): one strong name, a spaced-capitals
+        # role line in the brand colour, contact icons, the logo given a deliberate place, 8 px rhythm.
+        who = "{{#job_title}}{{job_title}} \u00b7 {{/job_title}}{{company}}"
+        spaced = {"text_transform": "uppercase", "letter_spacing": 1}
+        mid = {"text_align": "center"}
+        hair = "#dfe5ec"
+
+        def social(x: int, y: int, w: int, **extra) -> dict:
+            return n("social", "social", x, y, w, 28, style="icons", colors="network", size="small", icon_shape="rounded",
+                     linkedin_from="person", networks=["linkedin", "youtube", "instagram", "facebook"], **extra)
+
+        def contact(i: str, x: int, y: int, w: int, fields: list[str], **extra) -> dict:
+            return n(i, "contact", x, y, w, 20 * len(fields), fields=fields, label_style="icons", color=ink, **extra)
+
+        def line(i: str, x: int, y: int, w: int, h: int, c: str = hair, t: int = 1) -> dict:
+            return n(i, "shape", x, y, w, h, shape="line", color=c, thickness=t)
+        if kind == "signature-bar":
+            nodes = [
+                n("bar", "shape", 0, 0, 4, 124, shape="rect", background=accent),
+                n("name", "name", 20, 0, 330, 28, size=21, color=ink),
+                n("role", "text", 20, 30, 330, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                line("rule", 20, 58, 40, 2, accent, 2),
+                contact("contact", 20, 68, 340, ["phone", "email", "website"]),
+                n("logo", "logo", 410, 8, 150, 50), social(410, 92, 150, text_align="right"),
+            ] + tail(144)
+        elif kind == "executive-card":
+            nodes = [
+                n("card", "shape", 0, 0, W, 140, shape="rect", background="#ffffff", border_width=1, border_color=hair, radius=10),
+                n("strip", "shape", 0, 136, W, 4, shape="rect", background=accent),
+                n("logo", "logo", 24, 44, 128, 46),
+                line("vline", 176, 24, 1, 88),
+                n("name", "name", 196, 20, 344, 28, size=20, color=ink),
+                n("role", "text", 196, 50, 344, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 196, 76, 210, ["phone", "email", "website"]),
+                social(416, 100, 124, text_align="right"),
+            ] + tail(156)
+        elif kind == "logo-panel":
+            # The panel hugs the logo (no empty box) and sits centred on the details.
+            nodes = [
+                n("panel", "shape", 0, 34, 164, 76, shape="rect", background=_tint(accent, 0.94), radius=8),
+                n("logo", "logo", 14, 47, 136, 50),
+                line("v", 182, 4, 1, 136),
+                n("name", "name", 200, 0, 360, 28, size=21, color=ink),
+                n("role", "text", 200, 30, 360, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 200, 58, 360, ["phone", "email", "website"]),
+                social(200, 120, 360),
+            ] + tail(160)
+        elif kind == "brand-header":
+            # A slim brand rule with the company and website, not a heavy bar.
+            nodes = [
+                line("top", 0, 0, W, 3, accent, 3),
+                n("co", "text", 0, 8, 300, 20, text="{{company}}", size=11, color=accent, bold=True, letter_spacing=2, text_transform="uppercase"),
+                n("site", "text", 320, 8, 240, 20, text="{{website_label}}", size=11, color="#5b6b7c", text_align="right"),
+                n("name", "name", 0, 40, 380, 28, size=22, color=ink),
+                n("role", "text", 0, 70, 380, 20, text="{{job_title}}", size=12, color="#5b6b7c"),
+                contact("c1", 0, 98, 260, ["phone", "mobile"]), contact("c2", 270, 98, 290, ["email", "website"]),
+                n("logo", "logo", 420, 40, 140, 48),
+                line("bottom", 0, 146, W, 1), social(0, 154, 300),
+            ] + tail(192)
+        elif kind == "split-columns":
+            # Three equal columns (176 px) divided by hairlines; every column centred on the same middle line.
+            nodes = [
+                line("top", 0, 0, W, 2, accent, 2),
+                n("name", "name", 0, 18, 176, 28, size=19, color=ink),
+                n("role", "text", 0, 48, 176, 36, text=who, size=10, color=accent, bold=True, **spaced),
+                social(0, 90, 176),
+                line("v1", 188, 18, 1, 96),
+                contact("contact", 200, 36, 176, ["phone", "email", "website"]),
+                line("v2", 388, 18, 1, 96),
+                n("logo", "logo", 404, 46, 156, 40, **mid),
+                line("bottom", 0, 132, W, 1),
+            ] + tail(146)
+        elif kind == "centred-classic":
+            # One connected column: logo, name, role, a short rule, contact and icons, 8 px apart.
+            nodes = [
+                n("logo", "logo", 215, 0, 130, 46),
+                n("name", "name", 0, 52, W, 28, size=21, color=ink, **mid),
+                n("role", "text", 0, 80, W, 20, text=who, size=11, color=accent, bold=True, **spaced, **mid),
+                line("rule", 260, 106, 40, 2, accent, 2),
+                n("contact", "contact", 0, 114, W, 22, fields=["phone", "email", "website"], label_style="icons", inline=True, color=ink, **mid),
+                social(0, 140, W, **mid),
+            ] + tail(180)
+        elif kind == "cta-showcase":
+            nodes = [
+                n("logo", "logo", 0, 30, 140, 50),
+                line("v", 160, 0, 2, 132, accent, 2),
+                n("name", "name", 180, 0, 380, 28, size=21, color=ink),
+                n("role", "text", 180, 30, 380, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 180, 56, 380, ["phone", "email"]),
+                n("cta", "button", 180, 98, 200, 34, label="Visit {{website_label}}", link_to="website", style="outline", arrow=True),
+                social(400, 102, 160, text_align="right"),
+            ] + tail(152)
+        elif kind == "executive-prestige":
+            # Serif, quiet and senior: name over a hairline, contact as one refined line, logo signing off.
+            serif = {"font_family": "Georgia"}
+            nodes = [
+                n("name", "name", 0, 0, 400, 32, size=24, color=ink, bold=False, **serif),
+                n("role", "text", 0, 34, 400, 20, text=who, size=10, color=accent, letter_spacing=3, text_transform="uppercase"),
+                line("rule", 0, 62, W, 1, ink, 1),
+                n("contact", "contact", 0, 72, 400, 22, fields=["phone", "email", "website"], inline=True, show_labels=False, color="#4a5868", **serif),
+                n("address", "address", 0, 96, 400, 20, color="#6b7785"),
+                n("logo", "logo", 440, 0, 120, 44),
+                social(440, 88, 120, text_align="right"),
+            ] + tail(132)
+        elif kind == "monogram-identity":
+            # The person's initials in a brand-colour circle, then the details; the logo signs off.
+            nodes = [
+                n("mono", "shape", 0, 6, 72, 72, shape="circle", background=accent),
+                n("initials", "text", 0, 28, 72, 30, text="{{initials}}", size=24, bold=True, color="#ffffff", **mid),
+                n("name", "name", 92, 0, 300, 28, size=21, color=ink),
+                n("role", "text", 92, 30, 300, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 92, 56, 300, ["phone", "email", "website"]),
+                n("logo", "logo", 430, 10, 130, 46), social(430, 90, 130, text_align="right"),
+            ] + tail(128)
+        elif kind == "asymmetric-modern":
+            # Off-centre: a large name on the left, an accent rule set in, contact stacked on the right.
+            nodes = [
+                n("name", "name", 0, 0, 300, 34, size=26, color=ink),
+                n("role", "text", 0, 36, 300, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                n("logo", "logo", 0, 72, 120, 42),
+                line("v", 318, 0, 3, 120, accent, 3),
+                contact("contact", 336, 4, 224, ["phone", "mobile", "email", "website"]),
+                social(336, 92, 224),
+            ] + tail(136)
+        elif kind == "tech-identity":
+            # Clean product look: Verdana, a tinted top strip with the logo, contact in two tidy columns.
+            tech = {"font_family": "Verdana"}
+            nodes = [
+                n("strip", "shape", 0, 0, W, 56, shape="rect", background=_tint(accent, 0.94), radius=6),
+                n("logo", "logo", 14, 8, 120, 40),
+                n("site", "text", 300, 18, 246, 20, text="{{website_label}}", size=11, color=accent, bold=True, text_align="right", **tech),
+                n("name", "name", 0, 70, 360, 28, size=19, color=ink, **tech),
+                n("role", "text", 0, 98, 360, 20, text=who, size=10, color=accent, bold=True, **spaced, **tech),
+                contact("c1", 0, 126, 270, ["phone", "email"]), contact("c2", 280, 126, 280, ["website", "office"]),
+                social(0, 172, 300),
+            ] + tail(212)
+        elif kind == "personal-profile":
+            # The person first: round photo, name, role, a pill button to book time, icons.
+            nodes = [
+                n("photo", "photo", 0, 0, 100, 100, size=100),
+                n("name", "name", 120, 4, 300, 28, size=21, color=ink),
+                n("role", "text", 120, 34, 300, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 120, 60, 300, ["phone", "email"]),
+                n("book", "button", 120, 104, 170, 34, label="Book a meeting", link_to="booking", style="pill"),
+                n("logo", "logo", 440, 4, 120, 42), social(440, 108, 120, text_align="right"),
+            ] + tail(154)
+        elif kind == "campaign-signature":
+            # Details, then the campaign banner given pride of place, then a link home.
+            nodes = [
+                n("logo", "logo", 0, 0, 120, 42),
+                n("name", "name", 140, 0, 420, 26, size=19, color=ink),
+                n("role", "text", 140, 28, 420, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                n("contact", "contact", 140, 54, 420, 22, fields=["phone", "email", "website"], label_style="icons", inline=True, color=ink),
+                n("banner", "banner", 0, 92, W, 70),
+                n("cta", "button", 0, 172, 200, 34, label="Explore {{website_label}}", link_to="website", style="pill", arrow=True),
+                social(400, 176, 160, text_align="right"),
+                n("verify", "verification", 0, 220, W, 26), n("legal", "disclaimer", 0, 252, W, 44),
+            ]
+        elif kind == "footer-band":
+            nodes = [
+                n("name", "name", 0, 0, 360, 28, size=21, color=ink),
+                n("role", "text", 0, 30, 360, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("c1", 0, 58, 270, ["phone", "email"]), contact("c2", 280, 58, 280, ["website", "office"]),
+                n("band", "shape", 0, 108, W, 60, shape="rect", background=_tint(accent, 0.93), radius=8),
+                n("logo", "logo", 16, 118, 116, 40),
+                n("site", "text", 150, 126, 200, 22, text="{{website_label}}", size=13, color=accent, bold=True),
+                social(388, 124, 156, text_align="right"),
+            ] + tail(184)
+        elif kind == "photo-spotlight":
+            nodes = [
+                n("photo", "photo", 0, 4, 92, 92, size=92),
+                n("name", "name", 112, 0, 448, 28, size=21, color=ink),
+                n("role", "text", 112, 30, 448, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 112, 58, 290, ["phone", "email", "website"]),
+                n("logo", "logo", 440, 62, 120, 40),
+                line("rule", 0, 128, W, 2, accent, 2),
+                social(0, 138, 300),
+            ] + tail(176)
+        else:  # compact-pro
+            nodes = [
+                n("logo", "logo", 0, 4, 44, 44, variant="icon"),
+                n("name", "name", 58, 0, 330, 24, size=16, color=ink),
+                n("role", "text", 58, 24, 330, 18, text=who, size=10, color=accent, bold=True, **spaced),
+                n("contact", "contact", 58, 46, 502, 20, fields=["phone", "email", "website"], label_style="icons", inline=True, color=ink),
+                social(420, 2, 140, text_align="right"),
+            ] + tail(82)
     else:  # brand-campaign
         nodes = [
             n("bar", "shape", 0, 0, W, 4, shape="rect", background=accent),

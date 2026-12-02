@@ -1,4 +1,4 @@
-/* global Office, sgPost, sgRequest, sgInsert */
+/* global Office, sgPost, sgRequest, sgInsert, sgSessionSet */
 
 function show(id, text) {
   document.getElementById(id).textContent = text || "–";
@@ -25,6 +25,26 @@ function refresh() {
         why.appendChild(li);
       });
       document.getElementById("build").textContent = sig.build ? "SignGuard build " + sig.build : "";
+      // Signatures this person may switch to for this email (set by an admin). Text only: names are data.
+      var ch = document.getElementById("choices");
+      ch.innerHTML = "";
+      if (sig.choices && sig.choices.length > 1) {
+        var label = document.createElement("div");
+        label.className = "label";
+        label.textContent = "Use a different signature";
+        ch.appendChild(label);
+        sig.choices.forEach(function (c) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = c.name + (c.id === sig.template_id ? " (in use)" : "");
+          b.disabled = c.id === sig.template_id;
+          b.style.cssText = "display:block;width:100%;margin:4px 0;text-align:left";
+          b.addEventListener("click", function () {
+            sgSessionSet(item, "sgChoice", String(c.id)).then(refresh);
+          });
+          ch.appendChild(b);
+        });
+      }
       show("code", sig.verification_code || "Not needed for colleagues");
       var w = document.getElementById("warnings");
       w.innerHTML = "";

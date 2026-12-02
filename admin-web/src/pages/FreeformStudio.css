@@ -57,3 +57,7 @@
   pointer-events: none; z-index: 50;
 }
 .ff-canvas.outlines .ff-node.sel > .ff-tag { display: block; }
+.ff-gap { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.ff-gap input { width: 52px; height: 28px; }
+/* Accidental overlaps, while editing only */
+.ff-canvas .ff-node.ff-overlap { outline: 2px dashed #d92d20 !important; outline-offset: 1px; }

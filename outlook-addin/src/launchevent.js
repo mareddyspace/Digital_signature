@@ -191,7 +191,7 @@ function sgClearNotice(item) {
 
 /** Everything the API needs about the open message. */
 function sgRequest(item) {
-  return Promise.all([sgRecipients(item), sgFromAddress(item), sgSessionGet(item, "sgCode"), sgComposeType(item)])
+  return Promise.all([sgRecipients(item), sgFromAddress(item), sgSessionGet(item, "sgCode"), sgComposeType(item), sgSessionGet(item, "sgChoice")])
     .then(function (parts) {
       return {
         recipients: parts[0],
@@ -199,6 +199,8 @@ function sgRequest(item) {
         previous_code: parts[2] || null,
         message_type: parts[3],
         client: "outlook",
+        // A signature picked in the SignGuard panel for this email (SignGuard checks it's allowed).
+        choice: parts[4] ? Number(parts[4]) : null,
       };
     });
 }

@@ -360,3 +360,27 @@ def test_email_to_yourself_gets_the_full_signature_by_default(client):
         assert client.put("/api/settings/recipients", headers=ADMIN, json={"self_as": "nobody"}).status_code == 422
     finally:
         client.put("/api/settings/recipients", headers=ADMIN, json={})
+
+
+def test_people_can_switch_to_an_allowed_signature_in_outlook(client):
+    templates = {t["name"]: t for t in client.get("/api/templates", headers=ADMIN).json()}
+    full, short = templates["Full external"]["id"], templates["Short internal"]["id"]
+    def send(**extra):
+        r = client.post("/api/addin/signature", headers=SARA, json={"recipients": ["meera.iyer@contoso.com"], **extra})
+        assert r.status_code == 200, r.text
+        return r.json()
+    assert send()["template_name"] == "Short internal" and send()["choices"] == []
+    assert send(choice=full)["template_name"] == "Short internal"  # not offered: ignored
+    assert client.put("/api/settings/outlook-choices", headers=SARA, json={"internal": [full]}).status_code == 403
+    assert client.put("/api/settings/outlook-choices", headers=ADMIN, json={"internal": [999999]}).status_code == 422
+    try:
+        assert client.put("/api/settings/outlook-choices", headers=ADMIN, json={"internal": [short, full]}).status_code == 200
+        r = send()
+        assert [c["name"] for c in r["choices"]] == ["Short internal", "Full external"] and r["template_id"] == short
+        picked = send(choice=full)
+        assert picked["template_name"] == "Full external" and "chosen in Outlook" in picked["reason"]
+        # Choices for colleagues don't apply to email going outside.
+        out = client.post("/api/addin/signature", headers=SARA, json={"recipients": ["x@fabrikam.example"], "choice": short}).json()
+        assert out["template_name"] == "Full external" and out["choices"] == []
+    finally:
+        client.put("/api/settings/outlook-choices", headers=ADMIN, json={})

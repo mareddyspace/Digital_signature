@@ -215,3 +215,5 @@ body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-selec
 /* While a rows-and-columns signature is measured to open in the canvas, it isn't shown. */
 .se-opening .se-canvas, .se-opening .cv-wrap { opacity: 0; }
 .cv-wrap.measuring .cv-tag, .cv-wrap.measuring .cv-when { display: none !important; }
+/* A logo file too small for its shown size: soft on high-resolution screens */
+.cv-soft { outline: 2px dashed #f79009; outline-offset: 2px; }

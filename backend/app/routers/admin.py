@@ -580,6 +580,34 @@ def _recipients_out(db: Session) -> dict:
     }
 
 
+class ChoicesIn(BaseModel):
+    internal: list[int] = Field(default_factory=list, max_length=10)
+    external: list[int] = Field(default_factory=list, max_length=10)
+
+
+@router.get("/settings/outlook-choices")
+def get_outlook_choices(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """Signatures people may switch to in the SignGuard panel in Outlook, per kind of email."""
+    return signature.choice_ids(db)
+
+
+@router.put("/settings/outlook-choices")
+def put_outlook_choices(body: ChoicesIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    for tid in {*body.internal, *body.external}:
+        t = db.get(Template, tid)
+        if t is None:
+            raise HTTPException(422, f"There is no signature {tid}")
+        if not t.live_version_id:
+            raise HTTPException(422, f"\"{t.name}\" isn't live yet: approve it before offering it in Outlook")
+    value = {"internal": list(dict.fromkeys(body.internal)), "external": list(dict.fromkeys(body.external))}
+    row = db.get(Setting, signature.CHOICES_SETTING) or Setting(key=signature.CHOICES_SETTING)
+    row.value, row.updated_by, row.updated_at = json.dumps(value), user.email, utcnow()
+    db.add(row)
+    audit.record(db, user.email, "settings.outlook_choices", "setting", signature.CHOICES_SETTING, **value)
+    db.commit()
+    return value
+
+
 @router.get("/settings/recipients")
 def get_recipient_rules(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
     """Organisation domains and where each comes from; email only to colleagues gets the internal signature."""

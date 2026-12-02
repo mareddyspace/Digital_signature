@@ -200,6 +200,8 @@ class BrandKit(Base):
     # Icon images uploaded for social networks (JSON {"linkedin": "https://..."}); used instead of
     # SignGuard's own icons, e.g. each network's official icon from its brand page.
     icon_images: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    # Other versions of the logo (JSON {"stacked": "https://...", "icon": ..., "mono": ..., "light": ..., "dark": ...}).
+    logo_variants: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     max_width: Mapped[int] = mapped_column(Integer, default=600)
     require_logo: Mapped[bool] = mapped_column(Boolean, default=False)
     # When on, a template version below min_compliance_score can't be submitted.

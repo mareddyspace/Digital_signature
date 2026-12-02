@@ -69,6 +69,7 @@ SOCIAL_COLORS = {"linkedin": "#0a66c2", "twitter": "#000000", "facebook": "#1877
 SOCIAL_STYLES = ("buttons", "circles", "text", "icons")
 ICON_PX = {"small": 20, "medium": 24, "large": 30}
 ICON_SHAPES = ("circle", "rounded", "square")
+LOGO_VARIANTS = ("stacked", "icon", "mono", "light", "dark")
 SOCIAL_SIZES = {"small": -3, "medium": -1, "large": 1}
 CONTACT_FIELDS = {
     "phone": ("T", "{{phone}}", "tel:{{phone}}"),
@@ -238,6 +239,19 @@ def render_block(b: dict, s: dict) -> str:
     accent = color(p.get("color"), s["accent"])
     s_accent = color(s.get("accent"), "#2878d0")  # the signature's brand colour, whatever this element's own colour
     muted = s["muted"]
+    if t == "logo" and not p.get("src") and p.get("variant") in LOGO_VARIANTS:
+        # A version of the logo from the Brand kit, or the main logo when that version isn't uploaded.
+        v = p["variant"]
+        width = number(p.get("width"), 120, 16, 300)
+        alt = esc(p.get("alt") or "{{company}}")
+        link = safe_url(p.get("link") or "{{website}}")
+
+        def logo_img(src: str) -> str:
+            img = (f'<img src="{src}" width="{width}" alt="{alt}" '
+                   f'style="display:block;border:0;width:{width}px;max-width:{width}px;height:auto;">')
+            return _cell(f'<a href="{link}" style="text-decoration:none;">{img}</a>' if link else img, pad="0 0 8px")
+        return (f"{{{{#logo_{v}}}}}{logo_img('{{logo_' + v + '}}')}{{{{/logo_{v}}}}}"
+                f"{{{{^logo_{v}}}}}{{{{#logo_url}}}}{logo_img('{{logo_url}}')}{{{{/logo_url}}}}{{{{/logo_{v}}}}}")
     if t == "logo":
         src = safe_url(p.get("src") or "{{logo_url}}")
         width = number(p.get("width"), 120, 40, 300)
@@ -436,9 +450,19 @@ def render_block(b: dict, s: dict) -> str:
         if not url:
             return ""
         bg = color(p.get("color"), accent)
+        if p.get("arrow"):
+            label += "&nbsp;&rarr;"
+        # Filled, outlined or pill-shaped (round ends; square in older Outlook for Windows).
+        look = p.get("style") if p.get("style") in ("outline", "pill") else "filled"
+        if look == "outline":
+            paint = f"background:#ffffff;color:{bg};border:1.5px solid {bg};border-radius:4px;"
+        elif look == "pill":
+            paint = f"background:{bg};color:#ffffff;border:1.5px solid {bg};border-radius:18px;"
+        else:
+            paint = f"background:{bg};color:#ffffff;border:1.5px solid {bg};border-radius:4px;"
         cell = _cell(
-            f'<a href="{url}" style="display:inline-block;padding:7px 14px;background:{bg};color:#ffffff;'
-            f'border-radius:4px;font-size:{fs - 1}px;font-weight:bold;text-decoration:none;">{label}</a>',
+            f'<a href="{url}" style="display:inline-block;padding:7px 16px;{paint}'
+            f'font-size:{fs - 1}px;font-weight:bold;letter-spacing:0.3px;text-decoration:none;">{label}</a>',
             "", "8px 0 2px",
         )
         if to_site:

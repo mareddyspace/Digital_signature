@@ -29,16 +29,24 @@ def get_brand(db: Session) -> BrandKit:
     return brand
 
 
-def icon_images(brand: BrandKit) -> dict[str, str]:
+def _json_links(raw: str | None) -> dict[str, str]:
     try:
-        data = json.loads(brand.icon_images or "{}")
+        data = json.loads(raw or "{}")
     except ValueError:
         return {}
     return {k: v for k, v in data.items() if isinstance(v, str) and v} if isinstance(data, dict) else {}
 
 
+def icon_images(brand: BrandKit) -> dict[str, str]:
+    return _json_links(brand.icon_images)
+
+
+def logo_variants(brand: BrandKit) -> dict[str, str]:
+    return _json_links(brand.logo_variants)
+
+
 def brand_dict(brand: BrandKit) -> dict:
-    return ({f: getattr(brand, f) for f in BRAND_FIELDS} | {"icon_images": icon_images(brand)}
+    return ({f: getattr(brand, f) for f in BRAND_FIELDS} | {"icon_images": icon_images(brand), "logo_variants": logo_variants(brand)}
             | {"updated_by": brand.updated_by, "updated_at": brand.updated_at})
 
 
@@ -59,6 +67,8 @@ def brand_values(brand: BrandKit) -> dict[str, str]:
         "company": brand.company_name or settings.company_name,
         # Uploaded icon images, as {{icon_linkedin}} and so on.
         **{f"icon_{n}": url for n, url in icon_images(brand).items()},
+        # Logo versions, as {{logo_stacked}}, {{logo_icon}} and so on.
+        **{f"logo_{v}": url for v, url in logo_variants(brand).items()},
     }
 
 
