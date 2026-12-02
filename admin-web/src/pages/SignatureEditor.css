@@ -186,3 +186,29 @@ body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-selec
 .cv-pic .cv-resize { right: -6px; bottom: 0; }
 .se-save { font-size: 12px; white-space: nowrap; }
 .se-save.bad { color: var(--bad, #b42318); }
+.why-list { list-style: none; margin: 0; padding: 0; } .why-list li { margin: 2px 0; }
+
+/* Outline view (Guides on): a frame round the signature, every row, column and element, like a
+   layout view. Outlines and shadows only, so nothing moves; none of it reaches the email. (2 Dec 2026) */
+.cv-wrap:not(.no-guides) .cv-sig {
+  outline: 1px solid #9b97d6; outline-offset: 8px;
+  background-color: #fff;
+  background-image: conic-gradient(#f7f7f7 25%, transparent 0 50%, #f7f7f7 0 75%, transparent 0);
+  background-size: 120px 120px;
+}
+.cv-wrap:not(.no-guides) .cv-row { border: 1px solid #cbc58f; }
+.cv-wrap:not(.no-guides) .cv-row:hover { border-color: #b3ac6c; }
+.cv-wrap:not(.no-guides) .cv-row.sel { border-color: #5b6fd0; box-shadow: 0 0 0 1px #5b6fd0; }
+.cv-wrap:not(.no-guides) .cv-cell { box-shadow: inset 0 0 0 1px #a6d5a6; padding-top: 4px; padding-bottom: 4px; }
+.cv-wrap:not(.no-guides) .cv-cell + .cv-cell { border-left-color: transparent; }
+.cv-wrap:not(.no-guides) .cv-el { border: 1px solid #b6b2e2; background: rgba(255, 255, 255, 0.55); }
+.cv-wrap:not(.no-guides) .cv-el.rule { border: 1px dashed #d8c08f; }
+.cv-wrap:not(.no-guides) .cv-el:hover { border-color: #7d8fdc; }
+.cv-wrap:not(.no-guides) .cv-el.sel { border-color: #5b6fd0; box-shadow: 0 0 0 1px #5b6fd0; }
+/* The selected element's name: a pill under it, centred. */
+.cv-wrap:not(.no-guides) .cv-tag {
+  left: 50%; top: calc(100% + 4px); transform: translateX(-50%); height: 18px; padding: 0 10px;
+  border-radius: 9px; background: #5b6fd0; text-transform: uppercase; letter-spacing: 0.3px; z-index: 5;
+}
+.cv-wrap:not(.no-guides) .cv-el:hover > .cv-tag { background: #8a9ae0; }
+.cv-wrap:not(.no-guides) .cv-el.sel > .cv-tag { background: #5b6fd0; }

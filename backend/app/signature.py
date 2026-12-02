@@ -1,4 +1,7 @@
 """Choose and build the signature for one email being written."""
+import json
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -11,6 +14,7 @@ from .models import (
     Delegation,
     Employee,
     SignatureEvent,
+    Setting,
     SignaturePolicy,
     Template,
     TemplateVersion,
@@ -33,30 +37,95 @@ class SignatureResult:
     campaign: str | None = None
     disclaimers: list[str] = field(default_factory=list)
     template_version_id: int | None = None
+    # One line per recipient: whether they count as a colleague and why.
+    recipient_checks: list[dict] = field(default_factory=list)
 
 
 def domain(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower() if "@" in email else ""
 
 
+RECIPIENT_SETTING = "recipients.rules"
+DOMAIN_RE = re.compile(r"^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+@dataclass
+class RecipientRules:
+    """Who counts as a colleague. Built from the directory plus the admin's choices in SignGuard."""
+
+    domains: dict[str, str]          # organisation domain -> where it came from
+    addresses: set[str]              # every colleague's main address and aliases
+    subdomains: bool = False
+    excluded: set[str] = field(default_factory=set)
+
+    def check(self, address: str) -> tuple[bool, str]:
+        a = address.strip().lower()
+        d = domain(a)
+        if not d:
+            return False, "not an email address"
+        if a in self.addresses:
+            return True, "a colleague's address"
+        if d in self.excluded:
+            return False, f"{d} is set to count as outside the organisation"
+        if d in self.domains:
+            return True, f"{d} is an organisation domain ({self.domains[d]})"
+        if self.subdomains:
+            for root in self.domains:
+                if d.endswith("." + root):
+                    return True, f"{d} is a subdomain of {root}"
+        return False, f"{d} is not an organisation domain"
+
+
+def recipient_settings(db: Session) -> dict:
+    row = db.get(Setting, RECIPIENT_SETTING)
+    try:
+        data = json.loads(row.value) if row else {}
+    except ValueError:
+        data = {}
+    return {"extra": list(data.get("extra", [])), "excluded": list(data.get("excluded", [])),
+            "subdomains": bool(data.get("subdomains", False))}
+
+
+def recipient_rules(db: Session) -> RecipientRules:
+    """INTERNAL_DOMAINS (only when actually set, or with the sample directory), every domain of the
+    directory's addresses and aliases, and domains an admin added. Guests are never synced, so their
+    domains never count."""
+    chosen = recipient_settings(db)
+    domains: dict[str, str] = {}
+    addresses: set[str] = set()
+    for email, aliases in db.execute(select(Employee.email, Employee.aliases).where(Employee.active)):
+        addresses.add(email.lower())
+        domains.setdefault(domain(email), "from the directory")
+        for a in (aliases or "").split():
+            addresses.add(a)
+            domains.setdefault(domain(a), "from people's other addresses")
+    if os.environ.get("INTERNAL_DOMAINS") or settings.directory_source == "sample":
+        for d in settings.internal_domains:
+            domains.setdefault(d.lower(), "server setting INTERNAL_DOMAINS")
+    for d in chosen["extra"]:
+        domains.setdefault(d, "added in SignGuard")
+    excluded = set(chosen["excluded"])
+    domains.pop("", None)
+    for d in excluded:
+        domains.pop(d, None)
+    return RecipientRules(domains=domains, addresses=addresses, subdomains=chosen["subdomains"], excluded=excluded)
+
+
 def internal_domains(db: Session) -> list[str]:
-    """Domains whose people count as colleagues: INTERNAL_DOMAINS plus every domain in the directory.
-
-    The directory part means a new tenant works without setting INTERNAL_DOMAINS (whose default is
-    the sample contoso.com); guests are never synced, so their domains are never included.
-    """
-    found = {domain(e) for e in db.scalars(select(Employee.email).where(Employee.active))}
-    return sorted({d for d in [*settings.internal_domains, *found] if d})
+    """Organisation domains (see recipient_rules)."""
+    return sorted(recipient_rules(db).domains)
 
 
-def recipient_type(recipients: list[str], internal: list[str] | set[str] | None = None) -> str:
-    """'internal' only when every recipient is in an internal domain.
+def recipient_type(recipients: list[str], internal: "RecipientRules | list[str] | set[str] | None" = None) -> str:
+    """'internal' only when every recipient is a colleague.
 
     With no recipients yet we assume external, so a customer never gets the short signature.
     """
     real = [r for r in recipients if r.strip()]
     if not real:
         return "external"
+    if isinstance(internal, RecipientRules):
+        return "internal" if all(internal.check(r)[0] for r in real) else "external"
     domains = set(settings.internal_domains if internal is None else internal)
     return "internal" if all(domain(r) in domains for r in real) else "external"
 
@@ -149,7 +218,9 @@ def build(
     if static:
         dry_run = True
     message_type = "reply" if message_type in ("reply", "forward") else "new"
-    rtype = recipient_type(recipients, internal_domains(db))
+    rules = recipient_rules(db)
+    rtype = recipient_type(recipients, rules)
+    checks = [{"email": r.strip(), "internal": ok, "why": why} for r in recipients[:50] if r.strip() for ok, why in [rules.check(r)]]
     warnings: list[str] = []
     owner: Employee | None = None
     delegation: Delegation | None = None
@@ -192,7 +263,7 @@ def build(
             db.commit()
         return SignatureResult(
             html="", template_name=None, policy_name=None, recipient_type=rtype,
-            reason="No signature policy matches this email", warnings=warnings,
+            reason="No signature policy matches this email", warnings=warnings, recipient_checks=checks,
         )
     policy, version = matched
     template = db.get(Template, version.template_id)
@@ -267,6 +338,7 @@ def build(
         template_name=template.name if template else None,
         policy_name=policy.name,
         recipient_type=rtype,
+        recipient_checks=checks,
         reason="; ".join(reason_bits),
         verification_code=code_row.code if code_row else None,
         on_behalf_of=owner.name if delegation and owner else None,

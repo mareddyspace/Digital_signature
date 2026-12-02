@@ -228,6 +228,11 @@ function sgInsert(item, sig) {
   return Promise.all(steps);
 }
 
+/** Who the signature was made for: recipients and sender, in a stable order. */
+function sgKey(body) {
+  return (body.from_email || "").toLowerCase() + "|" + body.recipients.map(function (r) { return r.toLowerCase(); }).sort().join(",");
+}
+
 /** Ask SignGuard for the right signature and put it in the email. */
 function sgApplySignature(event) {
   var item = Office.context.mailbox.item;
@@ -236,9 +241,10 @@ function sgApplySignature(event) {
     .then(function (body) {
       return sgPost("/addin/signature", body, false, 4, function () {
         sgNotify(item, "SignGuard is starting up; your signature will be added in a moment.", false);
+      }).then(function (sig) {
+        return sgInsert(item, sig).then(function () { return sgSessionSet(item, "sgFor", sgKey(body)); });
       });
     })
-    .then(function (sig) { return sgInsert(item, sig); })
     .catch(function (err) {
       console.error("SignGuard: could not set the signature", err);
       return sgNotify(item, "SignGuard couldn't add your signature. Open SignGuard on the ribbon to sign in or see why.", true);
@@ -258,10 +264,24 @@ function onMessageFromChangedHandler(event) {
   sgApplySignature(event);
 }
 
+/** If the recipients changed since the signature was added (e.g. someone was added just before
+ * pressing Send), get the right signature now. One quick try; on any failure the email still goes. */
+function sgRecheck(item) {
+  return Promise.all([sgRequest(item), sgSessionGet(item, "sgFor")]).then(function (parts) {
+    var body = parts[0];
+    if (!parts[1] || parts[1] === sgKey(body)) return null;
+    return sgPost("/addin/signature", body, false, 0).then(function (sig) {
+      if (!sig.html) return null;
+      return sgInsert(item, sig).then(function () { return sgSessionSet(item, "sgFor", sgKey(body)); });
+    });
+  }).catch(function (err) { console.error("SignGuard: send-time check failed", err); });
+}
+
 /** Record that the code was sent. Never blocks sending, even if SignGuard is down. */
 function onMessageSendHandler(event) {
   var item = Office.context.mailbox.item;
-  Promise.all([sgSessionGet(item, "sgCode"), sgAsync(function (cb) { item.subject.getAsync(cb); }).catch(function () { return ""; })])
+  sgRecheck(item)
+    .then(function () { return Promise.all([sgSessionGet(item, "sgCode"), sgAsync(function (cb) { item.subject.getAsync(cb); }).catch(function () { return ""; })]); })
     .then(function (parts) {
       if (!parts[0]) return null;
       return sgPost("/addin/sent", { verification_code: parts[0], subject: parts[1] || "" }, false);

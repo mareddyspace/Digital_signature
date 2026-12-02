@@ -16,6 +16,15 @@ function refresh() {
       show("template", sig.template_name || "No signature");
       show("reason", sig.reason);
       show("rtype", sig.recipient_type === "internal" ? "Colleagues only" : "Includes people outside the company");
+      // Why each recipient counts as a colleague or not (textContent only: addresses are untrusted).
+      var why = document.getElementById("why");
+      why.innerHTML = "";
+      (sig.recipient_checks || []).forEach(function (c) {
+        var li = document.createElement("li");
+        li.textContent = (c.internal ? "Colleague: " : "Outside: ") + c.email + " (" + c.why + ")";
+        why.appendChild(li);
+      });
+      document.getElementById("build").textContent = sig.build ? "SignGuard build " + sig.build : "";
       show("code", sig.verification_code || "Not needed for colleagues");
       var w = document.getElementById("warnings");
       w.innerHTML = "";

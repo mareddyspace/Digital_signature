@@ -60,17 +60,19 @@ export default function Rules({ me }: { me: Employee }) {
     >
       {domains.data && (
         <p className="hint" style={{ marginTop: 0 }}>
-          “Colleagues” (internal) means every recipient is at {domains.data.domains.length ? domains.data.domains.map((d, i) => <span key={d}>{i ? ", " : ""}<strong>{d}</strong></span>) : "no domain yet"}; any other recipient makes the email external. These are the domains of the people in your directory.
+          “Colleagues” (internal) means every recipient is at {domains.data.domains.length ? domains.data.domains.map((d, i) => <span key={d}>{i ? ", " : ""}<strong>{d}</strong></span>) : "no domain yet"}; any other recipient makes the email external. <Link to="/rules?tab=internal">Change who counts as internal</Link>
         </p>
       )}
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "rules"} className={tab === "rules" ? "on" : ""} onClick={() => setTab("rules")}>Rules</button>
         <button role="tab" aria-selected={tab === "tester"} className={tab === "tester" ? "on" : ""} onClick={() => setTab("tester")}>Rules tester</button>
+        <button role="tab" aria-selected={tab === "internal"} className={tab === "internal" ? "on" : ""} onClick={() => setTab("internal")}>Who counts as internal</button>
         <button role="tab" aria-selected={tab === "coverage"} className={tab === "coverage" ? "on" : ""} onClick={() => setTab("coverage")}>Coverage by department</button>
       </div>
       {tab === "rules" && <RuleList me={me} />}
       {tab === "tester" && <Tester me={me} />}
       {tab === "coverage" && <Coverage />}
+      {tab === "internal" && <InternalDomains me={me} onSaved={domains.reload} />}
     </Page>
   );
 }
@@ -425,6 +427,7 @@ export function PeoplePicker({ label, hint, people, chosen, onAdd, onRemove }: {
 interface TestResult {
   html: string; template_name: string | null; policy_name: string | null; recipient_type: string; reason: string;
   on_behalf_of: string | null; warnings: string[]; campaign?: string | null; disclaimers?: string[];
+  recipient_checks?: { email: string; internal: boolean; why: string }[];
 }
 
 function Tester({ me }: { me: Employee }) {
@@ -546,6 +549,11 @@ function Tester({ me }: { me: Employee }) {
                 <div className="result-line"><Badge tone="good">Signature applied</Badge> <strong>{result.template_name}</strong> <span className="sub">via {result.policy_name}</span></div>
                 <dl className="facts">
                   <div><dt>Recipients</dt><dd>{result.recipient_type === "external" ? "External" : "All internal"}</dd></div>
+                  {!!result.recipient_checks?.length && <div><dt>Why</dt><dd>
+                    <ul className="why-list">{result.recipient_checks.map((c) => (
+                      <li key={c.email}><span aria-label={c.internal ? "internal" : "external"}>{c.internal ? "✓" : "✕"}</span> <b>{c.email}</b> <span className="sub">{c.why}</span></li>
+                    ))}</ul>
+                  </dd></div>}
                   <div><dt>Banner</dt><dd>{result.campaign ?? "None"}</dd></div>
                   <div><dt>Disclaimers</dt><dd>{result.disclaimers?.length ? result.disclaimers.join(", ") : "None"}</dd></div>
                   {result.on_behalf_of && <div><dt>On behalf of</dt><dd>{result.on_behalf_of}</dd></div>}
@@ -607,5 +615,63 @@ function Coverage() {
         </div>
       )}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- who counts as internal
+
+interface RecipientRules {
+  domains: { domain: string; source: string }[];
+  extra: string[]; excluded: string[]; subdomains: boolean; aliases: number;
+}
+
+function InternalDomains({ me, onSaved }: { me: Employee; onSaved: () => void }) {
+  const data = useLoad(() => api<RecipientRules>("/settings/recipients"));
+  const [form, setForm] = useState<{ extra: string; excluded: string; subdomains: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const canEdit = me.role === "admin";
+  useEffect(() => {
+    if (data.data && !form) setForm({ extra: data.data.extra.join("\n"), excluded: data.data.excluded.join("\n"), subdomains: data.data.subdomains });
+  }, [data.data, form]);
+  const save = async () => {
+    if (!form) return;
+    setError(null); setSaved(false);
+    const list = (t: string) => t.split(/[\s,;]+/).filter(Boolean);
+    try {
+      const r = await api<RecipientRules>("/settings/recipients", { method: "PUT", body: { extra: list(form.extra), excluded: list(form.excluded), subdomains: form.subdomains } });
+      data.reload(); setForm({ extra: r.extra.join("\n"), excluded: r.excluded.join("\n"), subdomains: r.subdomains });
+      setSaved(true); onSaved();
+    } catch (e) { setError((e as Error).message); }
+  };
+  if (!data.data || !form) return <ErrorNote error={data.error} />;
+  return (
+    <div className="two-wide">
+      <div className="card">
+        <h2>Organisation domains</h2>
+        <p className="sub">An email gets the internal signature only when every recipient is a colleague: one of these domains, or the exact address of someone in your directory (including their other addresses).</p>
+        <table className="table">
+          <thead><tr><th>Domain</th><th>Comes from</th></tr></thead>
+          <tbody>{data.data.domains.map((d) => <tr key={d.domain}><td><strong>{d.domain}</strong></td><td className="sub">{d.source}</td></tr>)}</tbody>
+        </table>
+        <p className="sub">{data.data.aliases} {data.data.aliases === 1 ? "person has" : "people have"} other addresses in the directory. They're read at each directory sync.</p>
+      </div>
+      <div className="card">
+        <h2>Adjust</h2>
+        <label>Also count these domains as internal
+          <textarea rows={3} value={form.extra} disabled={!canEdit} placeholder="partner-subsidiary.com" onChange={(e) => setForm({ ...form, extra: e.target.value })} />
+          <span className="sub">One per line. For example a sister company that shares your mail system.</span>
+        </label>
+        <label>Always count these domains as outside
+          <textarea rows={3} value={form.excluded} disabled={!canEdit} placeholder="old-brand.com" onChange={(e) => setForm({ ...form, excluded: e.target.value })} />
+          <span className="sub">Wins over the list above. A colleague's own address still counts as internal.</span>
+        </label>
+        <Toggle checked={form.subdomains} disabled={!canEdit} onChange={(v) => setForm({ ...form, subdomains: v })} label="Include subdomains (for example mail.yourcompany.com)" />
+        <ErrorNote error={error} />
+        {canEdit ? <div className="row"><button onClick={save}>Save</button>{saved && <span className="sub">Saved. Outlook uses it from the next email.</span>}</div>
+          : <p className="sub">Only an admin can change this.</p>}
+        <p className="sub">Try it in the <Link to="/rules?tab=tester">Rules tester</Link>: it shows why each recipient counts as internal or external.</p>
+      </div>
+    </div>
   );
 }

@@ -686,3 +686,62 @@ The real `launchevent.js` was run in Node with Office.js and `fetch` simulated (
     - Refinement: the measurement now uses the content edge rather than the old designer's 5 px selection outline.
 - Testing note: the browser pane was hidden for part of the run, and hidden pages don't deliver resize notifications. Auto-height was retested with the tab in front.
 - **Not verified:** the snap guides shown while dragging (they need a real mouse drag); real Outlook rendering of tables, QR codes and icon images (part of the Outlook rounds); pytest; `npm test`.
+
+### 4.32 Recipients: aliases, organisation domains, reasons, send-time re-check (audit step 2, 2 Dec)
+
+**Changed**
+- **Aliases:** the directory sync also reads `proxyAddresses`. The `smtp:` entries and the user principal name, minus the main address, are stored in `employees.aliases` (migration **0010_aliases**). This needs no new Graph permission: `User.Read.All` already covers it.
+- **Who counts as a colleague** (`signature.recipient_rules`):
+  - A colleague's exact address or alias always counts.
+  - The domain of every directory address and alias counts.
+  - Domains an admin adds in SignGuard count.
+  - `INTERNAL_DOMAINS` counts only when the variable is actually set, or with the sample directory. The old silent contoso.com default no longer applies to the real tenant.
+  - Domains marked "outside" are removed from the list.
+  - Optional subdomains switch.
+  - Mixed recipients still get the external signature.
+- **Every recipient gets a reason:** `recipient_checks` (email, internal, why) is returned by `/api/addin/signature` and `/api/policies/test`. The add-in response also carries `build`.
+- **Admin:**
+  - `GET/PUT /api/settings/recipients`: admin only, audited, validates domain names, and refuses a domain that is both added and excluded.
+  - New Rules tab "Who counts as internal": a domain table showing where each comes from, plus the edit form.
+  - The Rules tester's Result lists why each recipient counts as internal or external.
+- **Outlook add-in:**
+  - The task pane lists the reason for each recipient and the build number.
+  - **Send-time re-check:** on Send, if the recipients or the From address changed since the signature was inserted, it asks once more (no retries) and replaces the signature. Any failure still lets the email go.
+
+**Test results**
+- pytest: **111 passed**. The new `test_aliases_subdomains_and_admin_domain_rules` covers:
+  - parsing `proxyAddresses`;
+  - an alias counts as a colleague, and alias domains count;
+  - subdomains are off by default;
+  - mixed recipients → external;
+  - bad domain → 422; added-and-excluded → 422; non-admin → 403;
+  - sources shown; subdomain reason; a colleague's own alias still counts when its domain is excluded; excluded-domain reason;
+  - an added domain makes the add-in answer "internal" and include `build`.
+- First run failed with 403: the PUT route used `require_role(ADMIN)` instead of `require_role(*ADMIN)`. Fixed.
+- Browser (local):
+  - The tab lists contoso.com "from the directory". Adding fabrikam.com in the form and saving showed "added in SignGuard" and updated the Rules summary line.
+  - Tester: `buyer@fabrikam.com, ravi@gmail.com` → External, with a ✓/✕ reason for each address. `buyer@fabrikam.com` alone → All internal, "Short internal" via "Everyone to colleagues".
+  - The test domain was then removed.
+- Add-in JS parses cleanly. **Not yet tested in real Outlook:** the reasons panel and the send-time re-check. Both are part of the real Outlook round.
+
+### 4.33 Outline view while editing (2 Dec)
+
+Requested from a reference screenshot: a layout view with a frame round every container and element, and a label under the selected one.
+
+**Regular designer (Guides on, the default)**
+- Checkered canvas.
+- Frames: purple round the signature, olive round rows, green inside columns, a light frame on each element.
+- The selected element gets a blue frame and an uppercase name pill centred under it.
+- Built from outlines and shadows only, so the layout doesn't move. Guides off shows the plain design.
+
+**Freeform Studio**
+- New "Outlines" checkbox beside Snap and Grid. It's on by default and remembered in the browser.
+- Same colours: green for containers and groups, olive for shapes.
+- The selected element gets a 2 px blue frame and an uppercase label under it, for example CONTAINER.
+
+None of this reaches the email HTML.
+
+**Tested in the browser (local)**
+- Template 8: frames, checkered background, and a "NAME" pill on the selected name.
+- Template 9: the canvas has the `outlines` class. The selected container's label shows "Container" in uppercase with a 2 px #5b6fd0 frame; labels on elements that aren't selected stay hidden.
+- Type check passes.

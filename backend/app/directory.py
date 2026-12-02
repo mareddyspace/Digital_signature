@@ -15,7 +15,7 @@ SAMPLE_FILE = Path(__file__).resolve().parent.parent / "sample_data" / "employee
 GRAPH_USERS_URL = (
     "https://graph.microsoft.com/v1.0/users"
     "?$select=id,displayName,mail,userPrincipalName,jobTitle,department,"
-    "businessPhones,mobilePhone,accountEnabled,userType"
+    "businessPhones,mobilePhone,accountEnabled,userType,proxyAddresses"
     "&$expand=manager($select=mail)&$top=999"
 )
 
@@ -71,10 +71,25 @@ def load_graph() -> list[dict[str, Any]]:
                         "phone": (u.get("businessPhones") or [""])[0],
                         "mobile": u.get("mobilePhone") or "",
                         "manager_email": (u.get("manager") or {}).get("mail") or "",
+                        "aliases": aliases_of(u, email),
                     }
                 )
             url = body.get("@odata.nextLink")
     return people
+
+
+def aliases_of(u: dict[str, Any], primary: str) -> str:
+    """Other SMTP addresses ("smtp:x@y" entries in proxyAddresses), not the main one."""
+    found = set()
+    for a in u.get("proxyAddresses") or []:
+        kind, _, addr = str(a).partition(":")
+        if kind.lower() == "smtp" and "@" in addr:
+            found.add(addr.strip().lower())
+    for a in (primary, u.get("userPrincipalName") or ""):
+        found.discard(a.lower())
+    if u.get("userPrincipalName") and u["userPrincipalName"].lower() != primary.lower():
+        found.add(u["userPrincipalName"].lower())
+    return " ".join(sorted(found))
 
 
 def is_guest(u: dict[str, Any]) -> bool:
@@ -113,7 +128,7 @@ class SyncHeldBack(Exception):
 
 SYNCED_FIELDS = (
     "entra_object_id", "name", "job_title", "department", "phone", "mobile",
-    "manager_email", "photo_url",
+    "manager_email", "photo_url", "aliases",
 )
 # Fields an admin may fill in SignGuard when the directory leaves them empty (see local_* columns).
 LOCAL_FIELDS = ("job_title", "phone", "mobile", "photo_url")

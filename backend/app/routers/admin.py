@@ -509,6 +509,59 @@ def get_internal_domains(db: Session = Depends(get_db), _: Employee = Depends(re
     return {"domains": signature.internal_domains(db), "configured": settings.internal_domains}
 
 
+def _recipients_out(db: Session) -> dict:
+    rules = signature.recipient_rules(db)
+    chosen = signature.recipient_settings(db)
+    return {
+        "domains": [{"domain": d, "source": src} for d, src in sorted(rules.domains.items())],
+        "extra": chosen["extra"], "excluded": chosen["excluded"], "subdomains": chosen["subdomains"],
+        "aliases": sum(1 for a in db.scalars(select(Employee.aliases).where(Employee.active)) if a),
+    }
+
+
+@router.get("/settings/recipients")
+def get_recipient_rules(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """Organisation domains and where each comes from; email only to colleagues gets the internal signature."""
+    return _recipients_out(db)
+
+
+class RecipientRulesIn(BaseModel):
+    extra: list[str] = Field(default_factory=list, max_length=100)
+    excluded: list[str] = Field(default_factory=list, max_length=100)
+    subdomains: bool = False
+
+    @field_validator("extra", "excluded")
+    @classmethod
+    def _domains(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for d in v:
+            d = d.strip().lower().lstrip("@").rstrip(".")
+            if not d:
+                continue
+            if not signature.DOMAIN_RE.match(d):
+                raise ValueError(f"{d} is not a domain name (for example contoso.com)")
+            if d not in out:
+                out.append(d)
+        return out
+
+
+@router.put("/settings/recipients")
+def put_recipient_rules(body: RecipientRulesIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    both = set(body.extra) & set(body.excluded)
+    if both:
+        raise HTTPException(422, f"{', '.join(sorted(both))} can't be both an organisation domain and outside it")
+    row = db.get(Setting, signature.RECIPIENT_SETTING) or Setting(key=signature.RECIPIENT_SETTING)
+    before = row.value
+    row.value = json.dumps(body.model_dump())
+    row.updated_by = user.email
+    row.updated_at = utcnow()
+    db.add(row)
+    audit.record(db, user.email, "settings.recipient_rules", "setting", signature.RECIPIENT_SETTING,
+                 before=before, after=row.value)
+    db.commit()
+    return _recipients_out(db)
+
+
 # ---------- approval setting ----------
 
 class ApprovalIn(BaseModel):
@@ -732,6 +785,7 @@ def test_policy(body: PolicyTest, db: Session = Depends(get_db), _: Employee = D
         "html": r.html, "template_name": r.template_name, "policy_name": r.policy_name,
         "recipient_type": r.recipient_type, "reason": r.reason, "on_behalf_of": r.on_behalf_of,
         "warnings": r.warnings, "campaign": r.campaign, "disclaimers": r.disclaimers,
+        "recipient_checks": r.recipient_checks,
     }
 
 

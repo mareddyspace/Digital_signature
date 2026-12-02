@@ -95,6 +95,9 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
   const [editing, setEditing] = useState<string | null>(null);
   const [snap, setSnap] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
+  // Outlines: a frame round every element and container, as in a layout view. Never part of the email.
+  const [outlines, setOutlines] = useState(() => { try { return localStorage.getItem("sg.outlines") !== "0"; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem("sg.outlines", outlines ? "1" : "0"); } catch { /* storage unavailable */ } }, [outlines]);
   const [zoom, setZoom] = useState(1);
   const [side, setSide] = useState<"props" | "layers">("props");
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -376,15 +379,16 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
           <span className="header-spacer" />
           <label className="check"><input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap</label>
           <label className="check"><input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} /> Grid</label>
+          <label className="check" title="Show a frame round every element and container (not in the email)"><input type="checkbox" checked={outlines} onChange={(e) => setOutlines(e.target.checked)} /> Outlines</label>
           <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom">
             {[0.75, 1, 1.25, 1.5].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}
           </select>
         </div>
         <div className="ff-wrap" onDragOver={(e) => { if (!readOnly && e.dataTransfer.types.includes(DROP_KEY)) e.preventDefault(); }} onDrop={onDrop}>
-          <div ref={canvasRef} className={`ff-canvas ${showGrid ? "grid" : ""}`}
+          <div ref={canvasRef} className={`ff-canvas ${showGrid ? "grid" : ""} ${outlines ? "outlines" : ""}`}
             style={{ width: s.width * zoom + 2, height: height * zoom, ["--grid" as string]: `${s.grid * zoom}px` }}>
             <div className="ff-sig" style={{ width: s.width, height, transform: `scale(${zoom})`, background: s.background || "#fff", fontFamily: s.font, fontSize: s.font_size, color: s.text_color }}>
-              <NodeList nodes={design.nodes} path={path} depth={0} s={fakeSettings} brand={brand} person={person} editing={editing}
+              <NodeList nodes={design.nodes} path={path} depth={0} s={fakeSettings} brand={brand} person={person} editing={editing} selected={selected}
                 onEnter={(id) => { if (!readOnly) { setPath([...path, id]); setSelected([]); } }}
                 onEdit={(id) => { if (!readOnly) { setSelected([id]); setEditing(id); } }}
                 onDoneEditing={() => setEditing(null)} onText={setProps} onMeasured={onMeasured} />
@@ -473,7 +477,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
 // ---------------------------------------------------------------- canvas nodes
 
 interface NodeListProps {
-  nodes: FreeNode[]; path: string[]; depth: number; s: Design["settings"]; brand: Brand | null; person?: Employee; editing: string | null;
+  nodes: FreeNode[]; path: string[]; depth: number; s: Design["settings"]; brand: Brand | null; person?: Employee; editing: string | null; selected: string[];
   onEnter: (id: string) => void; onEdit: (id: string) => void; onDoneEditing: () => void;
   onText: (id: string, p: Record<string, unknown>, key: string) => void; onMeasured: (id: string, h: number) => void;
 }
@@ -500,7 +504,8 @@ function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; 
     return () => ro.disconnect();
   }, [n.id, texty, p.onMeasured]); // eslint-disable-line react-hooks/exhaustive-deps
   const style = { left: n.x, top: n.y, width: n.w, height: n.h, transform: n.rot ? `rotate(${n.rot}deg)` : undefined, zIndex: n.z };
-  const cls = `ff-node ${n.props.locked ? "locked" : ""} ${p.editing === n.id ? "ff-editing" : ""} t-${n.type}`;
+  const cls = `ff-node ${n.props.locked ? "locked" : ""} ${p.editing === n.id ? "ff-editing" : ""} ${inScope && p.selected.includes(n.id) ? "sel" : ""} t-${n.type}`;
+  const tag = <span className="ff-tag">{label(n)}</span>;
   if (n.type === "container" || n.type === "group") {
     const pad = n.type === "container" ? num(n.props.padding, 0) : 0;
     const bw = num(n.props.border_width, 0);
@@ -509,7 +514,7 @@ function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; 
         background: n.type === "container" ? String(n.props.background || "transparent") : undefined,
         border: bw ? `${bw}px solid ${String(n.props.border_color || p.s.accent)}` : undefined, borderRadius: num(n.props.radius, 0), boxSizing: "border-box" }}
         onDoubleClick={(e) => { if (inScope) { e.stopPropagation(); p.onEnter(n.id); } }}>
-        <span className="ff-kind">{n.type === "group" ? "Group" : "Container"}</span>
+        <span className="ff-kind">{n.type === "group" ? "Group" : "Container"}</span>{tag}
         <div className="ff-inner" style={{ left: pad - bw, top: pad - bw, right: pad - bw, bottom: pad - bw }}>
           <NodeList {...p} nodes={n.children ?? []} depth={p.depth + 1} path={p.path[p.depth] === n.id ? p.path : []} />
         </div>
@@ -525,7 +530,7 @@ function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; 
       : { width: "100%", height: "100%", boxSizing: "border-box" as const, background: String(n.props.background || "transparent"),
           border: bw ? `${bw}px solid ${String(n.props.border_color || p.s.accent)}` : undefined,
           borderRadius: kind === "circle" ? "50%" : num(n.props.radius, 0) };
-    return <div className={cls} data-ff={inScope ? n.id : undefined} style={style}><div style={look} /></div>;
+    return <div className={cls} data-ff={inScope ? n.id : undefined} style={style}><div style={look} />{tag}</div>;
   }
   // Every other element: its own box (outer space, background, border, inner space, typography),
   // with the content at what's left of the width. Matches freeform.py's _leaf.
@@ -553,6 +558,7 @@ function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; 
             ? <InlineText block={block} s={p.s} person={p.person} brand={p.brand} onChange={(patch, key) => p.onText(n.id, patch, key)} onDone={p.onDoneEditing} />
             : <BlockView block={block} s={p.s} brand={p.brand} person={p.person} />}
       </div>
+      {tag}
     </div>
   );
 }

@@ -258,3 +258,44 @@ def test_directory_domains_count_as_internal(client, directory_of):
         assert signature.recipient_type(["second.person@vknowtech.ai", "x@customer.example"], domains) == "external"
         assert signature.recipient_type([], domains) == "external"
     assert "vknowtech.ai" in client.get("/api/settings/internal-domains", headers=ADMIN).json()["domains"]
+
+
+def test_aliases_subdomains_and_admin_domain_rules(client, directory_of):
+    from app import signature
+    # proxyAddresses as Graph returns them: the main address, aliases ("smtp:") and a non-mail entry.
+    raw = {"mail": "alias.person@vknowtech.ai", "userPrincipalName": "alias.person@vknowtech.onmicrosoft.com",
+           "proxyAddresses": ["SMTP:alias.person@vknowtech.ai", "smtp:ap@vknow.in", "X500:/o=Org/cn=ap"]}
+    assert directory.aliases_of(raw, raw["mail"]) == "alias.person@vknowtech.onmicrosoft.com ap@vknow.in"
+    directory_of([person("oid-alias", "alias.person@vknowtech.ai", aliases="ap@vknow.in alias.person@vknowtech.onmicrosoft.com")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        rules = signature.recipient_rules(db)
+        assert rules.check("ap@vknow.in") == (True, "a colleague's address")
+        assert rules.check("someone.else@vknow.in")[0] is True  # alias domains are organisation domains
+        assert rules.check("x@mail.vknowtech.ai")[0] is False   # subdomains only when switched on
+        assert signature.recipient_type(["ap@vknow.in", "sara.khan@contoso.com"], rules) == "internal"
+        assert signature.recipient_type(["ap@vknow.in", "x@customer.example"], rules) == "external"
+
+    try:
+        bad = client.put("/api/settings/recipients", headers=ADMIN, json={"extra": ["not a domain"]})
+        assert bad.status_code == 422
+        both = client.put("/api/settings/recipients", headers=ADMIN, json={"extra": ["a.com"], "excluded": ["a.com"]})
+        assert both.status_code == 422
+        assert client.put("/api/settings/recipients", headers=SARA, json={}).status_code == 403
+        out = client.put("/api/settings/recipients", headers=ADMIN,
+                         json={"extra": ["@Partner.example."], "excluded": ["vknow.in"], "subdomains": True})
+        assert out.status_code == 200, out.text
+        got = {d["domain"]: d["source"] for d in out.json()["domains"]}
+        assert got["partner.example"] == "added in SignGuard" and "vknow.in" not in got
+        assert got["vknowtech.ai"] == "from the directory"
+        t = client.post("/api/policies/test", headers=ADMIN, json={"sender_email": "sara.khan@contoso.com",
+                        "recipients": ["x@mail.vknowtech.ai", "ap@vknow.in", "y@vknow.in"]}).json()
+        why = {c["email"]: (c["internal"], c["why"]) for c in t["recipient_checks"]}
+        assert why["x@mail.vknowtech.ai"] == (True, "mail.vknowtech.ai is a subdomain of vknowtech.ai")
+        assert why["ap@vknow.in"][0] is True  # a colleague's own alias wins over an excluded domain
+        assert why["y@vknow.in"] == (False, "vknow.in is set to count as outside the organisation")
+        assert t["recipient_type"] == "external"
+        r = client.post("/api/addin/signature", headers=SARA, json={"recipients": ["partner@partner.example"]}).json()
+        assert r["recipient_type"] == "internal" and r["recipient_checks"][0]["internal"] and r["build"]
+    finally:
+        client.put("/api/settings/recipients", headers=ADMIN, json={})

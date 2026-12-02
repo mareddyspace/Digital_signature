@@ -1,4 +1,5 @@
 """The two endpoints the Outlook add-in (and the mock compose page) call."""
+import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends
@@ -33,6 +34,9 @@ class SignatureResponse(BaseModel):
     warnings: list[str]
     campaign: str | None = None
     disclaimers: list[str] = []
+    recipient_checks: list[dict] = []
+    # Which SignGuard build answered, so the Outlook panel can show it.
+    build: str = ""
 
 
 @router.post("/signature", response_model=SignatureResponse)
@@ -44,7 +48,8 @@ def get_signature(
     result = signature.build(
         db, user, body.recipients, body.message_type, body.from_email, body.previous_code, source=body.client
     )
-    return SignatureResponse(**{k: getattr(result, k) for k in SignatureResponse.model_fields})
+    out = {k: getattr(result, k) for k in SignatureResponse.model_fields if k != "build"}
+    return SignatureResponse(**out, build=(os.environ.get("RENDER_GIT_COMMIT") or "local")[:7])
 
 
 class SentRequest(BaseModel):

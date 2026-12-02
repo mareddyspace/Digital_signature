@@ -37,6 +37,8 @@ class Employee(Base):
     local_phone: Mapped[str] = mapped_column(String(50), default="", server_default="")
     local_mobile: Mapped[str] = mapped_column(String(50), default="", server_default="")
     local_photo_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    # The person's other addresses from the directory (proxyAddresses), lower case, space separated.
+    aliases: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class Template(Base):

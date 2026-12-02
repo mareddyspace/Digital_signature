@@ -42,3 +42,18 @@
 .ff-cells input { min-width: 0; height: 28px; font-size: 12px; }
 .ff-style { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
 .ff-style summary { font-weight: 600; font-size: 12.5px; cursor: pointer; margin-bottom: 6px; }
+
+/* Outline view: a frame round the signature, every container and element (2 Dec 2026). */
+.ff-canvas.outlines .ff-sig { outline: 1px solid #9b97d6; outline-offset: 6px; }
+.ff-canvas.outlines .ff-node { outline: 1px solid #b6b2e2; outline-offset: 1px; }
+.ff-canvas.outlines .ff-node.t-container, .ff-canvas.outlines .ff-node.t-group { outline-color: #8fca8f; outline-offset: 3px; }
+.ff-canvas.outlines .ff-node.t-shape { outline-color: #cbc58f; }
+.ff-canvas.outlines .ff-scope > .ff-node:hover { outline-color: #7d8fdc; }
+.ff-canvas.outlines .ff-node.sel { outline: 2px solid #5b6fd0; }
+.ff-tag {
+  display: none; position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%);
+  padding: 0 10px; height: 18px; border-radius: 9px; background: #5b6fd0; color: #fff;
+  font: 600 10.5px/18px var(--font); text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap;
+  pointer-events: none; z-index: 50;
+}
+.ff-canvas.outlines .ff-node.sel > .ff-tag { display: block; }
