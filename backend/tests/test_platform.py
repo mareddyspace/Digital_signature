@@ -575,7 +575,7 @@ def test_gallery_designs_compile_cleanly_and_follow_the_brand(client):
     from app.rendering import check_template
     starters = client.get("/api/designer/starters", headers=ADMIN).json()
     gallery = [s for s in starters if s["group"] == "Gallery"]
-    assert len(gallery) == 12 and all(s["description"] for s in gallery)
+    assert len(gallery) == 14 and all(s["description"] for s in gallery)
     brand = client.get("/api/brand", headers=ADMIN).json()
     for s in gallery:
         out = client.post("/api/designer/compile", headers=ADMIN, json={"design": s["design"]}).json()

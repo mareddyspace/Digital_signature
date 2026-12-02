@@ -53,6 +53,8 @@ SOCIAL_NETWORKS = {
     "facebook": ("Facebook", "{{facebook_url}}"),
     "instagram": ("Instagram", "{{instagram_url}}"),
     "youtube": ("YouTube", "{{youtube_url}}"),
+    # The company website from the Brand kit, as an icon beside the social ones.
+    "website": ("Website", "{{website}}"),
     # No Brand kit field: shown only when a link is typed for the signature.
     "github": ("GitHub", ""),
     "whatsapp": ("WhatsApp", ""),
@@ -60,9 +62,10 @@ SOCIAL_NETWORKS = {
 }
 # Short marks for the round style, and each network's own colour.
 SOCIAL_MARKS = {"linkedin": "in", "twitter": "X", "facebook": "f", "instagram": "IG", "youtube": "YT",
-                "github": "GH", "whatsapp": "WA", "tiktok": "TT"}
+                "github": "GH", "whatsapp": "WA", "tiktok": "TT", "website": "www"}
 SOCIAL_COLORS = {"linkedin": "#0a66c2", "twitter": "#000000", "facebook": "#1877f2", "instagram": "#c13584",
-                 "youtube": "#ff0000", "github": "#24292f", "whatsapp": "#25d366", "tiktok": "#010101"}
+                 "youtube": "#ff0000", "github": "#24292f", "whatsapp": "#25d366", "tiktok": "#010101",
+                 "website": "#5b6b7c"}
 SOCIAL_STYLES = ("buttons", "circles", "text", "icons")
 ICON_PX = {"small": 20, "medium": 24, "large": 30}
 SOCIAL_SIZES = {"small": -3, "medium": -1, "large": 1}
@@ -656,7 +659,23 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             out_blocks += [(f"r{n}", c, t, props) for c, t, props in items]
         return grid(out_rows, out_blocks, **extra)
 
-    # ---- the gallery (2 Dec 2026): twelve designs, all following the Brand kit's colours and font
+    # ---- the gallery (2 Dec 2026): designs following the Brand kit's colours and font
+    if kind == "official":
+        # The full company signature: logo, every detail, clickable icons, then the legal line.
+        return rows(
+            ({"divider": True, "columns": [{"width": 28, "valign": "middle", "align": "center"}, {"valign": "middle"}]},
+             [(0, "logo", {}),
+              (1, "name", {"size": 18, "color": text}), (1, "title", {"show_company": True}), (1, "delegation", {}),
+              (1, "contact", {"fields": ["phone", "mobile", "email", "website", "office"]}), (1, "address", {}),
+              (1, "social", {"style": "icons", "colors": "network", "size": "medium", "linkedin_from": "person",
+                             "networks": ["linkedin", "website", "youtube", "twitter", "instagram", "facebook"]})]),
+            ({}, [(0, "divider", {"color": accent, "thickness": 2})] + [(0, t, p) for t, p in tail]))
+    if kind == "basic":
+        # A short signature: who you are and how to reach you.
+        return rows(
+            ({}, [(0, "name", {"size": 14, "color": text}), (0, "title", {"show_company": True}), (0, "delegation", {}),
+                  (0, "contact", {"fields": ["phone", "email"], "inline": True}), (0, "verification", {}),
+                  (0, "disclaimer", {})]))
     if kind == "executive":
         return rows(
             ({"divider": True, "columns": [{"width": 24, "valign": "middle", "align": "center"}, {}]},
@@ -781,6 +800,8 @@ def starter(kind: str, brand: dict | None = None) -> dict:
 
 # The gallery shown when making a new signature: (id, name, what it suits).
 GALLERY = (
+    ("official", "Official (full)", "Logo, every contact detail, address and clickable icons"),
+    ("basic", "Basic", "Name, title, phone and email: short and clean"),
     ("executive", "Executive", "Round photo beside your details, with a divider line"),
     ("header-band", "Colour header", "Name on a band of your brand colour, logo on the right"),
     ("sales", "Sales with meeting button", "Photo, contact line and each person's own booking button"),

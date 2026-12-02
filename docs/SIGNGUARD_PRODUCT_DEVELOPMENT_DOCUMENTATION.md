@@ -781,4 +781,33 @@ None of this reaches the email HTML.
 - **Change design** (editor header): restart any signature, including the old HTML ones, from the gallery. It becomes a draft (live unchanged until approved) and is one undo step.
 - **Photo cropping:** zoom, drag or arrow keys inside a round or square frame. Saved as a 400×400 JPEG. Used on People, My signature and the designer's Photo element, plus "Adjust photo" for an existing photo. GIFs aren't cropped.
 
-**Test status:** TypeScript type check passes. **Not yet run:** pytest (8 new tests), the local migration, browser checks, real Outlook. Pushed to Render at the owner's request before local testing.
+**Test status:** TypeScript type check passes. pytest **116 passed**. The 8 new tests cover person details, the gallery (all 12 compile cleanly with score ≥ 80), the booking button, the job-title colour, the usage endpoint, self-send (default, setting and mixed), tel links, LinkedIn fallback, and dead links blocking Submit. **Not yet run:** browser checks and real Outlook. Pushed to Render at the owner's request before local testing.
+
+### 4.35 Live findings, Official and Basic designs, website icon (2 Dec, afternoon)
+
+**Live site checks** (signed in as admin@vknowtech.ai; build 70a391b)
+- Rules: only the three from install. Directory: 1 person (admin@vknowtech.ai) with no title, department or phone. Organisation domains: vknowtech.ai, from the directory.
+- Rules tester on live:
+  - yourself → external, "your own address", Full external
+  - colleague@vknowtech.ai → internal, Short internal
+  - x@gmail.com → external, Full external
+  - mixed → external
+- **Root cause of the "basic" look:** the Brand kit was untouched since install (company "Contoso"; no logo, website, address or social links). Every link or icon without a destination is hidden by design.
+- With the owner's approval:
+  - Approvals set to **One admin** (confirmation dialog; audit-logged).
+  - Brand kit filled from https://vknowtech.ai: VKNOWTECH AI, website, Kukatpally address, LinkedIn, YouTube, Instagram, Facebook, logo (the SignGuard-hosted copy).
+  - Admin profile: phone +91 90100 91700 and office Kukatpally, Hyderabad, India (SignGuard values; nothing changed in Microsoft 365).
+  - "Full external": Change design → Executive. It opened in the canvas as separate elements and autosaved as a draft (live unchanged).
+- **Bug found and fixed:** the canvas measured a converted design at the browser pane's width (456 px instead of 560). It now measures at the signature's width.
+
+**Owner's requirement** (supersedes the CodeTwo-style default)
+- Colleagues and yourself → **full official** signature.
+- Outside, including personal addresses → **basic**.
+- Mixed → basic.
+
+**Code**
+- Gallery designs **Official (full)** (logo, all details, address, icons; LinkedIn uses each person's profile when they have one) and **Basic**.
+- A **Website** social icon ("www"). Icons with 3-letter marks get a smaller font.
+- Self-send setting wording: "Same as to colleagues / Same as to outside".
+
+**Next, on live after deploy:** create "VKnowTech official" and "VKnowTech basic", approve them, point Everyone-to-colleagues → official and Everyone-to-outside → basic, set self → same as colleagues, verify in the tester and in real Outlook.

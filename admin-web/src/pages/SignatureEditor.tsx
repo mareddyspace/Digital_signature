@@ -50,6 +50,7 @@ const NETWORKS: [string, string, keyof Brand | null, string, string][] = [
   ["facebook", "Facebook", "facebook_url", "f", "#1877f2"], ["instagram", "Instagram", "instagram_url", "IG", "#c13584"],
   ["youtube", "YouTube", "youtube_url", "YT", "#ff0000"], ["github", "GitHub", null, "GH", "#24292f"],
   ["whatsapp", "WhatsApp", null, "WA", "#25d366"], ["tiktok", "TikTok", null, "TT", "#010101"],
+  ["website", "Website", "website", "www", "#5b6b7c"],
 ];
 const SOCIAL_SIZE: Record<string, number> = { small: -3, medium: -1, large: 1 };
 const rowId = () => `r${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -280,6 +281,9 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     // Measure without the editor's labels and frames, which aren't part of the signature.
     const hadGuides = wrap && !wrap.classList.contains("no-guides");
     wrap?.classList.add("no-guides", "measuring");
+    // At the signature's own width, however narrow the window is: that's the width it's sent at.
+    const oldWidth = root.style.width;
+    root.style.width = `${design.settings.width}px`;
     try {
       const base = root.getBoundingClientRect();
       const box = (el: HTMLElement) => {
@@ -312,6 +316,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
       const st = design.settings;
       return { mode: "freeform", nodes, settings: { width: st.width, font: st.font, font_size: st.font_size, text_color: st.text_color, accent: st.accent, muted: st.muted ?? "#6b7785", background: "", grid: 8 } };
     } finally {
+      root.style.width = oldWidth;
       wrap?.classList.remove("measuring");
       if (hadGuides) wrap?.classList.remove("no-guides");
     }

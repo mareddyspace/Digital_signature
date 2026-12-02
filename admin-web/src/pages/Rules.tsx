@@ -669,11 +669,11 @@ function InternalDomains({ me, onSaved }: { me: Employee; onSaved: () => void })
         <Toggle checked={form.subdomains} disabled={!canEdit} onChange={(v) => setForm({ ...form, subdomains: v })} label="Include subdomains (for example mail.yourcompany.com)" />
         <div className="field">Email only to yourself
           <span className="seg">
-            {([["external", "Full signature (as outside)"], ["internal", "Colleague signature"]] as const).map(([v, l]) => (
+            {([["internal", "Same as to colleagues"], ["external", "Same as to outside"]] as const).map(([v, l]) => (
               <button key={v} type="button" className={form.self_as === v ? "on" : ""} disabled={!canEdit} onClick={() => setForm({ ...form, self_as: v })}>{l}</button>
             ))}
           </span>
-          <span className="sub">Notes and test emails to your own address. The full signature shows what customers see.</span>
+          <span className="sub">Notes and test emails to your own address use the signature your rules give for this.</span>
         </div>
         <ErrorNote error={error} />
         {canEdit ? <div className="row"><button onClick={save}>Save</button>{saved && <span className="sub">Saved. Outlook uses it from the next email.</span>}</div>

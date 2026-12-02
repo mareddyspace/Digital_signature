@@ -16,7 +16,7 @@ def png(network: str, color: str, size: int) -> bytes:
     d = ImageDraw.Draw(img)
     d.ellipse((0, 0, big - 1, big - 1), fill=f"#{color}")
     try:
-        font = ImageFont.load_default(size=int(big * (0.42 if len(mark) == 1 else 0.36)))
+        font = ImageFont.load_default(size=int(big * {1: 0.42, 2: 0.36}.get(len(mark), 0.27)))
     except TypeError:  # older Pillow without sizes
         font = ImageFont.load_default()
     box = d.textbbox((0, 0), mark, font=font)
