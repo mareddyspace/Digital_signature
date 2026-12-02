@@ -713,3 +713,19 @@ def test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html(clie
     assert len(shapes) == 8  # genuinely different layouts, not one layout recoloured
     fonts = {s["design"]["settings"]["font"] for s in premium}
     assert len(fonts) >= 4
+
+
+def test_no_stray_separators_when_someone_has_no_job_title(client):
+    import re
+    from app import freeform
+    from app.rendering import render
+    title = designer.normalize({"settings": {"rows": [{"id": "r1"}]}, "blocks": [
+        {"id": "t", "type": "title", "row": "r1", "col": 0, "props": {"show_company": True}}]})
+    html = designer.compile_design(title)
+    plain = lambda h, v: re.sub(r"<[^>]+>", "", render(h, v)).strip()  # noqa: E731
+    assert plain(html, {"company": "VKNOWTECH AI"}) == "VKNOWTECH AI"  # found live: "| VKNOWTECH AI"
+    assert plain(html, {"department": "Sales", "company": "Co"}) == "Sales | Co"
+    assert plain(html, {"job_title": "Trainer", "department": "Sales", "company": "Co"}) == "Trainer | Sales | Co"
+    for kind in ("minimal-elegant", "creative-studio", "sales-marketing"):
+        out = render(freeform.compile_design(freeform.premium(kind)), {"name": "A", "company": "VKNOWTECH AI"})
+        assert ", VKNOWTECH AI" not in out and "· VKNOWTECH AI" not in out, kind

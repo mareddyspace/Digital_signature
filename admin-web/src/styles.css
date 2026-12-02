@@ -787,6 +787,9 @@ th[aria-sort="ascending"] .th-arrow, th[aria-sort="descending"] .th-arrow { colo
 .email-preview.mobile { width: 377px; max-width: 100%; margin: 0 auto; border-radius: 22px; border-width: 6px; border-color: #1f2933; }
 .email-preview.dark { background: #1e1e1e; }
 .gallery-big { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; margin-top: 8px; }
-.gallery-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; cursor: pointer; }
-.gallery-card:hover, .gallery-card:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* Buttons are 36 px tall app-wide; a gallery card is a button, so it must size to its preview
+   (found on live: every premium card was squashed to 36 px with an empty preview). */
+.gallery-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; height: auto; min-height: 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-weight: 400; text-align: left; white-space: normal; cursor: pointer; }
+.gallery-card:hover:not(:disabled), .gallery-card:focus-visible { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.gallery-card .email-preview { flex: none; }
 .gallery-card b { font-size: 14px; }

@@ -480,7 +480,7 @@ def premium(kind: str, brand: dict | None = None) -> dict:
         font = "Helvetica, Arial, sans-serif"
         nodes = [
             n("name", "name", 0, 0, W, 28, size=18, bold=False, color=ink, letter_spacing=0.3),
-            n("role", "text", 0, 30, W, 24, text="{{job_title}}{{#company}}, {{company}}{{/company}}", size=12, color="#6b7785", italic=True),
+            n("role", "text", 0, 30, W, 24, text="{{#job_title}}{{job_title}}{{#company}}, {{/company}}{{/job_title}}{{company}}", size=12, color="#6b7785", italic=True),
             n("rule", "shape", 0, 60, 40, 2, shape="rect", background=accent),
             n("contact", "contact", 0, 72, W, 24, fields=["phone", "email", "website"], inline=True, show_labels=False, color=ink),
         ] + tail(108)
@@ -511,7 +511,7 @@ def premium(kind: str, brand: dict | None = None) -> dict:
         nodes = [
             n("photo", "photo", 0, 0, 96, 96),
             n("name", "name", 116, 0, 444, 30, size=20, color=ink),
-            n("role", "text", 116, 32, 444, 22, text="{{job_title}}{{#company}} \u00b7 {{company}}{{/company}}", size=12, color=accent, bold=True),
+            n("role", "text", 116, 32, 444, 22, text="{{#job_title}}{{job_title}}{{#company}} \u00b7 {{/company}}{{/job_title}}{{company}}", size=12, color=accent, bold=True),
             n("contact", "contact", 116, 56, 444, 24, fields=["phone", "email"], inline=True, label_style="icons", color=ink),
             n("cta", "button", 116, 84, 190, 40, label="Book a meeting", link_to="booking", color=accent),
             n("social", "social", 316, 90, 244, 30, style="icons", colors="network", size="small", text_align="right",
@@ -533,7 +533,7 @@ def premium(kind: str, brand: dict | None = None) -> dict:
             n("bar", "shape", 0, 0, W, 4, shape="rect", background=accent),
             n("logo", "logo", 0, 20, 130, 50),
             n("name", "name", 150, 18, 410, 28, size=18, color=ink),
-            n("role", "text", 150, 48, 410, 22, text="{{job_title}}{{#company}} \u00b7 {{company}}{{/company}}", size=12, color="#5b6b7c"),
+            n("role", "text", 150, 48, 410, 22, text="{{#job_title}}{{job_title}}{{#company}} \u00b7 {{/company}}{{/job_title}}{{company}}", size=12, color="#5b6b7c"),
             n("contact", "contact", 150, 72, 410, 24, fields=["phone", "email", "website"], inline=True, label_style="icons", color=ink),
             n("panel", "shape", 0, 108, W, 84, shape="rect", background=_tint(accent, 0.9), radius=8),
             n("headline", "text", 20, 120, 360, 26, text="{{company}}", size=15, bold=True, color=ink),

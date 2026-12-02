@@ -276,10 +276,14 @@ def render_block(b: dict, s: dict) -> str:
         show_company = p.get("show_company", False)
         own = esc(fixed(p.get("text")))
         parts = [own or "{{job_title}}"]
+        # A separator only after something: someone with no job title gets "Sales | Company", not "| Sales".
         if show_dept and not own:
-            parts.append("{{#department}} | {{department}}{{/department}}")
+            parts.append("{{#department}}{{#job_title}} | {{/job_title}}{{department}}{{/department}}")
         if show_company:
-            parts.append(" | {{company}}")
+            if own:
+                parts.append(" | {{company}}")
+            else:
+                parts.append("{{#job_title}} | {{/job_title}}{{^job_title}}{{#department}} | {{/department}}{{/job_title}}{{company}}")
         return _cell("".join(parts), f"font-size:{fs}px;color:{color(p.get('color'), accent)};", "0 0 6px")
     if t == "contact":
         fields = p.get("fields") or ["phone", "mobile", "email", "website"]
