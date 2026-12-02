@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Drag
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeNode, type FreeformDesign } from "../api";
 import FreeformStudio from "./FreeformStudio";
-import { Badge, ImageUpload, ScoreBadge, SeverityBadge, StateBadge, useConfirm, useLoad } from "../ui";
+import { AdjustPhoto, Badge, Drawer, ImageUpload, ScoreBadge, SeverityBadge, SignatureThumb, StateBadge, useConfirm, useLoad } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
 // ---------------------------------------------------------------- metadata
@@ -271,30 +271,99 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const update = (d: AnyDesign, key = "") => { if (!readOnly) hist.commit(d, key); };
   // Turn a rows-and-columns design into a freeform one, keeping every element where it is on the canvas now.
   // One undo step, so Ctrl+Z brings the rows back.
-  const convertToFreeform = () => {
+  // Rows-and-columns designs open in the freeform canvas: each element keeps the place it has on the
+  // old canvas, measured from the page (so it matches what people saw), and stays its own element.
+  const measureFreeform = (): FreeformDesign | null => {
     const root = document.querySelector<HTMLElement>(".cv-sig");
-    if (!design || !root || readOnly) return;
-    const base = root.getBoundingClientRect();
-    const box = (el: HTMLElement) => {
-      // The content edge, not the selection outline the old designer draws around each element.
-      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-      const [pl, pr, pt, pb] = [cs.paddingLeft, cs.paddingRight, cs.paddingTop, cs.paddingBottom].map((v) => parseFloat(v) || 0);
-      return { x: Math.max(0, Math.round(r.left + pl - base.left)), y: Math.max(0, Math.round(r.top + pt - base.top)),
-        w: Math.max(8, Math.round(r.width - pl - pr)), h: Math.max(8, Math.round(r.height - pt - pb)) };
-    };
-    const nodes: FreeNode[] = [];
-    let z = 1;
-    for (const row of design.settings.rows) {
-      const el = root.querySelector<HTMLElement>(`[data-row="${row.id}"]`);
-      if (el && row.background) nodes.push({ id: `bg-${row.id}`, type: "shape", ...box(el), rot: 0, z: z++, props: { shape: "rect", background: row.background } });
+    const wrap = root?.closest<HTMLElement>(".cv-wrap");
+    if (!design || !root) return null;
+    // Measure without the editor's labels and frames, which aren't part of the signature.
+    const hadGuides = wrap && !wrap.classList.contains("no-guides");
+    wrap?.classList.add("no-guides", "measuring");
+    try {
+      const base = root.getBoundingClientRect();
+      const box = (el: HTMLElement) => {
+        // The content edge, not the selection outline the old designer draws around each element.
+        const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+        const [pl, pr, pt, pb] = [cs.paddingLeft, cs.paddingRight, cs.paddingTop, cs.paddingBottom].map((v) => parseFloat(v) || 0);
+        return { x: Math.max(0, Math.round(r.left + pl - base.left)), y: Math.max(0, Math.round(r.top + pt - base.top)),
+          w: Math.max(8, Math.round(r.width - pl - pr)), h: Math.max(8, Math.round(r.height - pt - pb)) };
+      };
+      const nodes: FreeNode[] = [];
+      let z = 1;
+      for (const row of design.settings.rows) {
+        const el = root.querySelector<HTMLElement>(`[data-row="${row.id}"]`);
+        if (!el) continue;
+        const rb = box(el);
+        if (row.background) nodes.push({ id: `bg-${row.id}`, type: "shape", ...rb, rot: 0, z: z++, props: { shape: "rect", background: row.background } });
+        if (row.divider) {
+          // The line between columns becomes a thin shape of the same colour.
+          [...el.querySelectorAll<HTMLElement>(".cv-cell")].slice(0, -1).forEach((c, i) => {
+            const cb = c.getBoundingClientRect();
+            nodes.push({ id: `div-${row.id}-${i}`, type: "shape", x: Math.round(cb.right - base.left) - 1, y: rb.y, w: 2, h: rb.h, rot: 0, z: z++,
+              props: { shape: "rect", background: design.settings.accent } });
+          });
+        }
+      }
+      for (const b of design.blocks) {
+        const el = root.querySelector<HTMLElement>(`[data-block="${b.id}"]`);
+        if (el) nodes.push({ id: b.id, type: b.type, ...box(el), rot: 0, z: z++, props: { ...b.props } });
+      }
+      const st = design.settings;
+      return { mode: "freeform", nodes, settings: { width: st.width, font: st.font, font_size: st.font_size, text_color: st.text_color, accent: st.accent, muted: st.muted ?? "#6b7785", background: "", grid: 8 } };
+    } finally {
+      wrap?.classList.remove("measuring");
+      if (hadGuides) wrap?.classList.remove("no-guides");
     }
-    for (const b of design.blocks) {
-      const el = root.querySelector<HTMLElement>(`[data-block="${b.id}"]`);
-      if (el) nodes.push({ id: b.id, type: b.type, ...box(el), rot: 0, z: z++, props: { ...b.props } });
-    }
-    const st = design.settings;
-    hist.commit({ mode: "freeform", nodes, settings: { width: st.width, font: st.font, font_size: st.font_size, text_color: st.text_color, accent: st.accent, muted: st.muted ?? "#6b7785", background: "", grid: 8 } } as FreeformDesign);
+  };
+  const convertToFreeform = () => {
+    if (readOnly) return;
+    const f = measureFreeform();
+    if (!f) return;
+    hist.commit(f);
     setSelected(null); selectRow(null);
+  };
+  // Open in the canvas automatically, unless this person chose the old editor. Saved only once they
+  // change something, so just opening a signature never makes a new draft.
+  const [classic, setClassic] = useState(() => { try { return localStorage.getItem("sg.editor") === "classic"; } catch { return false; } });
+  const autoFrom = useRef<Design | null>(null);
+  // A design picked with "Change design" is an edit: converted in place (one undo step back to the old
+  // design) and saved like any other change.
+  const applyAsEdit = useRef(false);
+  const [picking, setPicking] = useState(false);
+  const applyDesign = (d: AnyDesign) => {
+    setPicking(false);
+    if (!isFreeform(d)) applyAsEdit.current = true;
+    hist.commit(d);
+    setMode("design"); setSelected(null); selectRow(null);
+  };
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (!design || mode !== "design" || classic) return;
+    let cancelled = false;
+    (async () => {
+      // Wait for pictures, whose height decides where everything under them sits.
+      const imgs = [...document.querySelectorAll<HTMLImageElement>(".cv-sig img")];
+      await Promise.race([Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; })))), new Promise((r) => setTimeout(r, 1500))]);
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      if (cancelled) return;
+      const f = measureFreeform();
+      if (!f) { setClassic(true); return; }  // couldn't measure: stay in the old editor rather than show nothing
+      if (applyAsEdit.current) { applyAsEdit.current = false; hist.patch(f); return; }
+      autoFrom.current = design;
+      hist.reset(f);
+      setSavedJSON(JSON.stringify(f));
+      setOpened(true);
+    })();
+    return () => { cancelled = true; };
+  }, [design, mode, classic]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chooseClassic = (on: boolean) => {
+    try { localStorage.setItem("sg.editor", on ? "classic" : "canvas"); } catch { /* storage unavailable */ }
+    setClassic(on);
+    if (on && autoFrom.current && opened) {
+      const back = autoFrom.current;
+      hist.reset(back); setSavedJSON(JSON.stringify(back)); setOpened(false);
+    }
   };
   const setBlocks = (blocks: DesignBlock[]) => design && update({ settings: design.settings, blocks });
   const setSettings = (patch: Partial<Design["settings"]>, key = "") => design && update({ settings: { ...design.settings, ...patch }, blocks: design.blocks }, key);
@@ -503,6 +572,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
         {canEdit && !pending && (
           <>
+            <button className="ghost" disabled={busy} onClick={() => setPicking(true)} title="Start this signature again from one of the gallery designs (a new draft; the live one changes only after approval)">Change design</button>
             <button className="secondary" disabled={!dirty || busy} onClick={save} title="Changes also save by themselves after two seconds">Save now</button>
             {((!dirty && latest?.status !== "draft") || blockers.length > 0) && (
               <span className="se-hint">{blockers.length ? "Fix the checks first" : "No changes to submit"}</span>
@@ -543,14 +613,25 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         </div>
       )}
 
+      {mode === "design" && ff && opened && autoFrom.current && (
+        <div className="note" style={{ margin: "0 0 8px" }}>
+          Opened in the canvas: drag, resize or rotate anything. Your saved signature changes only when you edit it.{" "}
+          <button className="link-button" onClick={() => chooseClassic(true)}>Use the old rows-and-columns editor</button>
+        </div>
+      )}
       {mode === "design" && ff && (
         <FreeformStudio design={ff} brand={brand.data} person={person} readOnly={readOnly} canUpload={me.role === "admin"}
           onChange={(d, key) => update(d, key)} onPatch={(d: FreeformDesign) => { if (!readOnly) hist.patch(d); }}
           onPersonPhoto={setPersonPhoto} problems={layoutProblems} lockBar={lockBar} preview={previewPane} />
       )}
 
+      {mode === "design" && design && classic && (
+        <div className="note" style={{ margin: "0 0 8px" }}>
+          You're in the rows-and-columns editor. <button className="link-button" onClick={() => chooseClassic(false)}>Open in the canvas</button> to place anything anywhere.
+        </div>
+      )}
       {mode === "design" && design && (
-        <div className="se-body">
+        <div className={`se-body ${classic ? "" : "se-opening"}`}>
           <aside className="se-toolbox" aria-label="Toolbox">
             {TOOLBOX.map((g) => (
               <div key={g.group} className="tb-group">
@@ -599,6 +680,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         </div>
       )}
 
+      {picking && <DesignPicker person={person?.email ?? me.email} onClose={() => setPicking(false)} onPick={applyDesign} />}
       {mode === "html" && !anyDesign && (
         <OlderHtmlView rendered={rendered} report={report} people={people.data ?? []}
           previewAs={previewAs} setPreviewAs={setPreviewAs} audience={audience} setAudience={setAudience}
@@ -920,8 +1002,13 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
         : <div className="cv-photo cv-missing" title="No photo for this person: hidden in their email" style={{ width: size, height: size, borderRadius: radius, background: accent }}>
           {who.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>, { paddingBottom: 8 });
     }
-    case "name":
-      return row(typedText(p.text) || who.name, { fontSize: num(p.size, fs + 4), fontWeight: p.bold === false ? 400 : 700, color: hex(p.color, s.text_color), lineHeight: 1.3 });
+    case "name": {
+      const own = typedText(p.text);
+      const cred = !own && p.show_credentials !== false && who.credentials ? `, ${who.credentials}` : "";
+      const pron = !own && p.show_pronouns !== false && who.pronouns
+        ? <span style={{ fontSize: Math.max(10, num(p.size, fs + 4) - 5), fontWeight: 400, color: s.muted ?? "#6b7785" }}> ({who.pronouns})</span> : null;
+      return row(<>{own || who.name}{cred}{pron}</>, { fontSize: num(p.size, fs + 4), fontWeight: p.bold === false ? 400 : 700, color: hex(p.color, s.text_color), lineHeight: 1.3 });
+    }
     case "title": {
       const own = typedText(p.text);
       const parts = [own || who.job_title];
@@ -936,6 +1023,9 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
       const vals: Record<string, [string, string]> = {
         phone: ["T", pick("phone", who.phone)], mobile: ["M", pick("mobile", who.mobile)], email: ["E", pick("email", who.email)],
         website: ["W", pick("website", site).replace(/^https?:\/\//, "").replace(/\/$/, "")],
+        office: ["A", pick("office", [who.office_location, who.city, who.country].filter(Boolean).join(", "))],
+        booking_url: ["B", typedText(typed.booking_url) || (who.booking_url ? "Book a meeting" : "")],
+        personal_linkedin: ["in", typedText(typed.personal_linkedin) || (who.personal_linkedin ? "LinkedIn profile" : "")],
       };
       const labels = (p.labels ?? {}) as Record<string, string | undefined>;
       const showLabels = p.show_labels !== false;
@@ -983,7 +1073,8 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
         const meta = NETWORKS.find((x) => x[0] === n);
         if (!meta) return null;
         const own = /^https?:\/\/\S+$/i.test(typedText(urls[n]));
-        const has = own || (!!meta[2] && !!brand?.[meta[2]]);
+        const personal = n === "linkedin" && p.linkedin_from === "person" && !!who.personal_linkedin;
+        const has = own || personal || (!!meta[2] && !!brand?.[meta[2]]);
         const tint = p.colors === "network" ? meta[4] : p.colors === "grey" ? "#5b6b7c" : p.colors === "custom" ? hex(p.color, accent) : accent;
         const look: CSSProperties = style === "text"
           ? { display: "inline-block", marginRight: 14, color: tint, fontSize: size, fontWeight: 700 }
@@ -1000,10 +1091,12 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
     }
     case "address":
       return row(typedText(p.text) || brand?.address || <span className="cv-dim">Address: double-click to type one, or set it in the Brand kit</span>, { fontSize: fs - 2, color: hex(p.color, muted) });
-    case "button":
-      return row(<span className={p.url ? "" : "cv-missing"} title={p.url ? "" : "Add a link: buttons without one are left out"}
+    case "button": {
+      const has = p.link_to === "booking" ? !!who.booking_url : !!p.url;
+      return row(<span className={has ? "" : "cv-missing"} title={has ? "" : p.link_to === "booking" ? "This person has no booking link: left out of their email" : "Add a link: buttons without one are left out"}
         style={{ display: "inline-block", padding: "7px 14px", background: hex(p.color, accent), color: "#fff", borderRadius: 4, fontWeight: 700, fontSize: fs - 1 }}>
         {String(p.label || "Book a meeting")}</span>, { padding: "8px 0 2px" });
+    }
     case "delegation":
       return row(<>{typedText(p.prefix).slice(0, 60) || "on behalf of"} <b>Arjun Rao</b>, Finance Director</>, { fontSize: fs - 1, color: muted, opacity: 0.7 });
     case "verification":
@@ -1178,7 +1271,8 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
         <div className="pp-field"><span>{who}'s photo</span>
           <span className="row tight">
             {person?.photo_url ? <img src={person.photo_url} alt="" className="photo-thumb small" /> : <span className="photo-thumb small empty" aria-hidden="true">{who.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span>}
-            {canUpload && person && !photoFromDirectory && <ImageUpload label={person.photo_url ? "Change photo" : `Upload ${who.split(" ")[0]}'s photo`} onUploaded={onPersonPhoto} />}
+            {canUpload && person && !photoFromDirectory && <ImageUpload crop={p.shape === "square" ? "square" : "circle"} label={person.photo_url ? "Change photo" : `Upload ${who.split(" ")[0]}'s photo`} onUploaded={onPersonPhoto} />}
+            {canUpload && person?.photo_url && !photoFromDirectory && <AdjustPhoto url={person.photo_url} shape={p.shape === "square" ? "square" : "circle"} onUploaded={onPersonPhoto} />}
             {canUpload && person?.photo_url && !photoFromDirectory && <button type="button" className="link-button" onClick={() => onPersonPhoto("")}>Remove</button>}
           </span>
           <small>{photoFromDirectory ? "From your directory; change it in Microsoft 365." : "Saved on their profile, so each person gets their own photo. Pick another person in the preview to upload theirs."}{!canUpload ? " Only admins can upload photos." : ""}</small>
@@ -1189,12 +1283,15 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
         </div></Field>
         {n("size", "Size (px)", 40, 140, 72)}
         {info(<>Left out for anyone without a photo. You can also upload photos on <Link to="/people">People</Link>, or let people upload their own (<Link to="/settings/automation">Automation</Link>).</>)}</>}
-      {block.type === "name" && <>{fixedField("Name", person?.name)}{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}{c("color", "Colour", "#1f2933")}{profile("name")}</>}
+      {block.type === "name" && <>{fixedField("Name", person?.name)}{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}
+        {b("show_credentials", "Add credentials (e.g. MBA, PMP)", true)}{b("show_pronouns", "Add pronouns (e.g. she/her)", true)}
+        {c("color", "Colour", "#1f2933")}{profile("name, credentials and pronouns (each left out when empty)")}</>}
       {block.type === "title" && <>{fixedField("Job title", person?.job_title)}{b("show_department", "Department", true)}{b("show_company", "Company name")}{c("color", "Colour", "#2878d0")}{profile("job title and department")}</>}
-      {block.type === "contact" && <>{multi("fields", [["phone", "Phone"], ["mobile", "Mobile"], ["email", "Email"], ["website", "Website"]], CONTACT)}
+      {block.type === "contact" && <>{multi("fields", [["phone", "Phone"], ["mobile", "Mobile"], ["email", "Email"], ["website", "Website"], ["office", "Office"], ["booking_url", "Booking link"], ["personal_linkedin", "LinkedIn profile"]], CONTACT)}
         {((p.fields as string[] | undefined) ?? CONTACT).map((f) => {
-          const label = { phone: "Phone", mobile: "Mobile", email: "Email", website: "Website" }[f] ?? f;
-          const own = f === "website" ? brand?.website : person?.[f as "phone" | "mobile" | "email"];
+          const label = ({ phone: "Phone", mobile: "Mobile", email: "Email", website: "Website", office: "Office", booking_url: "Booking link", personal_linkedin: "LinkedIn profile" } as Record<string, string>)[f] ?? f;
+          const own = f === "website" ? brand?.website : f === "office" ? [person?.office_location, person?.city, person?.country].filter(Boolean).join(", ")
+            : person?.[f as "phone" | "mobile" | "email" | "booking_url" | "personal_linkedin"];
           return (
             <Field key={f} label={`${label} (optional fixed text)`}>
               <input value={values[f] ?? ""} maxLength={200} disabled={disabled} placeholder={own ? `${own} (${f === "website" ? "from the Brand kit" : "each person's own"})` : f === "website" ? "From the Brand kit" : "Each person's own"}
@@ -1206,14 +1303,14 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
         {p.show_labels !== false && (
           <div className="pp-pair wrap">
             {((p.fields as string[] | undefined) ?? CONTACT).map((f) => (
-              <Field key={f} label={`Label: ${({ phone: "Phone", mobile: "Mobile", email: "Email", website: "Website" } as Record<string, string>)[f] ?? f}`}>
-                <input value={(p.labels as Record<string, string> | undefined)?.[f] ?? { phone: "T", mobile: "M", email: "E", website: "W" }[f] ?? ""} maxLength={20} disabled={disabled}
+              <Field key={f} label={`Label: ${({ phone: "Phone", mobile: "Mobile", email: "Email", website: "Website", office: "Office", booking_url: "Booking link", personal_linkedin: "LinkedIn profile" } as Record<string, string>)[f] ?? f}`}>
+                <input value={(p.labels as Record<string, string> | undefined)?.[f] ?? ({ phone: "T", mobile: "M", email: "E", website: "W", office: "A", booking_url: "B", personal_linkedin: "in" } as Record<string, string>)[f] ?? ""} maxLength={20} disabled={disabled}
                   onChange={(e) => onChange({ labels: { ...((p.labels as Record<string, string>) ?? {}), [f]: e.target.value } }, `l-${f}`)} />
               </Field>
             ))}
           </div>
         )}
-        {b("inline", "All on one line")}{profile("phone numbers and email (empty ones are left out)")}</>}
+        {b("inline", "All on one line")}{c("color", "Text colour", "#1f2933")}{profile("phone numbers, email, office and links (empty ones are left out)")}</>}
       {block.type === "text" && <>
         <Field label="Text"><textarea rows={3} value={String(p.text ?? "")} disabled={disabled} onChange={(e) => onChange({ text: e.target.value }, "text")} /></Field>
         {n("size", "Size (px)", 9, 20, 12)}{b("bold", "Bold")}{b("italic", "Italic")}{c("color", "Colour", "#1f2933")}
@@ -1269,6 +1366,8 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           <Field label="Colour">{seg("colors", colors, [["accent", "Brand"], ["network", "Each network's"], ["grey", "Grey"], ["custom", "Custom"]])}</Field>
           {colors === "custom" && c("color", "Custom colour", "#2878d0")}
           <Field label="Size">{seg("size", (p.size as string) ?? "small", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]])}</Field>
+          {chosen.includes("linkedin") && <Field label="LinkedIn opens">{seg("linkedin_from", p.linkedin_from === "person" ? "person" : "company", [["company", "Company page"], ["person", "Each person's profile"]])}</Field>}
+          {p.linkedin_from === "person" && chosen.includes("linkedin") && info(<>Each person's LinkedIn profile from <Link to="/people">People</Link>; the company page for anyone without one.</>)}
           <div className="pp-field"><span>Networks and links</span></div>
           {NETWORKS.map(([key, label, field]) => {
             const on = chosen.includes(key);
@@ -1286,8 +1385,17 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           {info(<>Empty links use the <Link to="/settings/brand">Brand kit</Link>'s, so one change there updates every signature. A network with no link is left out of the email (faded here). "Icons" are round images, so they stay round in every email app; "Round" marks show as squares in older Outlook for Windows.</>)}
         </>;
       })()}
-      {block.type === "button" && <>{t("label", "Label", "Book a meeting")}{t("url", "Link", "https://", "Must start with https://")}{c("color", "Colour", "#2878d0")}
-        {info(p.url ? "Double-click the button on the canvas to change its label." : "Add a link: a button without one is left out of the email.")}</>}
+      {block.type === "button" && <>{t("label", "Label", "Book a meeting")}
+        <Field label="Opens"><div className="seg">
+          {([["url", "A fixed link"], ["booking", "Each person's booking link"]] as const).map(([v, l]) => (
+            <button key={v} type="button" className={(p.link_to === "booking" ? "booking" : "url") === v ? "on" : ""} disabled={disabled}
+              onClick={() => onChange({ link_to: v === "booking" ? "booking" : undefined })}>{l}</button>
+          ))}
+        </div></Field>
+        {p.link_to !== "booking" && t("url", "Link", "https://", "Must start with https://")}{c("color", "Colour", "#2878d0")}
+        {info(p.link_to === "booking"
+          ? <>Each person's own booking page (Bookings, Calendly…), set on <Link to="/people">People</Link> or by them. Left out for anyone without one.</>
+          : p.url ? "Double-click the button on the canvas to change its label." : "Add a link: a button without one is left out of the email.")}</>}
       {block.type === "address" && <>
         <Field label="Address (optional fixed text)"><input value={String(p.text ?? "")} maxLength={200} disabled={disabled}
           placeholder={brand?.address ? `${brand.address} (Brand kit)` : "Type an address"} onChange={(e) => onChange({ text: e.target.value }, "text")} /></Field>
@@ -1437,5 +1545,46 @@ function OlderHtmlView({ rendered, report, canConvert, onConvert, ...c }: Previe
         <Checks report={report} />
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- change design
+
+/** The gallery, to restart a signature from a design. The result is a draft: nothing changes for anyone
+ * until it's approved, and Undo brings the previous design back. */
+function DesignPicker({ person, onClose, onPick }: { person: string; onClose: () => void; onPick: (d: AnyDesign) => void }) {
+  const [items, setItems] = useState<{ id: string; name: string; description?: string; group?: string; design: AnyDesign; preview?: string }[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    (async () => {
+      const list = await api<{ id: string; name: string; description?: string; group?: string; design: AnyDesign }[]>("/designer/starters");
+      setItems(list);
+      await Promise.all(list.map(async (x) => {
+        const c = await api<{ html: string }>("/designer/compile", { body: { design: x.design } });
+        const r = await api<{ html: string }>("/templates/preview", { body: { html: c.html, employee_email: person, with_extras: false } });
+        setItems((all) => all.map((y) => (y.id === x.id ? { ...y, preview: r.html } : y)));
+      }));
+    })().catch((e: Error) => setError(e.message));
+  }, [person]);
+  return (
+    <Drawer title="Change design" onClose={onClose} width={900}>
+      <p className="sub" style={{ marginTop: 0 }}>Pick a design to start this signature again from. It becomes a new draft: people keep the live signature until it's approved, and Undo (Ctrl+Z) brings the current design back.</p>
+      {error && <div className="note bad">{error}</div>}
+      {[...new Set(items.map((x) => x.group ?? "Layouts"))].map((g) => (
+        <div key={g}>
+          <h3 className="pick-group">{g === "Gallery" ? "Designs" : g === "Classic" ? "Classic layouts" : g}</h3>
+          <div className="pick-grid">
+            {items.filter((x) => (x.group ?? "Layouts") === g).map((x) => (
+              <button key={x.id} className="pick" onClick={() => onPick(x.design)}>
+                <SignatureThumb html={x.preview ?? ""} height={120} />
+                <span>{x.name}</span>
+                {x.description && <small className="pick-desc">{x.description}</small>}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {items.length === 0 && !error && <p className="sub">Loading designs…</p>}
+    </Drawer>
   );
 }

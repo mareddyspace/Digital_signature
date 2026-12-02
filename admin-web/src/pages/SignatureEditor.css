@@ -212,3 +212,6 @@ body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-selec
 }
 .cv-wrap:not(.no-guides) .cv-el:hover > .cv-tag { background: #8a9ae0; }
 .cv-wrap:not(.no-guides) .cv-el.sel > .cv-tag { background: #5b6fd0; }
+/* While a rows-and-columns signature is measured to open in the canvas, it isn't shown. */
+.se-opening .se-canvas, .se-opening .cv-wrap { opacity: 0; }
+.cv-wrap.measuring .cv-tag, .cv-wrap.measuring .cv-when { display: none !important; }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmt, type Delegation, type Employee, type Permission } from "../api";
-import { Badge, ErrorNote, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, photoFile, useLoad } from "../ui";
+import { AdjustPhoto, Badge, ErrorNote, ImageUpload, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, photoFile, useLoad } from "../ui";
 
 interface MyTrustData {
   me: { name: string; email: string; job_title: string; department: string };
@@ -144,7 +144,11 @@ function InstallInOutlook({ html }: { html: string }) {
 }
 
 type Details = Employee & { editable: string[]; from_directory: string[] };
-const FIELD_TEXT: Record<string, string> = { job_title: "Job title", phone: "Phone", mobile: "Mobile", photo_url: "Photo" };
+const FIELD_TEXT: Record<string, string> = {
+  job_title: "Job title", phone: "Phone", mobile: "Mobile", photo_url: "Photo", office_location: "Office", city: "City", country: "Country",
+  pronouns: "Pronouns", credentials: "Credentials", personal_linkedin: "LinkedIn profile", booking_url: "Booking link",
+};
+const HINT: Record<string, string> = { pronouns: "e.g. she/her", credentials: "e.g. MBA, PMP", personal_linkedin: "https://www.linkedin.com/in/…", booking_url: "https://…" };
 
 /** The person's own signature details; fields an admin opened for self-service can be filled in here. */
 function MyDetails({ onSaved }: { onSaved: () => void }) {
@@ -163,7 +167,6 @@ function MyDetails({ onSaved }: { onSaved: () => void }) {
     catch (e) { setMsg({ good: false, text: (e as Error).message }); }
     finally { setBusy(false); }
   };
-  const uploadPhoto = (file: File) => photoAction(async () => api("/me/photo", { body: await photoFile(file) }), "Photo saved. Your signature uses it from your next email.");
   const removePhoto = () => photoAction(() => api("/me/details", { method: "PUT", body: { photo_url: "" } }), "Photo removed.");
   const save = async () => {
     setBusy(true); setMsg(null);
@@ -179,10 +182,10 @@ function MyDetails({ onSaved }: { onSaved: () => void }) {
       <h2 style={{ margin: 0 }}>Your details</h2>
       <p className="sub" style={{ marginTop: 4 }}>What your signature shows. Most of it comes from your company directory{me.editable.length ? "; where the directory has nothing, you can fill in the fields below." : "."}</p>
       <div className="form-grid">
-        {(["job_title", "phone", "mobile"] as const).map((f) => (
+        {(["job_title", "phone", "mobile", "office_location", "city", "country", "pronouns", "credentials", "personal_linkedin", "booking_url"] as const).map((f) => (
           <label key={f} className="field">{FIELD_TEXT[f]}
-            <input value={value(f)} disabled={!canEdit(f) || busy} maxLength={f === "job_title" ? 200 : 50}
-              onChange={(e) => setForm((x) => ({ ...x, [f]: e.target.value }))} placeholder={canEdit(f) ? "Not set" : ""} />
+            <input value={value(f)} disabled={!canEdit(f) || busy} maxLength={f === "job_title" || f === "office_location" ? 200 : f === "booking_url" || f === "personal_linkedin" ? 300 : f === "pronouns" ? 40 : 100}
+              onChange={(e) => setForm((x) => ({ ...x, [f]: e.target.value }))} placeholder={canEdit(f) ? HINT[f] ?? "Not set" : ""} />
             <small className="sub">{me.from_directory.includes(f) ? "From your company directory" : canEdit(f) ? "You can fill this in" : "Ask your admin"}</small>
           </label>
         ))}
@@ -192,10 +195,12 @@ function MyDetails({ onSaved }: { onSaved: () => void }) {
           {me.photo_url ? <img src={me.photo_url} alt="Your photo" className="photo-thumb" /> : <span className="photo-thumb empty" aria-hidden="true">{me.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span>}
           {canEdit("photo_url") ? (
             <span className="row tight">
-              <label className={`file-button small ${busy ? "disabled" : ""}`}>{busy ? "Uploading…" : me.photo_url ? "Change photo" : "Upload photo"}
-                <input type="file" accept="image/png,image/jpeg,image/gif" disabled={busy}
-                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadPhoto(f); }} />
-              </label>
+              <ImageUpload crop="circle" disabled={busy} label={me.photo_url ? "Change photo" : "Upload photo"}
+                upload={async (f) => (await api<{ photo_url: string }>("/me/photo", { body: await photoFile(f) })).photo_url}
+                onUploaded={() => { setMsg({ good: true, text: "Photo saved. Your signature uses it from your next email." }); d.reload(); onSaved(); }} />
+              {me.photo_url && <AdjustPhoto url={me.photo_url} disabled={busy}
+                upload={async (f) => (await api<{ photo_url: string }>("/me/photo", { body: await photoFile(f) })).photo_url}
+                onUploaded={() => { setMsg({ good: true, text: "Photo saved. Your signature uses it from your next email." }); d.reload(); onSaved(); }} />}
               {me.photo_url && <button type="button" className="link-button" disabled={busy} onClick={() => removePhoto()}>Remove</button>}
             </span>
           ) : <small className="sub">{me.from_directory.includes("photo_url") ? "From your company directory" : "Ask your admin"}</small>}

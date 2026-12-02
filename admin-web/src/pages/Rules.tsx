@@ -622,25 +622,25 @@ function Coverage() {
 
 interface RecipientRules {
   domains: { domain: string; source: string }[];
-  extra: string[]; excluded: string[]; subdomains: boolean; aliases: number;
+  extra: string[]; excluded: string[]; subdomains: boolean; aliases: number; self_as: "external" | "internal";
 }
 
 function InternalDomains({ me, onSaved }: { me: Employee; onSaved: () => void }) {
   const data = useLoad(() => api<RecipientRules>("/settings/recipients"));
-  const [form, setForm] = useState<{ extra: string; excluded: string; subdomains: boolean } | null>(null);
+  const [form, setForm] = useState<{ extra: string; excluded: string; subdomains: boolean; self_as: "external" | "internal" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const canEdit = me.role === "admin";
   useEffect(() => {
-    if (data.data && !form) setForm({ extra: data.data.extra.join("\n"), excluded: data.data.excluded.join("\n"), subdomains: data.data.subdomains });
+    if (data.data && !form) setForm({ extra: data.data.extra.join("\n"), excluded: data.data.excluded.join("\n"), subdomains: data.data.subdomains, self_as: data.data.self_as });
   }, [data.data, form]);
   const save = async () => {
     if (!form) return;
     setError(null); setSaved(false);
     const list = (t: string) => t.split(/[\s,;]+/).filter(Boolean);
     try {
-      const r = await api<RecipientRules>("/settings/recipients", { method: "PUT", body: { extra: list(form.extra), excluded: list(form.excluded), subdomains: form.subdomains } });
-      data.reload(); setForm({ extra: r.extra.join("\n"), excluded: r.excluded.join("\n"), subdomains: r.subdomains });
+      const r = await api<RecipientRules>("/settings/recipients", { method: "PUT", body: { extra: list(form.extra), excluded: list(form.excluded), subdomains: form.subdomains, self_as: form.self_as } });
+      data.reload(); setForm({ extra: r.extra.join("\n"), excluded: r.excluded.join("\n"), subdomains: r.subdomains, self_as: r.self_as });
       setSaved(true); onSaved();
     } catch (e) { setError((e as Error).message); }
   };
@@ -667,6 +667,14 @@ function InternalDomains({ me, onSaved }: { me: Employee; onSaved: () => void })
           <span className="sub">Wins over the list above. A colleague's own address still counts as internal.</span>
         </label>
         <Toggle checked={form.subdomains} disabled={!canEdit} onChange={(v) => setForm({ ...form, subdomains: v })} label="Include subdomains (for example mail.yourcompany.com)" />
+        <div className="field">Email only to yourself
+          <span className="seg">
+            {([["external", "Full signature (as outside)"], ["internal", "Colleague signature"]] as const).map(([v, l]) => (
+              <button key={v} type="button" className={form.self_as === v ? "on" : ""} disabled={!canEdit} onClick={() => setForm({ ...form, self_as: v })}>{l}</button>
+            ))}
+          </span>
+          <span className="sub">Notes and test emails to your own address. The full signature shows what customers see.</span>
+        </div>
         <ErrorNote error={error} />
         {canEdit ? <div className="row"><button onClick={save}>Save</button>{saved && <span className="sub">Saved. Outlook uses it from the next email.</span>}</div>
           : <p className="sub">Only an admin can change this.</p>}

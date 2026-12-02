@@ -105,7 +105,8 @@ export default function Automation({ me }: { me: Employee }) {
             <p className="sub" style={{ marginTop: 4 }}>Fields people may fill in themselves on My signature, only while the directory has no value. Job title stays with admins and the directory.</p>
             {selfService.data?.available.map((f) => (
               <div key={f} className="switch-row">
-                <Toggle label={({ phone: "Phone", mobile: "Mobile", photo_url: "Photo (people upload their own)" } as Record<string, string>)[f] ?? f} checked={selfService.data!.fields.includes(f)} disabled={!isAdmin || busy}
+                <Toggle label={({ phone: "Phone", mobile: "Mobile", photo_url: "Photo (people upload their own)", office_location: "Office", city: "City", country: "Country",
+                  pronouns: "Pronouns", credentials: "Credentials", personal_linkedin: "LinkedIn profile", booking_url: "Booking link" } as Record<string, string>)[f] ?? f} checked={selfService.data!.fields.includes(f)} disabled={!isAdmin || busy}
                   onChange={(v) => run(() => api("/settings/self-service", { method: "PUT", body: { fields: v ? [...selfService.data!.fields, f] : selfService.data!.fields.filter((x) => x !== f) } }).then(() => selfService.reload()), "Saved.")} />
               </div>
             ))}

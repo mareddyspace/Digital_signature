@@ -174,6 +174,19 @@ def check(template_html: str, brand: dict | None = None, *, external: bool | Non
         add("warning", "links", f"{len(plain_http)} link(s) use http:// instead of https://")
     elif hrefs:
         passed.append("Links are secure")
+    # Every visible link must go somewhere: a web page, an email address, a phone number or a field
+    # that holds one. An icon or button that opens nothing is worse than none (2 Dec 2026).
+    dead = [h for h in hrefs if not h.strip() or h.strip() == "#" or not (
+        h.lower().startswith(("https://", "http://", "mailto:", "tel:")) or h.startswith("{{"))]
+    if dead:
+        add("critical", "links", f"{len(dead)} link(s) go nowhere ({', '.join(sorted(set(d or 'empty' for d in dead))[:3])}): "
+            "give each button, icon and image link a full https://, mailto: or tel: address")
+    unguarded = sorted({h[2:-2] for h in hrefs if re.fullmatch(r"\{\{(\w+)\}\}", h) and f"{{{{#{h[2:-2]}}}}}" not in template_html})
+    empty_brand = [f for f in unguarded if brand is not None and f in brand and not brand.get(f)]
+    if empty_brand:
+        add("warning", "links", f"Link to an empty Brand kit field ({', '.join(empty_brand)}): fill it in the Brand kit")
+    if hrefs and not dead:
+        passed.append("Every link has a destination")
 
     # 10. Sender verification on external signatures
     if external is not False and "{{verification_code}}" not in template_html:

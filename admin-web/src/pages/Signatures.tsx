@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
-import { Badge, ErrorNote, Page, ScoreBadge, SignatureThumb, StateBadge, useLoad } from "../ui";
+import { Badge, Drawer, ErrorNote, Page, ScoreBadge, SignaturePreview, SignatureThumb, StateBadge, useLoad } from "../ui";
 import AssignDialog from "./Assign";
 
 export interface TemplateRow {
@@ -30,6 +30,7 @@ export default function Signatures({ me }: { me: Employee }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [assigning, setAssigning] = useState<TemplateRow | null>(null);
+  const [details, setDetails] = useState<TemplateRow | null>(null);
   const employees = useLoad(() => api<Employee[]>("/employees").catch(() => [] as Employee[]));
   const canEdit = me.role === "admin" || me.role === "dept_admin";
   const canAssign = me.role === "admin";
@@ -138,6 +139,7 @@ export default function Signatures({ me }: { me: Employee }) {
                 </div>
                 <div className="sig-row-actions">
                   <Link to={`/signatures/${t.id}`} className="btn secondary small">{canEdit ? "Edit" : "View"}</Link>
+                  <button className="ghost small" aria-label={`Details of ${t.name}`} onClick={() => setDetails(t)}>Details</button>
                   {canAssign && <button className="ghost small" aria-label={`Assign ${t.name}`} onClick={() => { setNotice(null); setAssigning(t); }}>Assign</button>}
                   {canEdit && t.latest?.design && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={() => duplicate(t)}>Duplicate</button>}
                   <Link to={`/rules?template=${t.id}`} className="btn ghost small" aria-label={`Rules using ${t.name}`}>Rules</Link>
@@ -168,6 +170,10 @@ export default function Signatures({ me }: { me: Employee }) {
         </table>
       )}
 
+      {details && (
+        <SignatureDetails t={details} me={me} rules={usedBy[details.id] ?? []} score={scoreOf(details.id)} canEdit={canEdit} canAssign={!!canAssign}
+          onClose={() => setDetails(null)} onAssign={() => { setAssigning(details); setDetails(null); }} onDuplicate={() => duplicate(details)} />
+      )}
       {assigning && (
         <AssignDialog template={assigning} people={employees.data ?? []} policies={policies.data ?? []}
           onClose={() => setAssigning(null)}
@@ -199,8 +205,8 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
 }) {
   const [mode, setMode] = useState<Start>(start);
   const [name, setName] = useState("");
-  const [starters, setStarters] = useState<{ id: string; name: string; design: Design; html?: string; preview?: string }[]>([]);
-  const [picked, setPicked] = useState<string>("corporate");
+  const [starters, setStarters] = useState<{ id: string; name: string; description?: string; group?: string; design: Design; html?: string; preview?: string }[]>([]);
+  const [picked, setPicked] = useState<string>("executive");
   const [prompt, setPrompt] = useState("");
   const [variants, setVariants] = useState<(AiVariant & { preview?: string })[]>([]);
   const [pickedAi, setPickedAi] = useState(0);
@@ -216,7 +222,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
 
   useEffect(() => {
     (async () => {
-      const list = await api<{ id: string; name: string; design: Design }[]>("/designer/starters");
+      const list = await api<{ id: string; name: string; description?: string; group?: string; design: Design }[]>("/designer/starters");
       const full = await Promise.all(list.map(async (s) => {
         const c = await api<{ html: string }>("/designer/compile", { body: { design: s.design } });
         return { ...s, html: c.html, preview: await render(c.html) };
@@ -279,15 +285,23 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
           </div>
           <ErrorNote error={error} />
           {mode === "layout" && (
-            <div className="pick-grid">
-              {starters.map((s) => (
-                <button key={s.id} className={`pick ${picked === s.id ? "on" : ""}`} onClick={() => setPicked(s.id)} aria-pressed={picked === s.id}>
-                  <SignatureThumb html={s.preview ?? ""} height={120} />
-                  <span>{s.name}</span>
-                </button>
+            <>
+              {[...new Set(starters.map((s) => s.group ?? "Layouts"))].map((g) => (
+                <div key={g}>
+                  <h3 className="pick-group">{g === "Gallery" ? "Designs" : g === "Classic" ? "Classic layouts" : g}</h3>
+                  <div className="pick-grid">
+                    {starters.filter((s) => (s.group ?? "Layouts") === g).map((s) => (
+                      <button key={s.id} className={`pick ${picked === s.id ? "on" : ""}`} onClick={() => setPicked(s.id)} aria-pressed={picked === s.id}>
+                        <SignatureThumb html={s.preview ?? ""} height={120} />
+                        <span>{s.name}</span>
+                        {s.description && <small className="pick-desc">{s.description}</small>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
-              {starters.length === 0 && !error && <p className="sub">Loading layouts…</p>}
-            </div>
+              {starters.length === 0 && !error && <p className="sub">Loading designs…</p>}
+            </>
           )}
           {mode === "ai" && (
             <>
@@ -320,5 +334,87 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
         </div>
       </div>
     </>
+  );
+}
+
+// ---------------------------------------------------------------- one signature, everything about it
+
+interface Usage { people: { email: string; name: string; department: string; cases: string[] }[]; cases: string[] }
+interface Version { id: number; number: number; status: string; created_by: string; created_at: string; decided_by: string | null; decided_at: string | null; note?: string }
+const CASE_LABEL: Record<string, string> = { external_new: "Outside · new", external_reply: "Outside · reply", internal_new: "Colleagues · new", internal_reply: "Colleagues · reply" };
+
+function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, onAssign, onDuplicate }: {
+  t: TemplateRow; me: Employee; rules: Policy[]; score?: Score; canEdit: boolean; canAssign: boolean;
+  onClose: () => void; onAssign: () => void; onDuplicate: () => void;
+}) {
+  const usage = useLoad(() => api<Usage>(`/templates/${t.id}/usage`), [t.id]);
+  const versions = useLoad(() => api<Version[]>(`/templates/${t.id}/versions`), [t.id]);
+  const [live, setLive] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const draftNewer = !!t.latest && t.latest.status !== "live";
+  useEffect(() => {
+    const render = (html: string) => api<{ html: string }>("/templates/preview", { body: { html, employee_email: me.email } }).then((r) => r.html);
+    if (t.live_html) render(t.live_html).then(setLive).catch(() => setLive(""));
+    if (draftNewer && t.latest) render(t.latest.html).then(setDraft).catch(() => setDraft(""));
+  }, [t, me.email, draftNewer]);
+  const people = usage.data?.people ?? [];
+  return (
+    <Drawer title={t.name} onClose={onClose} width={760}
+      footer={<div className="row tight">
+        <Link to={`/signatures/${t.id}`} className="btn">{canEdit ? "Edit design" : "View design"}</Link>
+        {canAssign && <button className="secondary" onClick={onAssign}>Assign to people</button>}
+        {canEdit && t.latest?.design && <button className="secondary" onClick={onDuplicate}>Duplicate</button>}
+        <Link to={`/rules?template=${t.id}`} className="btn ghost">Rules</Link>
+      </div>}>
+      {t.description && <p className="sub" style={{ marginTop: 0 }}>{t.description}</p>}
+      <dl className="facts">
+        <div><dt>Status</dt><dd><Status t={t} /></dd></div>
+        <div><dt>Live version</dt><dd>{t.live_version ? `v${t.live_version}` : "Not live yet"}</dd></div>
+        <div><dt>Checks</dt><dd>{score ? <ScoreBadge score={score.score} grade={score.grade} /> : <span className="sub">Scored once live</span>}
+          {t.integrity === true && <> <Badge tone="good">Sealed</Badge></>}{t.integrity === false && <> <Badge tone="bad">Tampered: blocked</Badge></>}</dd></div>
+        <div><dt>Editor</dt><dd>{t.latest?.design ? "Designer" : "Older HTML (preview only)"}</dd></div>
+      </dl>
+
+      <div className="section">
+        <h3>{draftNewer ? "Live now" : "Preview"} <span className="sub">as {me.name} would send it</span></h3>
+        {t.live_html ? (live === null ? <p className="sub">Loading…</p> : <SignaturePreview html={live} height={240} />) : <p className="sub">Not live yet: nobody gets this signature until it's approved.</p>}
+      </div>
+      {draftNewer && (
+        <div className="section">
+          <h3>Newer version v{t.latest!.number} <StateBadge state={t.latest!.status} /></h3>
+          {draft === null ? <p className="sub">Loading…</p> : <SignaturePreview html={draft} height={240} />}
+          <p className="sub">{t.latest!.status === "pending" ? "Waiting for approval; people get it once it's approved." : "A draft: submit it for approval when it's ready."}</p>
+        </div>
+      )}
+
+      <div className="section">
+        <h3>Who gets it now <span className="sub">{usage.data ? `${people.length} ${people.length === 1 ? "person" : "people"}` : ""}</span></h3>
+        <p className="sub">Each person is run through your rules, as Outlook does. {rules.length ? <>Rules that pick it: {rules.map((r) => <Link key={r.id} to={`/rules?edit=${r.id}`} className={`rule-chip ${r.enabled ? "" : "off"}`}>{r.name}</Link>)}</> : "No rule picks it."}</p>
+        {usage.error ? <ErrorNote error={usage.error} /> : !usage.data ? <p className="sub">Working it out…</p> : people.length === 0 ? (
+          <p className="note warn">Nobody gets this signature right now{t.live_version ? ": an earlier rule wins for everyone, or no rule uses it." : " (it isn't live)."}</p>
+        ) : (
+          <table className="table compact">
+            <thead><tr><th>Person</th><th>Department</th><th>When</th></tr></thead>
+            <tbody>{people.slice(0, 100).map((p) => (
+              <tr key={p.email}><td>{p.name}<div className="sub">{p.email}</div></td><td>{p.department || <span className="sub">–</span>}</td>
+                <td>{p.cases.map((c) => <Badge key={c}>{CASE_LABEL[c] ?? c}</Badge>)}</td></tr>
+            ))}</tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="section">
+        <h3>Versions</h3>
+        {!versions.data ? <p className="sub">Loading…</p> : (
+          <ol className="version-list">
+            {versions.data.map((v) => (
+              <li key={v.id}><b>v{v.number}</b> <StateBadge state={v.status} /> <span className="sub">by {v.created_by}, {fmt(v.created_at)}
+                {v.decided_by && <> · {v.status === "rejected" ? "rejected" : "approved"} by {v.decided_by}{v.decided_at ? `, ${fmt(v.decided_at)}` : ""}</>}</span>
+                {v.note && <div className="sub">Reason: {v.note}</div>}</li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </Drawer>
   );
 }

@@ -569,3 +569,57 @@ def test_freeform_styling_tables_qr_codes_and_icon_images(client):
     # The preview fills in the person's contact-card address.
     out = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": who["email"]}).json()["html"]
     assert "/qr/c/" in out and "{{qr_card_url}}" not in out
+
+
+def test_gallery_designs_compile_cleanly_and_follow_the_brand(client):
+    from app.rendering import check_template
+    starters = client.get("/api/designer/starters", headers=ADMIN).json()
+    gallery = [s for s in starters if s["group"] == "Gallery"]
+    assert len(gallery) == 12 and all(s["description"] for s in gallery)
+    brand = client.get("/api/brand", headers=ADMIN).json()
+    for s in gallery:
+        out = client.post("/api/designer/compile", headers=ADMIN, json={"design": s["design"]}).json()
+        assert "{{name}}" in out["html"] or "{{#name}}" in out["html"], s["id"]
+        assert not check_template(out["html"]), (s["id"], check_template(out["html"]))
+        assert out["compliance"]["score"] >= 80, (s["id"], out["compliance"])
+    band = next(s for s in gallery if s["id"] == "header-band")
+    assert band["design"]["settings"]["rows"][0]["background"].lower() == brand["primary_color"].lower()
+    # The sales button links to each person's own booking page, and is left out for anyone without one.
+    sales = next(s for s in gallery if s["id"] == "sales")
+    html = client.post("/api/designer/compile", headers=ADMIN, json={"design": sales["design"]}).json()["html"]
+    assert '{{#booking_url}}' in html and 'href="{{booking_url}}"' in html
+    plain = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": "sara.khan@contoso.com"}).json()["html"]
+    assert "Book a meeting" not in plain
+    # A job title's colour is used (it used to be ignored).
+    title = designer.normalize({"settings": {"rows": [{"id": "r1"}]}, "blocks": [{"id": "t", "type": "title", "row": "r1", "col": 0, "props": {"color": "#ffffff"}}]})
+    assert "color:#ffffff" in designer.compile_design(title)
+
+
+def test_signature_usage_lists_who_gets_it(client):
+    templates = {t["name"]: t["id"] for t in client.get("/api/templates", headers=ADMIN).json()}
+    usage = client.get(f"/api/templates/{templates['Short internal']}/usage", headers=ADMIN).json()
+    sara = next(p for p in usage["people"] if p["email"] == "sara.khan@contoso.com")
+    assert "internal_new" in sara["cases"] and "external_new" not in sara["cases"]
+    assert client.get("/api/templates/999999/usage", headers=ADMIN).status_code == 404
+
+
+def test_links_dial_open_and_go_somewhere(client):
+    from app import compliance
+    from app.rendering import render
+    # Phone links: digits and "+" only, in every signature, without re-approving it.
+    out = render('<a href="tel:{{phone}}">{{phone}}</a>', {"phone": "+91 80 4000 1001"})
+    assert 'href="tel:+918040001001"' in out and ">+91 80 4000 1001<" in out
+    # LinkedIn icon set to each person's profile, with the company page as fallback.
+    design = designer.normalize({"settings": {"rows": [{"id": "r1"}]}, "blocks": [
+        {"id": "s", "type": "social", "row": "r1", "col": 0, "props": {"networks": ["linkedin"], "style": "icons", "linkedin_from": "person"}}]})
+    html = designer.compile_design(design)
+    assert 'href="{{linkedin_link}}"' in html
+    assert 'href="https://linkedin.com/in/me"' in render(html, {"personal_linkedin": "https://linkedin.com/in/me", "linkedin_url": "https://linkedin.com/company/x"})
+    assert 'href="https://linkedin.com/company/x"' in render(html, {"linkedin_url": "https://linkedin.com/company/x"})
+    assert "linkedin" not in render(html, {}).lower()  # neither: no icon at all
+    # A link that goes nowhere is critical, and blocks Submit.
+    bad = compliance.check('<table><tr><td><a href="#">Book</a> <a href="www.x.com">x</a></td></tr></table>')
+    assert any(i["rule"] == "links" and i["severity"] == "critical" for i in bad["issues"])
+    t = client.post("/api/templates", headers=ARJUN, json={"name": "Dead link test", "html": '<table><tr><td>{{name}} <a href="#">Book</a></td></tr></table>'}).json()
+    r = client.post(f"/api/templates/{t['id']}/submit", headers=ARJUN)
+    assert r.status_code == 422 and "go nowhere" in str(r.json())

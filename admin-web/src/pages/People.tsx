@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, fmt, type Employee, type SignatureResult } from "../api";
-import { Badge, Drawer, ErrorNote, ImageUpload, Page, SignaturePreview, useLoad } from "../ui";
+import { AdjustPhoto, Badge, Drawer, ErrorNote, ImageUpload, Page, SignaturePreview, useLoad } from "../ui";
 import { assign, AUDIENCE_TEXT, type AssignPolicy, type Audience } from "./Assign";
 
 const ROLE_TEXT: Record<string, string> = { admin: "Administrator", dept_admin: "Department admin", auditor: "Auditor", employee: "Employee" };
@@ -90,7 +90,16 @@ export default function People({ me }: { me: Employee }) {
 }
 
 const initials = (name: string) => name.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
-const EDITABLE: [keyof Pick<Employee, "job_title" | "phone" | "mobile">, string][] = [["job_title", "Job title"], ["phone", "Phone"], ["mobile", "Mobile"]];
+type EditableField = keyof Pick<Employee, "job_title" | "phone" | "mobile" | "office_location" | "city" | "country" | "pronouns" | "credentials" | "personal_linkedin" | "booking_url">;
+const EDITABLE: [EditableField, string, string?][] = [
+  ["job_title", "Job title"], ["phone", "Phone"], ["mobile", "Mobile"],
+  ["office_location", "Office", "e.g. Tower B, Floor 4"], ["city", "City"], ["country", "Country"],
+  ["pronouns", "Pronouns", "e.g. she/her"], ["credentials", "Credentials", "e.g. MBA, PMP"],
+  ["personal_linkedin", "LinkedIn profile", "https://www.linkedin.com/in/…"], ["booking_url", "Booking link", "https://… (Bookings, Calendly)"],
+];
+/** Kept only in SignGuard: the directory never fills these. */
+const PROFILE = new Set(["pronouns", "credentials", "personal_linkedin", "booking_url"]);
+const MAX_LEN: Record<string, number> = { job_title: 200, office_location: 200, city: 100, country: 100, pronouns: 40, credentials: 100, personal_linkedin: 300, booking_url: 300 };
 
 function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
   person: Employee; everyone: Employee[]; canEdit: boolean; onClose: () => void; onSaved: (p: Employee) => void;
@@ -100,7 +109,7 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
   const [saving, setSaving] = useState(false);
   const local = person.local_fields ?? [];
   // A field the directory fills can't be changed here; one that is empty, or was filled in SignGuard, can.
-  const fromDirectory = (f: string) => !!person[f as keyof Employee] && !local.includes(f);
+  const fromDirectory = (f: string) => !PROFILE.has(f) && !!person[f as keyof Employee] && !local.includes(f);
   const startEdit = () => { setForm({ ...Object.fromEntries(EDITABLE.map(([f]) => [f, String(person[f] ?? "")])), photo_url: person.photo_url ?? "" }); setError(null); setEditing(true); };
   const save = async () => {
     const keys = [...EDITABLE.map(([f]) => f as string), "photo_url"];
@@ -141,9 +150,9 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
       <ErrorNote error={error} />
       {editing ? (
         <div className="section">
-          {EDITABLE.map(([f, label]) => (
+          {EDITABLE.map(([f, label, hint]) => (
             <label key={f} className="field">{label}
-              <input value={form[f] ?? ""} maxLength={f === "job_title" ? 200 : 50} disabled={fromDirectory(f) || saving}
+              <input value={form[f] ?? ""} maxLength={MAX_LEN[f] ?? 50} disabled={fromDirectory(f) || saving} placeholder={hint}
                 onChange={(e) => setForm((x) => ({ ...x, [f]: e.target.value }))} />
               {fromDirectory(f) && <small className="sub">From your directory. Change it in Microsoft 365 or Google Workspace.</small>}
             </label>
@@ -153,14 +162,15 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
               {form.photo_url ? <img src={form.photo_url} alt={`${person.name}'s photo`} className="photo-thumb" /> : <span className="photo-thumb empty" aria-hidden="true">{initials(person.name)}</span>}
               {fromDirectory("photo_url") ? <small className="sub">From your directory.</small> : (
                 <span className="row tight">
-                  <ImageUpload disabled={saving} onUploaded={(url) => setForm((x) => ({ ...x, photo_url: url }))} />
+                  <ImageUpload crop="circle" disabled={saving} onUploaded={(url) => setForm((x) => ({ ...x, photo_url: url }))} />
+                  {form.photo_url && <AdjustPhoto url={form.photo_url} disabled={saving} onUploaded={(url) => setForm((x) => ({ ...x, photo_url: url }))} />}
                   {form.photo_url && <button type="button" className="link-button" disabled={saving} onClick={() => setForm((x) => ({ ...x, photo_url: "" }))}>Remove photo</button>}
                 </span>
               )}
             </div>
             <small className="sub">Square PNG or JPEG, up to 512 KB. Signatures with a Photo element show it.</small>
           </div>
-          <p className="hint">Used only while your directory has no value for the field. Nothing changes in Microsoft 365 or Google Workspace.</p>
+          <p className="hint">Directory fields are used only while your directory has no value. Pronouns, credentials and links are kept only in SignGuard. Nothing changes in Microsoft 365 or Google Workspace.</p>
           <div className="row tight">
             <button className="secondary" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
             <button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save details"}</button>
@@ -179,11 +189,16 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
             {field("Department", person.department, true)}
             {field("Phone", person.phone, true, "phone")}
             {field("Mobile", person.mobile, false, "mobile")}
+            {field("Office", [person.office_location, person.city, person.country].filter(Boolean).join(", "), false, local.includes("office_location") ? "office_location" : local.includes("city") ? "city" : "country")}
+            {field("Pronouns", person.pronouns ?? "")}
+            {field("Credentials", person.credentials ?? "")}
+            {field("LinkedIn profile", person.personal_linkedin ?? "")}
+            {field("Booking link", person.booking_url ?? "")}
             {field("Manager", person.manager_email)}
             {field("Last synced", fmt(person.synced_at))}
           </dl>
           <p className="hint">These come from your directory. {canEdit
-            ? <>If a job title, phone, mobile or photo is missing there, you can <button className="link-button" onClick={startEdit}>fill it in here</button>.</>
+            ? <>If a job title, phone, office or photo is missing there, or to add pronouns, credentials and links (kept only in SignGuard), <button className="link-button" onClick={startEdit}>edit details here</button>.</>
             : "To change them, update the person in Microsoft 365 or Google Workspace and sync."}</p>
         </>
       )}

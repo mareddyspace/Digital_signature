@@ -269,20 +269,28 @@ export async function photoFile(file: File): Promise<{ filename: string; data_ba
   return { filename: file.name, data_base64: data };
 }
 
-export function ImageUpload({ onUploaded, disabled, label = "Upload image" }: { onUploaded: (url: string) => void; disabled?: boolean; label?: string }) {
+export function ImageUpload({ onUploaded, disabled, label = "Upload image", crop, upload }: {
+  onUploaded: (url: string) => void; disabled?: boolean; label?: string;
+  /** Photos: crop to a circle or square (zoom and drag) before uploading. */
+  crop?: "circle" | "square";
+  /** Upload somewhere else than /assets (e.g. /me/photo); returns the address. */
+  upload?: (file: File) => Promise<string>;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pick = async (file: File) => {
+  const [cropping, setCropping] = useState<File | null>(null);
+  const send = async (file: File) => {
     setBusy(true); setError(null);
     try {
-      const a = await api<{ url: string }>("/assets", { body: await photoFile(file) });
-      onUploaded(a.url);
+      onUploaded(upload ? await upload(file) : (await api<{ url: string }>("/assets", { body: await photoFile(file) })).url);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  // GIFs keep their animation, so they're never cropped.
+  const pick = (file: File) => (crop && file.type !== "image/gif" ? setCropping(file) : send(file));
   return (
     <span className="image-upload">
       <label className={`file-button small ${disabled || busy ? "disabled" : ""}`}>
@@ -291,7 +299,116 @@ export function ImageUpload({ onUploaded, disabled, label = "Upload image" }: { 
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pick(f); }} />
       </label>
       {error && <span className="field-error">{error}</span>}
+      {cropping && crop && (
+        <PhotoCropper source={cropping} shape={crop} onCancel={() => setCropping(null)}
+          onDone={(f) => { setCropping(null); send(f); }} />
+      )}
     </span>
+  );
+}
+
+/** Re-crop a photo that's already uploaded (a SignGuard /img/ address or any image the browser may read). */
+export function AdjustPhoto({ url, onUploaded, disabled, shape = "circle", upload }: {
+  url: string; onUploaded: (url: string) => void; disabled?: boolean; shape?: "circle" | "square"; upload?: (file: File) => Promise<string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const done = async (file: File) => {
+    setOpen(false); setBusy(true); setError(null);
+    try { onUploaded(upload ? await upload(file) : (await api<{ url: string }>("/assets", { body: await photoFile(file) })).url); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <span className="image-upload">
+      <button type="button" className="link-button" disabled={disabled || busy} onClick={() => setOpen(true)}>{busy ? "Saving…" : "Adjust photo"}</button>
+      {error && <span className="field-error">{error}</span>}
+      {open && <PhotoCropper source={url} shape={shape} onCancel={() => setOpen(false)} onDone={done} />}
+    </span>
+  );
+}
+
+const CROP_VIEW = 280;  // on-screen frame (px)
+const CROP_OUT = 400;   // saved photo (px): sharp at up to 200 px in a signature on high-density screens
+
+/** Zoom and drag a picture inside a round or square frame; saves exactly what's in the frame. */
+export function PhotoCropper({ source, shape, onCancel, onDone }: {
+  source: File | string; shape: "circle" | "square"; onCancel: () => void; onDone: (file: File) => void;
+}) {
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pos, setPos] = useState({ x: 0, y: 0 });  // image centre offset from the frame centre (frame px)
+  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  useEffect(() => {
+    const url = typeof source === "string" ? source : URL.createObjectURL(source);
+    const i = new Image();
+    if (typeof source === "string") i.crossOrigin = "anonymous";
+    i.onload = () => setImg(i);
+    i.onerror = () => setError("This picture couldn't be opened for cropping. Upload it again instead.");
+    i.src = url;
+    return () => { if (typeof source !== "string") URL.revokeObjectURL(url); };
+  }, [source]);
+  // At zoom 1 the picture just covers the frame.
+  const cover = img ? CROP_VIEW / Math.min(img.naturalWidth, img.naturalHeight) : 1;
+  const scale = cover * zoom;
+  const w = img ? img.naturalWidth * scale : 0, h = img ? img.naturalHeight * scale : 0;
+  const clamp = (p: { x: number; y: number }) => ({
+    x: Math.max(-(w - CROP_VIEW) / 2, Math.min((w - CROP_VIEW) / 2, p.x)),
+    y: Math.max(-(h - CROP_VIEW) / 2, Math.min((h - CROP_VIEW) / 2, p.y)),
+  });
+  useEffect(() => { setPos((p) => clamp(p)); }, [zoom, img]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nudge = (dx: number, dy: number) => setPos((p) => clamp({ x: p.x + dx, y: p.y + dy }));
+  const save = () => {
+    if (!img) return;
+    const c = document.createElement("canvas");
+    c.width = c.height = CROP_OUT;
+    const ctx = c.getContext("2d")!;
+    const k = CROP_OUT / CROP_VIEW;
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, CROP_OUT, CROP_OUT);
+    ctx.drawImage(img, (CROP_VIEW / 2 + pos.x - w / 2) * k, (CROP_VIEW / 2 + pos.y - h / 2) * k, w * k, h * k);
+    try {
+      c.toBlob((b) => {
+        if (!b) { setError("The photo couldn't be saved. Try another picture."); return; }
+        onDone(new File([b], "photo.jpg", { type: "image/jpeg" }));
+      }, "image/jpeg", 0.9);
+    } catch {
+      setError("This picture is hosted somewhere that doesn't allow editing. Upload it again instead.");
+    }
+  };
+  return (
+    <div className="crop-backdrop" role="dialog" aria-modal="true" aria-label="Crop photo" onKeyDown={(e) => {
+      if (e.key === "Escape") onCancel();
+      const step = e.shiftKey ? 10 : 2;
+      if (e.key === "ArrowLeft") nudge(-step, 0); if (e.key === "ArrowRight") nudge(step, 0);
+      if (e.key === "ArrowUp") nudge(0, -step); if (e.key === "ArrowDown") nudge(0, step);
+    }}>
+      <div className="crop-box">
+        <h2>Crop photo</h2>
+        <p className="sub">Drag the picture to place it, and zoom to frame the face. The {shape === "circle" ? "circle" : "square"} shows what the signature uses.</p>
+        {error ? <div className="note bad">{error}</div> : (
+          <div className={`crop-frame ${shape}`} style={{ width: CROP_VIEW, height: CROP_VIEW }} tabIndex={0}
+            aria-label="Picture position: drag, or use the arrow keys"
+            onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }; }}
+            onPointerMove={(e) => { if (drag.current) setPos(clamp({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y })); }}
+            onPointerUp={() => { drag.current = null; }}
+            onWheel={(e) => setZoom((z) => Math.max(1, Math.min(4, z - e.deltaY * 0.002)))}>
+            {img && <img src={img.src} alt="" draggable={false}
+              style={{ width: w, height: h, left: CROP_VIEW / 2 + pos.x - w / 2, top: CROP_VIEW / 2 + pos.y - h / 2 }} />}
+            <span className="crop-mask" />
+          </div>
+        )}
+        <label className="crop-zoom">Zoom
+          <input type="range" min={1} max={4} step={0.01} value={zoom} disabled={!img} onChange={(e) => setZoom(Number(e.target.value))} />
+        </label>
+        <div className="row tight" style={{ justifyContent: "flex-end" }}>
+          <button className="secondary" onClick={() => { setZoom(1); setPos({ x: 0, y: 0 }); }} disabled={!img}>Reset</button>
+          <button className="secondary" onClick={onCancel}>Cancel</button>
+          <button onClick={save} disabled={!img || !!error}>Use this photo</button>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -22,7 +22,12 @@ FIELDS = (
     "is_new", "is_reply", "feedback_url",
     # QR code images: each person's contact card, and the company website.
     "qr_card_url", "qr_site_url",
+    # More about the person: where they work, and details kept in SignGuard.
+    "office", "office_location", "city", "country", "pronouns", "credentials", "personal_linkedin", "booking_url",
+    # The person's LinkedIn profile, or the company page when they have none.
+    "linkedin_link",
 )
+TEL_LINK = re.compile(r'href="tel:([^"]*)"', re.I)
 
 BANNER_MARK = "<!--sg:banner-->"
 DISCLAIMER_MARK = "<!--sg:disclaimer-->"
@@ -43,6 +48,8 @@ def place_extras(rendered: str, banner_html: str = "", disclaimer_html: str = ""
 
 
 def render(template_html: str, values: dict[str, str]) -> str:
+    values = {**values, "linkedin_link": values.get("linkedin_link") or values.get("personal_linkedin") or values.get("linkedin_url") or ""}
+
     def section(m: re.Match) -> str:
         return m.group(2) if values.get(m.group(1)) else ""
 
@@ -51,7 +58,9 @@ def render(template_html: str, values: dict[str, str]) -> str:
     out = template_html
     while previous != out:
         previous, out = out, SECTION.sub(section, out)
-    return VARIABLE.sub(lambda m: html.escape(str(values.get(m.group(1), "") or "")), out)
+    out = VARIABLE.sub(lambda m: html.escape(str(values.get(m.group(1), "") or "")), out)
+    # Phone links with only digits and "+": "tel:+91 80 4000 1001" doesn't dial everywhere.
+    return TEL_LINK.sub(lambda m: f'href="tel:{re.sub(r"[^0-9+]", "", html.unescape(m.group(1)))}"', out)
 
 
 def check_template(template_html: str) -> list[str]:

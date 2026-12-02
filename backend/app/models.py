@@ -39,6 +39,18 @@ class Employee(Base):
     local_photo_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
     # The person's other addresses from the directory (proxyAddresses), lower case, space separated.
     aliases: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Where the person works, from the directory (officeLocation, city, country), with SignGuard fallbacks.
+    office_location: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    city: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    country: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    local_office_location: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    local_city: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    local_country: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    # Kept only in SignGuard (the directory has no such fields).
+    pronouns: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    credentials: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    personal_linkedin: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    booking_url: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
 
 class Template(Base):

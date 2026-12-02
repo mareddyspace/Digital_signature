@@ -15,7 +15,7 @@ SAMPLE_FILE = Path(__file__).resolve().parent.parent / "sample_data" / "employee
 GRAPH_USERS_URL = (
     "https://graph.microsoft.com/v1.0/users"
     "?$select=id,displayName,mail,userPrincipalName,jobTitle,department,"
-    "businessPhones,mobilePhone,accountEnabled,userType,proxyAddresses"
+    "businessPhones,mobilePhone,accountEnabled,userType,proxyAddresses,officeLocation,city,country"
     "&$expand=manager($select=mail)&$top=999"
 )
 
@@ -72,6 +72,9 @@ def load_graph() -> list[dict[str, Any]]:
                         "mobile": u.get("mobilePhone") or "",
                         "manager_email": (u.get("manager") or {}).get("mail") or "",
                         "aliases": aliases_of(u, email),
+                        "office_location": u.get("officeLocation") or "",
+                        "city": u.get("city") or "",
+                        "country": u.get("country") or "",
                     }
                 )
             url = body.get("@odata.nextLink")
@@ -128,10 +131,12 @@ class SyncHeldBack(Exception):
 
 SYNCED_FIELDS = (
     "entra_object_id", "name", "job_title", "department", "phone", "mobile",
-    "manager_email", "photo_url", "aliases",
+    "manager_email", "photo_url", "aliases", "office_location", "city", "country",
 )
 # Fields an admin may fill in SignGuard when the directory leaves them empty (see local_* columns).
-LOCAL_FIELDS = ("job_title", "phone", "mobile", "photo_url")
+LOCAL_FIELDS = ("job_title", "phone", "mobile", "photo_url", "office_location", "city", "country")
+# Kept only in SignGuard: the directory has no such fields.
+PROFILE_FIELDS = ("pronouns", "credentials", "personal_linkedin", "booking_url")
 
 
 def sync(db: Session, actor: str = "system", force: bool = False) -> dict[str, int]:

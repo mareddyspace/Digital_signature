@@ -41,6 +41,16 @@ class SignatureResult:
     recipient_checks: list[dict] = field(default_factory=list)
 
 
+def person_values(e: Employee) -> dict[str, str]:
+    """The person's own details for a signature. "office" joins office, city and country."""
+    office = ", ".join(v for v in (e.office_location, e.city, e.country) if v)
+    return {
+        "office": office, "office_location": e.office_location, "city": e.city, "country": e.country,
+        "pronouns": e.pronouns, "credentials": e.credentials,
+        "personal_linkedin": e.personal_linkedin, "booking_url": e.booking_url,
+    }
+
+
 def domain(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower() if "@" in email else ""
 
@@ -57,6 +67,8 @@ class RecipientRules:
     addresses: set[str]              # every colleague's main address and aliases
     subdomains: bool = False
     excluded: set[str] = field(default_factory=set)
+    # Email only to yourself: "external" uses your full outside signature, "internal" the colleague one.
+    self_as: str = "external"
 
     def check(self, address: str) -> tuple[bool, str]:
         a = address.strip().lower()
@@ -83,7 +95,8 @@ def recipient_settings(db: Session) -> dict:
     except ValueError:
         data = {}
     return {"extra": list(data.get("extra", [])), "excluded": list(data.get("excluded", [])),
-            "subdomains": bool(data.get("subdomains", False))}
+            "subdomains": bool(data.get("subdomains", False)),
+            "self_as": "internal" if data.get("self_as") == "internal" else "external"}
 
 
 def recipient_rules(db: Session) -> RecipientRules:
@@ -108,7 +121,8 @@ def recipient_rules(db: Session) -> RecipientRules:
     domains.pop("", None)
     for d in excluded:
         domains.pop(d, None)
-    return RecipientRules(domains=domains, addresses=addresses, subdomains=chosen["subdomains"], excluded=excluded)
+    return RecipientRules(domains=domains, addresses=addresses, subdomains=chosen["subdomains"], excluded=excluded,
+                          self_as=chosen["self_as"])
 
 
 def internal_domains(db: Session) -> list[str]:
@@ -221,10 +235,21 @@ def build(
     rules = recipient_rules(db)
     rtype = recipient_type(recipients, rules)
     checks = [{"email": r.strip(), "internal": ok, "why": why} for r in recipients[:50] if r.strip() for ok, why in [rules.check(r)]]
+    # Email only to yourself (a note, a test, a copy for your records): by default your full signature,
+    # not the short colleague one, since it shows what your recipients see.
+    own = {sender.email.lower(), *(sender.aliases or "").split()}
+    real_to = [r.strip().lower() for r in recipients if r.strip()]
+    to_self = bool(real_to) and all(r in own for r in real_to)
+    if to_self:
+        rtype = rules.self_as
+        for c in checks:
+            c["why"] = "your own address"
     warnings: list[str] = []
     owner: Employee | None = None
     delegation: Delegation | None = None
     reason_bits: list[str] = []
+    if to_self:
+        reason_bits.append("email to yourself: " + ("your outside signature" if rtype == "external" else "your colleague signature"))
 
     from_email = (from_email or sender.email).lower()
     if from_email != sender.email:
@@ -286,6 +311,7 @@ def build(
         "mobile": sender.mobile,
         "email": sender.email,
         "photo_url": sender.photo_url,
+        **person_values(sender),
         "verify_url": settings.verify_url.split("://", 1)[-1],
         "verification_code": code_row.code if code_row else (
             "SG-XXXX-XXXX" if dry_run and not static and rtype == "external" else ""),

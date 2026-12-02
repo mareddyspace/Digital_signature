@@ -101,6 +101,10 @@ export interface Employee {
   photo_url?: string;
   /** Editable fields (job_title, phone, mobile, photo_url) currently showing a value filled in in SignGuard. */
   local_fields?: string[];
+  /** Where they work: from the directory, or filled in in SignGuard. */
+  office_location?: string; city?: string; country?: string;
+  /** Kept only in SignGuard. */
+  pronouns?: string; credentials?: string; personal_linkedin?: string; booking_url?: string;
 }
 
 /** GET /api/me: the signed-in person, plus where their role came from. */

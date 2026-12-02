@@ -71,6 +71,10 @@ CONTACT_FIELDS = {
     "mobile": ("M", "{{mobile}}", "tel:{{mobile}}"),
     "email": ("E", "{{email}}", "mailto:{{email}}"),
     "website": ("W", "{{website_label}}", "{{website}}"),
+    # Each person's own, shown only when they have one.
+    "office": ("A", "{{office}}", ""),
+    "booking_url": ("B", "Book a meeting", "{{booking_url}}"),
+    "personal_linkedin": ("in", "LinkedIn profile", "{{personal_linkedin}}"),
 }
 MAX_BLOCKS = 40
 MAX_ROWS = 12
@@ -251,7 +255,16 @@ def render_block(b: dict, s: dict) -> str:
         size = number(p.get("size"), fs + 4, 12, 26)
         weight = "bold" if p.get("bold", True) else "normal"
         c = color(p.get("color"), s["text_color"])
-        text = esc(fixed(p.get("text"))) or "{{name}}"
+        own = esc(fixed(p.get("text")))
+        text = own or "{{name}}"
+        if not own:
+            # Each person's credentials ("MBA, PMP") and pronouns, when they have them.
+            if p.get("show_credentials", True) is not False:
+                text += "{{#credentials}}, {{credentials}}{{/credentials}}"
+            if p.get("show_pronouns", True) is not False:
+                muted = s.get("muted") or "#6b7785"
+                text += (f'{{{{#pronouns}}}} <span style="font-size:{max(10, size - 5)}px;font-weight:normal;'
+                         f'color:{muted};">({{{{pronouns}}}})</span>{{{{/pronouns}}}}')
         return _cell(text, f"font-size:{size}px;font-weight:{weight};color:{c};line-height:1.3;", "0 0 2px")
     if t == "title":
         show_dept = p.get("show_department", True)
@@ -262,13 +275,14 @@ def render_block(b: dict, s: dict) -> str:
             parts.append("{{#department}} | {{department}}{{/department}}")
         if show_company:
             parts.append(" | {{company}}")
-        return _cell("".join(parts), f"font-size:{fs}px;color:{accent};", "0 0 6px")
+        return _cell("".join(parts), f"font-size:{fs}px;color:{color(p.get('color'), accent)};", "0 0 6px")
     if t == "contact":
         fields = p.get("fields") or ["phone", "mobile", "email", "website"]
         inline = p.get("inline", False)
         typed = p.get("values") if isinstance(p.get("values"), dict) else {}
         labels = p.get("labels") if isinstance(p.get("labels"), dict) else {}
         show_labels = p.get("show_labels", True) is not False
+        ink = color(p.get("color"), s["text_color"])
         items = []
         for f in fields:
             if f not in CONTACT_FIELDS:
@@ -277,7 +291,7 @@ def render_block(b: dict, s: dict) -> str:
             own = fixed(typed.get(f))
             if own:
                 value, href = _contact_fixed(f, own)
-            a = (f'<a href="{href}" style="color:{s["text_color"]};text-decoration:none;">{value}</a>' if href else value)
+            a = (f'<a href="{href}" style="color:{ink};text-decoration:none;">{value}</a>' if href else value)
             if labels.get(f) is not None:
                 label = esc(fixed(labels.get(f))[:20])  # "" hides this label
             item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
@@ -288,8 +302,8 @@ def render_block(b: dict, s: dict) -> str:
             return f"{{{{#{f}}}}}{body}{{{{/{f}}}}}" if f else body
         if inline:
             joined = "".join(section(f, f"{'&nbsp;&nbsp;' if n else ''}{item}") for n, (f, item) in enumerate(items))
-            return _cell(joined, f"font-size:{fs - 1}px;color:{s['text_color']};")
-        return "".join(section(f, _cell(item, f"font-size:{fs - 1}px;color:{s['text_color']};", "1px 0")) for f, item in items)
+            return _cell(joined, f"font-size:{fs - 1}px;color:{ink};")
+        return "".join(section(f, _cell(item, f"font-size:{fs - 1}px;color:{ink};", "1px 0")) for f, item in items)
     if t == "text":
         text = esc(p.get("text", "")).replace("\n", "<br>")
         size = number(p.get("size"), fs - 1, 9, 20)
@@ -348,6 +362,8 @@ def render_block(b: dict, s: dict) -> str:
         links = []
         for n in nets:
             label, url = SOCIAL_NETWORKS[n]
+            if n == "linkedin" and p.get("linkedin_from") == "person":
+                url = "{{linkedin_link}}"  # each person's profile, else the company page
             field = url.strip("{}")
             own = safe_url(fixed(own_urls.get(n)))  # a link typed for this signature, else the Brand kit's
             if not own and not url:
@@ -380,16 +396,19 @@ def render_block(b: dict, s: dict) -> str:
         style = f"font-size:{fs - 2}px;color:{color(p.get('color'), muted)};"
         return _cell(own, style, "2px 0") if own else "{{#address}}" + _cell("{{address}}", style, "2px 0") + "{{/address}}"
     if t == "button":
-        url = safe_url(p.get("url"))
+        # "booking": each person's own booking link, and no button for anyone without one.
+        per_person = p.get("link_to") == "booking"
+        url = "{{booking_url}}" if per_person else safe_url(p.get("url"))
         label = esc(p.get("label") or "Book a meeting")
         if not url:
             return ""
         bg = color(p.get("color"), accent)
-        return _cell(
+        cell = _cell(
             f'<a href="{url}" style="display:inline-block;padding:7px 14px;background:{bg};color:#ffffff;'
             f'border-radius:4px;font-size:{fs - 1}px;font-weight:bold;text-decoration:none;">{label}</a>',
             "", "8px 0 2px",
         )
+        return "{{#booking_url}}" + cell + "{{/booking_url}}" if per_person else cell
     if t == "delegation":
         prefix = esc(fixed(p.get("prefix"))[:60]) or "on behalf of"
         return ("{{#on_behalf_of}}" + _cell(
@@ -621,6 +640,102 @@ def starter(kind: str, brand: dict | None = None) -> dict:
                 "blocks": [{"id": f"b{n + 1}", "type": t, "row": r, "col": c, "props": props}
                            for n, (r, c, t, props) in enumerate(blocks)]}
 
+    def tint(hex_: str, amount: float) -> str:
+        """The colour mixed with white (amount 0.9 = 90% white): light backgrounds that follow the brand."""
+        h = hex_.lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        return "#" + "".join(f"{round(c + (255 - c) * amount):02x}" for c in (r, g, b))
+
+    tail = [("verification", {}), ("banner", {}), ("disclaimer", {})]
+
+    def rows(*spec: tuple[dict, list[tuple[int, str, dict]]], **extra) -> dict:
+        """Rows given as (row settings, [(column, element, props), ...])."""
+        out_rows, out_blocks = [], []
+        for n, (row, items) in enumerate(spec, 1):
+            out_rows.append({"id": f"r{n}", **row})
+            out_blocks += [(f"r{n}", c, t, props) for c, t, props in items]
+        return grid(out_rows, out_blocks, **extra)
+
+    # ---- the gallery (2 Dec 2026): twelve designs, all following the Brand kit's colours and font
+    if kind == "executive":
+        return rows(
+            ({"divider": True, "columns": [{"width": 24, "valign": "middle", "align": "center"}, {}]},
+             [(0, "photo", {"size": 84}), (1, "name", {"size": 18}), (1, "title", {"show_company": True}),
+              (1, "delegation", {}), (1, "contact", {"fields": ["phone", "mobile", "email", "website"]}),
+              (1, "social", {"style": "icons", "colors": "accent", "networks": ["linkedin", "twitter"]})]),
+            ({}, [(0, t, p) for t, p in tail]))
+    if kind == "header-band":
+        return rows(
+            ({"background": accent, "padding": 10, "columns": [{}]},
+             [(0, "name", {"size": 18, "color": "#ffffff"}), (0, "title", {"color": "#ffffff"})]),
+            ({"columns": [{"valign": "middle"}, {"width": 30, "align": "right", "valign": "middle"}]},
+             [(0, "delegation", {}), (0, "contact", {"fields": ["phone", "email", "website"]}), (1, "logo", {})]),
+            ({}, [(0, "social", {"style": "icons", "colors": "network"})] + [(0, t, p) for t, p in tail]))
+    if kind == "sales":
+        return rows(
+            ({"columns": [{"width": 22, "valign": "top"}, {}]},
+             [(0, "photo", {"size": 80}), (1, "name", {}), (1, "title", {"show_company": True}), (1, "delegation", {}),
+              (1, "contact", {"fields": ["phone", "mobile", "email"], "inline": True}),
+              (1, "button", {"link_to": "booking", "label": "Book a meeting"})]),
+            ({}, [(0, "social", {"style": "icons", "colors": "network"})] + [(0, t, p) for t, p in tail]))
+    if kind == "reply-compact":
+        return rows(
+            ({}, [(0, "name", {"size": 13}), (0, "title", {"show_department": False}), (0, "delegation", {}),
+                  (0, "contact", {"fields": ["phone", "email"], "inline": True}), (0, "verification", {}),
+                  (0, "disclaimer", {})]), font_size=12)
+    if kind == "accent-rule":
+        return rows(
+            ({}, [(0, "name", {"size": 18}), (0, "title", {"show_company": True}), (0, "delegation", {}),
+                  (0, "divider", {"color": accent, "thickness": 3}),
+                  (0, "contact", {"fields": ["phone", "email", "website"], "inline": True}), (0, "address", {}),
+                  (0, "social", {"style": "icons", "colors": "accent"})] + [(0, t, p) for t, p in tail]))
+    if kind == "two-tone":
+        return rows(
+            ({"background": tint(accent, 0.88), "padding": 12, "columns": [{"width": 20, "valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 76}), (1, "name", {"size": 17}), (1, "title", {"show_company": True}), (1, "delegation", {})]),
+            ({"background": tint(accent, 0.96), "padding": 8, "columns": [{"valign": "middle"}, {"width": 34, "align": "right", "valign": "middle"}]},
+             [(0, "contact", {"fields": ["phone", "email"], "inline": True}), (1, "social", {"style": "icons", "colors": "accent"})]),
+            ({}, [(0, t, p) for t, p in tail]))
+    if kind == "logo-top":
+        return rows(
+            ({}, [(0, "logo", {}), (0, "divider", {})]),
+            ({"divider": True, "columns": [{}, {}]},
+             [(0, "name", {}), (0, "title", {}), (0, "delegation", {}),
+              (1, "contact", {"fields": ["phone", "mobile", "email", "website"]})]),
+            ({}, [(0, "social", {"style": "icons", "colors": "network"})] + [(0, t, p) for t, p in tail]))
+    if kind == "three-column":
+        return rows(
+            ({"divider": True, "columns": [{"width": 24, "valign": "middle"}, {"width": 38, "valign": "middle"}, {"valign": "middle"}]},
+             [(0, "logo", {}), (1, "name", {}), (1, "title", {}), (1, "delegation", {}),
+              (2, "contact", {"fields": ["phone", "email", "website"]})]),
+            ({}, [(0, "social", {"style": "icons", "colors": "accent"})] + [(0, t, p) for t, p in tail]))
+    if kind == "formal":
+        return rows(
+            ({}, [(0, "name", {"size": 16}), (0, "title", {"show_company": True}), (0, "delegation", {}),
+                  (0, "divider", {}), (0, "contact", {"fields": ["phone", "mobile", "email", "website"]}),
+                  (0, "address", {})] + [(0, t, p) for t, p in tail]),
+            font="Georgia, 'Times New Roman', serif")
+    if kind == "modern-icons":
+        return rows(
+            ({"columns": [{"width": 24, "valign": "middle"}, {"valign": "middle"}]},
+             [(0, "logo", {}), (1, "name", {"size": 20}), (1, "title", {}), (1, "delegation", {})]),
+            ({}, [(0, "contact", {"fields": ["phone", "email", "website"], "inline": True}),
+                  (0, "social", {"style": "icons", "colors": "network", "size": "large",
+                                 "networks": ["linkedin", "twitter", "youtube", "instagram"]})] + [(0, t, p) for t, p in tail]),
+            font="'Segoe UI', Arial, sans-serif")
+    if kind == "photo-forward":
+        return rows(
+            ({"columns": [{"width": 30, "valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 120, "shape": "square"}), (1, "name", {"size": 20}), (1, "title", {"show_company": True}),
+              (1, "delegation", {}), (1, "contact", {"fields": ["phone", "email"]}),
+              (1, "social", {"style": "icons", "colors": "network"})]),
+            ({}, [(0, t, p) for t, p in tail]))
+    if kind == "consultant":
+        return rows(
+            ({"columns": [{"valign": "top"}, {"width": 26, "align": "right", "valign": "top"}]},
+             [(0, "name", {}), (0, "title", {}), (0, "delegation", {}),
+              (0, "contact", {"fields": ["phone", "email", "office", "booking_url", "personal_linkedin"]}), (1, "logo", {})]),
+            ({}, [(0, t, p) for t, p in tail]))
     if kind == "beside":
         return grid(
             [{"id": "r1", "divider": True, "columns": [{"width": 26, "valign": "middle"}, {}]}, {"id": "r2"}],
@@ -662,3 +777,20 @@ def starter(kind: str, brand: dict | None = None) -> dict:
         blk(8, "social", networks=["linkedin", "twitter", "youtube"]), blk(9, "verification"),
         blk(10, "banner"), blk(11, "disclaimer"),
     ]}
+
+
+# The gallery shown when making a new signature: (id, name, what it suits).
+GALLERY = (
+    ("executive", "Executive", "Round photo beside your details, with a divider line"),
+    ("header-band", "Colour header", "Name on a band of your brand colour, logo on the right"),
+    ("sales", "Sales with meeting button", "Photo, contact line and each person's own booking button"),
+    ("two-tone", "Two-tone card", "Tinted card with photo, contact strip below"),
+    ("logo-top", "Logo on top", "Logo above two columns: who you are, how to reach you"),
+    ("three-column", "Three columns", "Logo, name and contact side by side"),
+    ("accent-rule", "Accent line", "Clean stack with a bold line in your brand colour"),
+    ("modern-icons", "Modern with icons", "Large name, logo and round social icons"),
+    ("photo-forward", "Photo first", "Large square photo for client-facing roles"),
+    ("consultant", "Consultant", "Credentials, office, booking and LinkedIn links"),
+    ("formal", "Formal", "Serif type and full address, for legal and finance"),
+    ("reply-compact", "Compact (replies)", "Two short lines, ideal for replies and forwards"),
+)

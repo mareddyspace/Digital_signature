@@ -299,3 +299,64 @@ def test_aliases_subdomains_and_admin_domain_rules(client, directory_of):
         assert r["recipient_type"] == "internal" and r["recipient_checks"][0]["internal"] and r["build"]
     finally:
         client.put("/api/settings/recipients", headers=ADMIN, json={})
+
+
+def test_more_person_details_in_signatures(client, directory_of):
+    from app import designer
+    directory_of([person("oid-det-1", "detail.person@contoso.com", name="Detail Person",
+                         office_location="Tower B, Floor 4", city="Hyderabad", country="India")])
+    with SessionLocal() as db:
+        directory.sync(db, actor="test", force=True)
+        e = emp(db, "oid-det-1")
+        eid = e.id
+        assert (e.office_location, e.city, e.country) == ("Tower B, Floor 4", "Hyderabad", "India")
+    url = f"/api/employees/{eid}/details"
+    # Office comes from the directory: change it there. Links must be https.
+    assert client.put(url, headers=ADMIN, json={"city": "Pune"}).status_code == 409
+    assert client.put(url, headers=ADMIN, json={"booking_url": "javascript:alert(1)"}).status_code == 422
+    assert client.put(url, headers=SARA, json={"pronouns": "she/her"}).status_code == 403
+    out = client.put(url, headers=ADMIN, json={"pronouns": "she/her", "credentials": "MBA, PMP",
+                     "personal_linkedin": "https://www.linkedin.com/in/detail", "booking_url": "https://outlook.office.com/bookwithme/x"})
+    assert out.status_code == 200, out.text
+    assert out.json()["pronouns"] == "she/her" and out.json()["credentials"] == "MBA, PMP"
+
+    design = designer.starter("corporate")
+    for b in design["blocks"]:
+        if b["type"] == "contact":
+            b["props"]["fields"] = ["phone", "email", "office", "booking_url", "personal_linkedin"]
+    html = client.post("/api/designer/compile", headers=ADMIN, json={"design": design}).json()["html"]
+    shown = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": "detail.person@contoso.com"}).json()["html"]
+    assert "Detail Person, MBA, PMP" in shown and "(she/her)" in shown
+    assert "Tower B, Floor 4, Hyderabad, India" in shown
+    assert 'href="https://outlook.office.com/bookwithme/x"' in shown and "Book a meeting" in shown
+    assert 'href="https://www.linkedin.com/in/detail"' in shown
+    # Someone without these details: nothing extra, no empty labels.
+    plain = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": "sara.khan@contoso.com"}).json()["html"]
+    assert "Book a meeting" not in plain and "()" not in plain and "LinkedIn profile" not in plain
+
+    # Self-service: people fill in what an admin opened, and nothing else.
+    me = as_user("detail.person@contoso.com")
+    try:
+        client.put("/api/settings/self-service", headers=ADMIN, json={"fields": ["pronouns"]})
+        assert client.put("/api/me/details", headers=me, json={"pronouns": "they/them"}).json()["pronouns"] == "they/them"
+        assert client.put("/api/me/details", headers=me, json={"credentials": "PhD"}).status_code == 403
+    finally:
+        client.put("/api/settings/self-service", headers=ADMIN, json={"fields": []})
+
+
+def test_email_to_yourself_gets_the_full_signature_by_default(client):
+    def send(recipients):
+        r = client.post("/api/addin/signature", headers=SARA, json={"recipients": recipients})
+        assert r.status_code == 200, r.text
+        return r.json()
+    me = send(["Sara.Khan@contoso.com"])
+    assert me["recipient_type"] == "external" and me["template_name"] == "Full external"
+    assert me["recipient_checks"][0]["why"] == "your own address" and "email to yourself" in me["reason"]
+    # Yourself plus a colleague is an ordinary internal email.
+    assert send(["sara.khan@contoso.com", "meera.iyer@contoso.com"])["template_name"] == "Short internal"
+    try:
+        assert client.put("/api/settings/recipients", headers=ADMIN, json={"self_as": "internal"}).json()["self_as"] == "internal"
+        assert send(["sara.khan@contoso.com"])["template_name"] == "Short internal"
+        assert client.put("/api/settings/recipients", headers=ADMIN, json={"self_as": "nobody"}).status_code == 422
+    finally:
+        client.put("/api/settings/recipients", headers=ADMIN, json={})

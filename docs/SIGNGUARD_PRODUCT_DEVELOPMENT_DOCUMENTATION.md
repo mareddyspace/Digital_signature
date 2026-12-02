@@ -745,3 +745,40 @@ None of this reaches the email HTML.
 - Template 8: frames, checkered background, and a "NAME" pill on the selected name.
 - Template 9: the canvas has the `outlines` class. The selected container's label shows "Container" in uppercase with a 2 px #5b6fd0 frame; labels on elements that aren't selected stay hidden.
 - Type check passes.
+
+### 4.34 Person details, gallery, canvas for every signature, self-send, links, Change design, photo cropping (2 Dec, written; NOT YET TESTED)
+
+**Root causes found (before coding)**
+- **"Not a real freeform editor":** the freeform canvas existed, but every existing and gallery signature opened in the rows-and-columns designer. The 2 Dec outline view (a checkered CSS background with frames) made that editor look like the reference screenshot. No signature is ever turned into an image.
+- **Self-addressed email got a "basic" signature:** the recipient check is correct (your own address is a colleague), so the seeded rule "Everyone to colleagues → Short internal" (one line) applied.
+- **Phone links:** they kept spaces (`tel:+91 80 4000 1001`).
+- **Links that go nowhere:** nothing checked for them.
+- **Social LinkedIn:** it could only link to the company page.
+- **Basic look:** the three seeded templates are plain HTML from install, with no designer.
+
+**Changed**
+- **Person details** (migration **0011_person_details**):
+  - From the directory, with SignGuard fallbacks: office, city, country (Graph `officeLocation`, `city`, `country`; no new permission).
+  - SignGuard only: pronouns, credentials, personal LinkedIn, booking link (https only).
+  - Name element: adds credentials and pronouns. Contact element: new Office, Booking link and LinkedIn profile items.
+  - Admins edit on People; people edit when opened for self-service.
+- **Gallery:** 12 designs (`designer.GALLERY`) following the Brand kit, grouped Designs / Freeform / Classic, with descriptions.
+  - The button can open each person's booking link and is left out for anyone without one.
+  - Fixed: the job title's colour was ignored.
+  - Contact element has a text colour.
+- **Signature details panel** (Signatures → Details): live and draft previews, who gets it now (`GET /api/templates/{id}/usage` runs everyone through the rules), rules, versions, actions.
+- **Canvas for every signature:**
+  - Rows-and-columns designs are measured on the page and opened in the freeform canvas: rows with a background become shapes, column lines become thin shapes.
+  - Saved only once the user edits.
+  - "Use the old rows-and-columns editor" is remembered per browser.
+- **Email to yourself:**
+  - When every recipient is the sender's own address or alias, the full (outside) signature is used by default, with the reason "your own address".
+  - Setting: "Email only to yourself" on Rules → Who counts as internal.
+- **Links:**
+  - `tel:` links are rewritten to digits and "+" when rendering, so existing signatures are fixed without re-approval.
+  - LinkedIn icon option "Each person's profile", falling back to the company page (`{{linkedin_link}}`).
+  - New compliance rule: a link that goes nowhere (empty, `#`, or no scheme) is critical and always blocks Submit. A link to an empty Brand kit field is a warning.
+- **Change design** (editor header): restart any signature, including the old HTML ones, from the gallery. It becomes a draft (live unchanged until approved) and is one undo step.
+- **Photo cropping:** zoom, drag or arrow keys inside a round or square frame. Saved as a 400×400 JPEG. Used on People, My signature and the designer's Photo element, plus "Adjust photo" for an existing photo. GIFs aren't cropped.
+
+**Test status:** TypeScript type check passes. **Not yet run:** pytest (8 new tests), the local migration, browser checks, real Outlook. Pushed to Render at the owner's request before local testing.

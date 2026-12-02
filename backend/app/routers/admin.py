@@ -42,6 +42,8 @@ def employee_out(e: Employee) -> dict:
     return {
         "id": e.id, "name": e.name, "email": e.email, "job_title": e.job_title,
         "department": e.department, "phone": e.phone, "mobile": e.mobile, "photo_url": e.photo_url,
+        "office_location": e.office_location, "city": e.city, "country": e.country,
+        **{f: getattr(e, f) for f in directory.PROFILE_FIELDS},
         "manager_email": e.manager_email, "role": e.role, "active": e.active,
         "synced_at": e.synced_at, "data_issues": [f"missing {i}" for i in issues],
         # Which of the editable fields currently show a value filled in by an admin.
@@ -60,12 +62,30 @@ class DetailsIn(BaseModel):
     mobile: str | None = Field(default=None, max_length=50)
     # An image uploaded in SignGuard (or another https address); "" removes it.
     photo_url: str | None = Field(default=None, max_length=500)
+    office_location: str | None = Field(default=None, max_length=200)
+    city: str | None = Field(default=None, max_length=100)
+    country: str | None = Field(default=None, max_length=100)
+    # SignGuard-only details.
+    pronouns: str | None = Field(default=None, max_length=40)
+    credentials: str | None = Field(default=None, max_length=100)
+    personal_linkedin: str | None = Field(default=None, max_length=300)
+    booking_url: str | None = Field(default=None, max_length=300)
 
     @field_validator("photo_url")
     @classmethod
     def _photo_address(cls, v: str | None) -> str | None:
         if v and not (v.lower().startswith("https://") or v.startswith(f"{settings.base_url}/img/")):
             raise ValueError("The photo must be an uploaded image or an https:// address")
+        return v
+
+    @field_validator("personal_linkedin", "booking_url")
+    @classmethod
+    def _https(cls, v: str | None) -> str | None:
+        v = (v or "").strip() if v is not None else None
+        if v and not v.lower().startswith("https://"):
+            raise ValueError("Links must start with https://")
+        if v and any(c in v for c in ' <>"\''):
+            raise ValueError("That link contains characters a web address can't have")
         return v
 
 
@@ -87,6 +107,16 @@ def _apply_details(db: Session, e: Employee, body: DetailsIn, actor: str, allowe
         setattr(e, f, value)
         if value != current:
             changes[f] = {"old": current, "new": value}
+    for f in directory.PROFILE_FIELDS:
+        value = getattr(body, f)
+        if value is None:
+            continue
+        if f not in allowed:
+            raise HTTPException(403, f"You can't change the {f.replace('_', ' ')} here")
+        value = " ".join(value.split())
+        if value != getattr(e, f):
+            changes[f] = {"old": getattr(e, f), "new": value}
+            setattr(e, f, value)
     if changes:
         audit.record(db, actor, "employee.details_edited", "employee", e.id, email=e.email, changes=changes,
                      self_service=actor == e.email)
@@ -98,12 +128,14 @@ def _apply_details(db: Session, e: Employee, body: DetailsIn, actor: str, allowe
 def edit_details(employee_id: int, body: DetailsIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
     """Fill in a phone, mobile, job title or photo the directory leaves empty. Nothing changes in the directory."""
     e = db.get(Employee, employee_id) or _404()
-    return _apply_details(db, e, body, user.email, directory.LOCAL_FIELDS)
+    return _apply_details(db, e, body, user.email, directory.LOCAL_FIELDS + directory.PROFILE_FIELDS)
 
 
 # ---------- employee self-service ----------
 
-SELF_SERVICE_FIELDS = ("phone", "mobile", "photo_url")  # job title stays with admins and the directory
+# Job title stays with admins and the directory.
+SELF_SERVICE_FIELDS = ("phone", "mobile", "photo_url", "office_location", "city", "country",
+                       "pronouns", "credentials", "personal_linkedin", "booking_url")
 
 
 def _self_service_fields(db: Session) -> list[str]:
@@ -113,7 +145,8 @@ def _self_service_fields(db: Session) -> list[str]:
 
 
 class SelfServiceIn(BaseModel):
-    fields: list[Literal["phone", "mobile", "photo_url"]] = Field(default_factory=list, max_length=3)
+    fields: list[Literal["phone", "mobile", "photo_url", "office_location", "city", "country",
+                         "pronouns", "credentials", "personal_linkedin", "booking_url"]] = Field(default_factory=list, max_length=10)
 
 
 @router.get("/settings/self-service")
@@ -369,6 +402,10 @@ def submit_template(template_id: int, db: Session = Depends(get_db), user: Emplo
     brand = extras.get_brand(db)
     report = compliance.check(latest.html, extras.brand_dict(brand))
     errors = [i["message"] for i in report["issues"] if i["severity"] in ("critical", "error")]
+    # A link that goes nowhere always blocks, whatever the enforcement setting.
+    dead = [i["message"] for i in report["issues"] if i.get("rule") == "links" and i["severity"] == "critical"]
+    if dead:
+        raise HTTPException(422, {"problems": dead})
     # With enforcement on (brand kit), a low score or any check error blocks submitting.
     if brand.enforce_compliance and (report["score"] < brand.min_compliance_score or errors):
         low = report["score"] < brand.min_compliance_score
@@ -437,6 +474,30 @@ def decide_template(template_id: int, body: Decision, background: BackgroundTask
     return template_out(db, t)
 
 
+@router.get("/templates/{template_id}/usage")
+def template_usage(template_id: int, db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """Who actually gets this signature now: each active person is run through the rules for the four
+    usual cases (to colleagues or outside, new email or reply), the same way Outlook asks."""
+    template = db.get(Template, template_id) or _404()
+    domains = signature.internal_domains(db)
+    colleague = [f"colleague@{domains[0]}"] if domains else []
+    cases = {"external_new": ("external", "new", ["someone@customer.example"]),
+             "external_reply": ("external", "reply", ["someone@customer.example"]),
+             "internal_new": ("internal", "new", colleague), "internal_reply": ("internal", "reply", colleague)}
+    people = []
+    for e in db.scalars(select(Employee).where(Employee.active).order_by(Employee.name)):
+        got = []
+        for key, (rtype, mtype, recipients) in cases.items():
+            if rtype == "internal" and not recipients:
+                continue
+            matched = signature.match_policy(db, e.department, rtype, mtype, [], e.email, recipients)
+            if matched and matched[1].template_id == template.id:
+                got.append(key)
+        if got:
+            people.append({"email": e.email, "name": e.name, "department": e.department, "cases": got})
+    return {"template_id": template.id, "people": people, "cases": list(cases)}
+
+
 @router.get("/templates/{template_id}/versions")
 def template_versions(template_id: int, db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
     rows = db.scalars(
@@ -476,7 +537,7 @@ def preview_template(body: PreviewIn, db: Session = Depends(get_db), _: Employee
     values = {
         **extras.brand_values(brand),
         "name": e.name, "job_title": e.job_title, "department": e.department, "phone": e.phone,
-        "mobile": e.mobile, "email": e.email, "photo_url": e.photo_url,
+        "mobile": e.mobile, "email": e.email, "photo_url": e.photo_url, **signature.person_values(e),
         "verify_url": settings.verify_url.split("://", 1)[-1],
         "verification_code": "SG-7K4P-Q2MX" if body.with_code else "",
         "is_new": "1" if body.message_type == "new" else "",
@@ -514,7 +575,7 @@ def _recipients_out(db: Session) -> dict:
     chosen = signature.recipient_settings(db)
     return {
         "domains": [{"domain": d, "source": src} for d, src in sorted(rules.domains.items())],
-        "extra": chosen["extra"], "excluded": chosen["excluded"], "subdomains": chosen["subdomains"],
+        "extra": chosen["extra"], "excluded": chosen["excluded"], "subdomains": chosen["subdomains"], "self_as": chosen["self_as"],
         "aliases": sum(1 for a in db.scalars(select(Employee.aliases).where(Employee.active)) if a),
     }
 
@@ -529,6 +590,7 @@ class RecipientRulesIn(BaseModel):
     extra: list[str] = Field(default_factory=list, max_length=100)
     excluded: list[str] = Field(default_factory=list, max_length=100)
     subdomains: bool = False
+    self_as: Literal["external", "internal"] = "external"
 
     @field_validator("extra", "excluded")
     @classmethod
