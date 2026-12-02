@@ -937,4 +937,5 @@ Not yet run.
 - **Bug found:** in Change design, every premium card was squashed to 36 px with an empty preview. Cause: the cards are buttons, and buttons are a fixed height app-wide. **Fix:** `.gallery-card` sizes to its content. Injected into the live page to check: card 324 px, preview 248 px.
 - Looked at on live: Executive Luxury, Modern Corporate, Minimal Elegant, Creative Studio, Technology / SaaS, Sales & Marketing render as designed.
 - **Bug found:** stray separators when the person has no job title (the live admin has none): ", VKNOWTECH AI" (Minimal Elegant), "· VKNOWTECH AI" (Sales & Marketing, Professional Profile), "| VKNOWTECH AI" (job-title element with company). **Fix:** separators sit inside `{{#job_title}}…{{/job_title}}` (and `{{^job_title}}{{#department}}` for the company). New test `test_no_stray_separators_when_someone_has_no_job_title`.
-- Not yet done: the 4.39 test run, a received-email check in Outlook, Gmail and Apple Mail, and side-by-side screenshots of all 8 in Phone and Dark preview.
+- pytest **121 passed** (17:22), including `test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html` (its first run) and the separator test.
+- Not yet done: a received-email check in Outlook, Gmail and Apple Mail, and side-by-side screenshots of all 8 in Phone and Dark preview.
