@@ -254,6 +254,8 @@ export type AnyDesign = Design | FreeformDesign;
 export const isFreeform = (d: AnyDesign | null | undefined): d is FreeformDesign => !!d && (d as FreeformDesign).mode === "freeform";
 
 export interface Brand {
+  /** Uploaded icon per social network ({ linkedin: "https://…" }); SignGuard's own icon otherwise. */
+  icon_images?: Record<string, string>;
   company_name: string;
   primary_color: string;
   secondary_color: string;

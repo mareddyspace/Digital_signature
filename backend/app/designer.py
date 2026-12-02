@@ -68,6 +68,7 @@ SOCIAL_COLORS = {"linkedin": "#0a66c2", "twitter": "#000000", "facebook": "#1877
                  "website": "#5b6b7c"}
 SOCIAL_STYLES = ("buttons", "circles", "text", "icons")
 ICON_PX = {"small": 20, "medium": 24, "large": 30}
+ICON_SHAPES = ("circle", "rounded", "square")
 SOCIAL_SIZES = {"small": -3, "medium": -1, "large": 1}
 CONTACT_FIELDS = {
     "phone": ("T", "{{phone}}", "tel:{{phone}}"),
@@ -373,12 +374,17 @@ def render_block(b: dict, s: dict) -> str:
                 continue  # a network the Brand kit has no field for needs a typed link
             tint = {"accent": accent, "network": SOCIAL_COLORS[n], "grey": "#5b6b7c"}.get(scheme, color(p.get("color"), accent))
             if style == "icons":
-                # Round PNG icons drawn by SignGuard (icons.py): round in every email app, Outlook included.
+                # PNG icons, the same in every email app (Outlook included): the icon uploaded for this
+                # network in the Brand kit if there is one, otherwise SignGuard's own (icons.py).
                 from .config import settings
                 px = ICON_PX.get(p.get("size"), ICON_PX["small"])
-                a = (f'<a href="{own or url}" style="display:inline-block;margin-right:6px;text-decoration:none;">'
-                     f'<img src="{settings.base_url}/icons/{n}/{tint[1:].lower()}/{px}.png" width="{px}" height="{px}" '
-                     f'alt="{label}" style="display:block;border:0;width:{px}px;height:{px}px;"></a>')
+                shape = p.get("icon_shape") if p.get("icon_shape") in ICON_SHAPES else "circle"
+                look = f'width="{px}" height="{px}" alt="{label}" style="display:block;border:0;width:{px}px;height:{px}px;"'
+                link = f'<a href="{own or url}" style="display:inline-block;margin-right:7px;text-decoration:none;">'
+                own_icon = f"{link}<img src=\"{{{{icon_{n}}}}}\" {look}></a>"
+                made = (f'{link}<img src="{settings.base_url}/icons/{n}/{tint[1:].lower()}/{px}.png'
+                        f'{"" if shape == "circle" else "?shape=" + shape}" {look}></a>')
+                a = f"{{{{#icon_{n}}}}}{own_icon}{{{{/icon_{n}}}}}{{{{^icon_{n}}}}}{made}{{{{/icon_{n}}}}}"
             elif style == "text":
                 # Spacing, not separators: a person without one of the links would get a stray "·".
                 a = (f'<a href="{own or url}" style="display:inline-block;margin-right:14px;color:{tint};'

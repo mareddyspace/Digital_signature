@@ -623,3 +623,29 @@ def test_links_dial_open_and_go_somewhere(client):
     t = client.post("/api/templates", headers=ARJUN, json={"name": "Dead link test", "html": '<table><tr><td>{{name}} <a href="#">Book</a></td></tr></table>'}).json()
     r = client.post(f"/api/templates/{t['id']}/submit", headers=ARJUN)
     assert r.status_code == 422 and "go nowhere" in str(r.json())
+
+
+def test_uploaded_icons_replace_signguards_and_shapes_work(client):
+    from app.rendering import check_template, render
+    design = designer.normalize({"settings": {"rows": [{"id": "r1"}]}, "blocks": [
+        {"id": "s", "type": "social", "row": "r1", "col": 0,
+         "props": {"networks": ["linkedin", "website"], "style": "icons", "icon_shape": "rounded"}}]})
+    html = designer.compile_design(design)
+    assert not check_template(html)
+    base = {"linkedin_url": "https://www.linkedin.com/company/x/", "website": "https://x.example"}
+    plain = render(html, base)
+    assert "/icons/linkedin/" in plain and "?shape=rounded" in plain and "/icons/website/" in plain
+    own = render(html, {**base, "icon_linkedin": "https://cdn.example/linkedin.png"})
+    assert 'src="https://cdn.example/linkedin.png"' in own and "/icons/linkedin/" not in own and "/icons/website/" in own
+    # Icon images go through the Brand kit (admins only, https only, known networks only).
+    brand = client.get("/api/brand", headers=ADMIN).json()
+    body = {k: brand[k] for k in brand if k not in ("fonts", "updated_by", "updated_at")}
+    assert client.put("/api/brand", headers=ADMIN, json={**body, "icon_images": {"linkedin": "javascript:x"}}).status_code == 422
+    assert client.put("/api/brand", headers=ADMIN, json={**body, "icon_images": {"myspace": "https://a.example/i.png"}}).status_code == 422
+    try:
+        ok = client.put("/api/brand", headers=ADMIN, json={**body, "icon_images": {"linkedin": "https://cdn.example/li.png"}})
+        assert ok.status_code == 200 and ok.json()["icon_images"] == {"linkedin": "https://cdn.example/li.png"}
+    finally:
+        client.put("/api/brand", headers=ADMIN, json={**body, "icon_images": {}})
+    assert client.get("/icons/linkedin/0a66c2/24.png?shape=square").status_code == 200
+    assert client.get("/icons/linkedin/0a66c2/24.png?shape=star").status_code == 404

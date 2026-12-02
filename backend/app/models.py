@@ -197,6 +197,9 @@ class BrandKit(Base):
     facebook_url: Mapped[str] = mapped_column(String(300), default="")
     instagram_url: Mapped[str] = mapped_column(String(300), default="")
     youtube_url: Mapped[str] = mapped_column(String(300), default="")
+    # Icon images uploaded for social networks (JSON {"linkedin": "https://..."}); used instead of
+    # SignGuard's own icons, e.g. each network's official icon from its brand page.
+    icon_images: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     max_width: Mapped[int] = mapped_column(Integer, default=600)
     require_logo: Mapped[bool] = mapped_column(Boolean, default=False)
     # When on, a template version below min_compliance_score can't be submitted.

@@ -811,3 +811,27 @@ None of this reaches the email HTML.
 - Self-send setting wording: "Same as to colleagues / Same as to outside".
 
 **Next, on live after deploy:** create "VKnowTech official" and "VKnowTech basic", approve them, point Everyone-to-colleagues → official and Everyone-to-outside → basic, set self → same as colleagues, verify in the tester and in real Outlook.
+
+### 4.36 Live: official and basic signatures; better icons (2 Dec, late afternoon)
+
+**On live** (build b46486f), with the owner's approval:
+- Brand kit filled from vknowtech.ai. Admin profile phone and office set.
+- Created **VKnowTech official** (id 5, Official design) and **VKnowTech basic** (id 6, Basic design) through New signature. Both opened in the canvas, separate elements, autosaved as drafts. Not live yet.
+- Rendered HTML of the official draft, checked on live:
+  - 9 links, all valid: https://vknowtech.ai; `tel:+919010091700`; `mailto:admin@vknowtech.ai`; LinkedIn, YouTube, Instagram and Facebook company pages; website icon.
+  - 6 images (logo and 5 icons), all https with alt text.
+  - Compliance 100, no issues.
+- Canvas edits on live:
+  - Unticked "Office" in contact details to remove the duplicated address line.
+  - Typed Height and Y values to close the gap.
+  - Autosave "Saved 04:19 PM"; no layout problems.
+- **Found:**
+  - At a narrow window (~800 px) the Studio's three panels overlap and the preview gets zero width. Needs a narrow-screen layout (to do).
+  - The canvas showed "verify.contoso.com" sample text. Now uses this site's address.
+
+**Icons** (owner: "the social media icons were too bad")
+- SignGuard's own icons: bold lettering (white stroke) and a choice of shape (round / rounded / square, `?shape=`). Three-letter marks are smaller.
+- **Upload the official icon per network** in Brand kit → Icons (stored in `brand_kit.icon_images`, migration **0012_icon_images**).
+  - Rendered with the new inverted sections `{{^icon_x}}…{{/icon_x}}`: an uploaded icon replaces SignGuard's own; otherwise SignGuard's own is used.
+  - Links go to each network's brand page. SignGuard does not draw the networks' logos itself.
+- New test `test_uploaded_icons_replace_signguards_and_shapes_work`.

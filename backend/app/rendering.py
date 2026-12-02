@@ -8,6 +8,8 @@ import html
 import re
 
 SECTION = re.compile(r"\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}", re.DOTALL)
+# {{^field}}...{{/field}}: shown only when the field is empty.
+INVERTED = re.compile(r"\{\{\^(\w+)\}\}(.*?)\{\{/\1\}\}", re.DOTALL)
 VARIABLE = re.compile(r"\{\{(\w+)\}\}")
 MAX_SIGNATURE_CHARS = 30_000  # Outlook's setSignatureAsync limit
 
@@ -26,6 +28,9 @@ FIELDS = (
     "office", "office_location", "city", "country", "pronouns", "credentials", "personal_linkedin", "booking_url",
     # The person's LinkedIn profile, or the company page when they have none.
     "linkedin_link",
+    # Icon images uploaded in the Brand kit, one per social network.
+    "icon_linkedin", "icon_twitter", "icon_facebook", "icon_instagram", "icon_youtube", "icon_github",
+    "icon_whatsapp", "icon_tiktok", "icon_website",
 )
 TEL_LINK = re.compile(r'href="tel:([^"]*)"', re.I)
 
@@ -57,7 +62,7 @@ def render(template_html: str, values: dict[str, str]) -> str:
     previous = None
     out = template_html
     while previous != out:
-        previous, out = out, SECTION.sub(section, out)
+        previous, out = out, INVERTED.sub(lambda m: "" if values.get(m.group(1)) else m.group(2), SECTION.sub(section, out))
     out = VARIABLE.sub(lambda m: html.escape(str(values.get(m.group(1), "") or "")), out)
     # Phone links with only digits and "+": "tel:+91 80 4000 1001" doesn't dial everywhere.
     return TEL_LINK.sub(lambda m: f'href="tel:{re.sub(r"[^0-9+]", "", html.unescape(m.group(1)))}"', out)
@@ -82,4 +87,4 @@ def check_template(template_html: str) -> list[str]:
     return problems
 
 
-SECTION_TAG = re.compile(r"\{\{[#/](\w+)\}\}")
+SECTION_TAG = re.compile(r"\{\{[#^/](\w+)\}\}")

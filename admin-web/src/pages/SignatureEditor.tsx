@@ -1088,8 +1088,9 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
             : { display: "inline-block", marginRight: 6, padding: "3px 8px", background: tint, color: "#fff", borderRadius: 3, fontSize: size, fontWeight: 700 };
         const why = has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then";
         if (style === "icons") {
+          const shape = p.icon_shape === "rounded" || p.icon_shape === "square" ? `?shape=${p.icon_shape}` : "";
           return <img key={n} className={has ? "" : "cv-missing"} title={why} alt={meta[1]} width={iconPx} height={iconPx}
-            src={`/icons/${n}/${tint.slice(1).toLowerCase()}/${iconPx}.png`} style={{ display: "inline-block", marginRight: 6, verticalAlign: "middle" }} />;
+            src={brand?.icon_images?.[n] || `/icons/${n}/${tint.slice(1).toLowerCase()}/${iconPx}.png${shape}`} style={{ display: "inline-block", marginRight: 7, verticalAlign: "middle" }} />;
         }
         return <span key={n} className={has ? "" : "cv-missing"} title={why} style={look}>{style === "circles" ? meta[3] : meta[1]}</span>;
       }), { padding: "6px 0 2px" });
@@ -1105,7 +1106,7 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
     case "delegation":
       return row(<>{typedText(p.prefix).slice(0, 60) || "on behalf of"} <b>Arjun Rao</b>, Finance Director</>, { fontSize: fs - 1, color: muted, opacity: 0.7 });
     case "verification":
-      return row(<><span style={{ color: muted }}>{(typedText(p.prefix).slice(0, 120) || "Verify this email at {{verify_url}} with code").replace("{{verify_url}}", "verify.contoso.com")}</span> <b style={{ letterSpacing: 1 }}>SG-7K4P-Q2MX</b></>, { fontSize: fs - 3, paddingTop: 8 });
+      return row(<><span style={{ color: muted }}>{(typedText(p.prefix).slice(0, 120) || "Verify this email at {{verify_url}} with code").replace("{{verify_url}}", `${location.host}/verify`)}</span> <b style={{ letterSpacing: 1 }}>SG-7K4P-Q2MX</b></>, { fontSize: fs - 3, paddingTop: 8 });
     case "banner":
       return <div className="cv-ph wide">Campaign banner · chosen by audience on each email</div>;
     case "disclaimer":
@@ -1371,6 +1372,8 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           <Field label="Colour">{seg("colors", colors, [["accent", "Brand"], ["network", "Each network's"], ["grey", "Grey"], ["custom", "Custom"]])}</Field>
           {colors === "custom" && c("color", "Custom colour", "#2878d0")}
           <Field label="Size">{seg("size", (p.size as string) ?? "small", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]])}</Field>
+          {style === "icons" && <Field label="Icon shape">{seg("icon_shape", (p.icon_shape as string) ?? "circle", [["circle", "Round"], ["rounded", "Rounded"], ["square", "Square"]])}</Field>}
+          {style === "icons" && info(<>Uploaded icons from the <Link to="/settings/brand">Brand kit</Link> are used where you have them; otherwise SignGuard's own.</>)}
           {chosen.includes("linkedin") && <Field label="LinkedIn opens">{seg("linkedin_from", p.linkedin_from === "person" ? "person" : "company", [["company", "Company page"], ["person", "Each person's profile"]])}</Field>}
           {p.linkedin_from === "person" && chosen.includes("linkedin") && info(<>Each person's LinkedIn profile from <Link to="/people">People</Link>; the company page for anyone without one.</>)}
           <div className="pp-field"><span>Networks and links</span></div>

@@ -1,5 +1,6 @@
 """Signature platform API: brand kit, designer, AI creation, compliance, banners, disclaimers,
 department assignments, automation, integrity and analytics."""
+import json
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Literal
@@ -73,6 +74,19 @@ class BrandIn(BaseModel):
     require_logo: bool = False
     enforce_compliance: bool = False
     min_compliance_score: int = Field(default=70, ge=0, le=100)
+    # Uploaded icon per social network, e.g. the network's official icon.
+    icon_images: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("icon_images")
+    @classmethod
+    def _icons(cls, v: dict[str, str]) -> dict[str, str]:
+        out = {}
+        for k, url in v.items():
+            if k not in designer.SOCIAL_MARKS:
+                raise ValueError(f"Unknown network {k}")
+            if url:
+                out[k] = _check_url(url, f"{k} icon")
+        return out
 
     @field_validator("primary_color", "secondary_color", "accent_color")
     @classmethod
@@ -108,9 +122,14 @@ def get_brand(db: Session = Depends(get_db), _: Employee = Depends(require_role(
 @router.put("/brand")
 def put_brand(body: BrandIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
     b = extras.get_brand(db)
-    changed = {k: v for k, v in body.model_dump().items() if getattr(b, k) != v}
-    for k, v in body.model_dump().items():
+    data = body.model_dump()
+    icons = data.pop("icon_images")
+    changed = {k: v for k, v in data.items() if getattr(b, k) != v}
+    if icons != extras.icon_images(b):
+        changed["icon_images"] = icons
+    for k, v in data.items():
         setattr(b, k, v)
+    b.icon_images = json.dumps(icons)
     b.updated_by, b.updated_at = user.email, utcnow()
     audit.record(db, user.email, "brand.updated", "brand", 1, changed=sorted(changed))
     db.commit()

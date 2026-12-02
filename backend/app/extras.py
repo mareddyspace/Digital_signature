@@ -1,6 +1,8 @@
 """Brand kit values, marketing banners and legal disclaimers added to signatures."""
 from __future__ import annotations
 
+import json
+
 import html
 from datetime import datetime
 
@@ -27,8 +29,17 @@ def get_brand(db: Session) -> BrandKit:
     return brand
 
 
+def icon_images(brand: BrandKit) -> dict[str, str]:
+    try:
+        data = json.loads(brand.icon_images or "{}")
+    except ValueError:
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, str) and v} if isinstance(data, dict) else {}
+
+
 def brand_dict(brand: BrandKit) -> dict:
-    return {f: getattr(brand, f) for f in BRAND_FIELDS} | {"updated_by": brand.updated_by, "updated_at": brand.updated_at}
+    return ({f: getattr(brand, f) for f in BRAND_FIELDS} | {"icon_images": icon_images(brand)}
+            | {"updated_by": brand.updated_by, "updated_at": brand.updated_at})
 
 
 def brand_values(brand: BrandKit) -> dict[str, str]:
@@ -46,6 +57,8 @@ def brand_values(brand: BrandKit) -> dict[str, str]:
         "instagram_url": brand.instagram_url,
         "youtube_url": brand.youtube_url,
         "company": brand.company_name or settings.company_name,
+        # Uploaded icon images, as {{icon_linkedin}} and so on.
+        **{f"icon_{n}": url for n, url in icon_images(brand).items()},
     }
 
 
