@@ -6,6 +6,8 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
+import re
+
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -138,6 +140,21 @@ def compile_design(body: DesignIn, db: Session = Depends(get_db), _: Employee = 
     if body.editor:
         out["editor_html"] = designer.compile_design(body.design, marks=True)
     return out
+
+
+@router.get("/designer/qr-src")
+def qr_src(kind: str = "card", url: str = "", email: str = "", color: str = "111111", size: int = 200,
+           db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """The image address a QR element will use, so the editor's canvas can show the real code."""
+    from .. import qr
+    c = color if re.fullmatch(r"[0-9a-fA-F]{6}", color or "") else "111111"
+    size = max(40, min(800, size))
+    if kind == "card":
+        e = db.scalar(select(Employee).where(Employee.email == email.lower())) if email else None
+        return {"src": f"{qr.card_url(e.email)}?c={c}&s={size}" if e else ""}
+    data = extras.get_brand(db).website if kind == "website" else url
+    ok = data and (data.lower().startswith(("https://", "http://")))
+    return {"src": qr.signed_url(data, c, size) if ok else ""}
 
 
 class FromHtmlIn(BaseModel):

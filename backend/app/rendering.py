@@ -20,6 +20,8 @@ FIELDS = (
     "facebook_url", "instagram_url", "youtube_url", "website_label",
     # Set per email: which kind it is, and the sender's feedback address.
     "is_new", "is_reply", "feedback_url",
+    # QR code images: each person's contact card, and the company website.
+    "qr_card_url", "qr_site_url",
 )
 
 BANNER_MARK = "<!--sg:banner-->"

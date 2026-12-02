@@ -1,8 +1,8 @@
 import "./FreeformStudio.css";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import Moveable from "react-moveable";
 import Selecto from "selecto";
-import type { BlockType, Brand, Design, DesignBlock, Employee, FreeNode, FreeformDesign } from "../api";
+import { api, type BlockType, type Brand, type Design, type DesignBlock, type Employee, type FreeNode, type FreeformDesign } from "../api";
 import { BlockProps, BlockView, ColorInput, Field, InlineText, LABEL, num } from "./SignatureEditor";
 
 /** Elements the freeform toolbox offers: type, name, default size, extra props. */
@@ -15,11 +15,13 @@ const PALETTE: { group: string; items: { type: NodeType; label: string; w: numbe
   ] },
   { group: "Brand", items: [
     { type: "logo", label: "Logo", w: 120, h: 44 }, { type: "address", label: "Address", w: 260, h: 22 },
-    { type: "social", label: "Social links", w: 200, h: 30 }, { type: "image", label: "Image", w: 160, h: 90 },
+    { type: "social", label: "Social icons", w: 200, h: 30, props: { style: "icons", colors: "network", networks: ["linkedin", "twitter", "facebook"] } },
+    { type: "image", label: "Image", w: 160, h: 90 }, { type: "qr", label: "QR code", w: 96, h: 96, props: { kind: "card" } },
   ] },
   { group: "Content", items: [
     { type: "text", label: "Text", w: 240, h: 24, props: { text: "Your text" } }, { type: "button", label: "Button", w: 150, h: 40 },
     { type: "emoji", label: "Emoji", w: 32, h: 32 }, { type: "feedback", label: "Feedback", w: 340, h: 34 },
+    { type: "table", label: "Table", w: 360, h: 80, props: { rows: 3, cols: 2, header: true, cells: [["Office", "Hours"], ["Hyderabad", "9:00 to 18:00"], ["{{phone}}", ""]] } },
   ] },
   { group: "Shapes and layout", items: [
     { type: "shape", label: "Rectangle", w: 200, h: 80, props: { shape: "rect", background: "#eef2f7" } },
@@ -32,14 +34,17 @@ const PALETTE: { group: string; items: { type: NodeType; label: string; w: numbe
     { type: "banner", label: "Campaign banner", w: 520, h: 60 }, { type: "disclaimer", label: "Disclaimers", w: 520, h: 40 },
   ] },
 ];
-const ROTATABLE = new Set<NodeType>(["image", "logo", "photo", "shape"]);
+const ROTATABLE = new Set<NodeType>(["image", "logo", "photo", "shape", "qr"]);
 const BOXES = new Set<NodeType>(["container", "group"]);
 const TEXTY = new Set<NodeType>(["text", "name", "title", "address", "button"]);
 const DROP_KEY = "application/x-signguard-free";
+/** Email-safe fonts (match designer.SAFE_FONTS). */
+const FONTS = ["Arial, Helvetica, sans-serif", "Helvetica, Arial, sans-serif", "Verdana, Geneva, sans-serif", "Tahoma, Geneva, sans-serif",
+  "'Segoe UI', Arial, sans-serif", "Georgia, 'Times New Roman', serif", "'Times New Roman', Times, serif", "'Trebuchet MS', Arial, sans-serif", "Calibri, Arial, sans-serif"];
 
 let seq = 0;
 const nid = () => `n${Date.now().toString(36)}${(seq++).toString(36)}`;
-const label = (n: FreeNode) => n.type === "shape" ? ({ rect: "Rectangle", circle: "Circle", line: "Line" } as Record<string, string>)[String(n.props.shape ?? "rect")] ?? "Shape"
+const label = (n: FreeNode) => n.type === "table" ? "Table" : n.type === "qr" ? "QR code" : n.type === "shape" ? ({ rect: "Rectangle", circle: "Circle", line: "Line" } as Record<string, string>)[String(n.props.shape ?? "rect")] ?? "Shape"
   : n.type === "container" ? "Container" : n.type === "group" ? "Group" : LABEL[n.type] ?? n.type;
 
 // ---------------------------------------------------------------- tree helpers (pure)
@@ -304,7 +309,16 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
     const n = listAt(design.nodes, path).find((x) => x.id === id);
     // Only real growth (3 px or more), so opening a signature never changes it by rounding.
     if (!n || readOnly || height < n.h + 3) return;
-    onPatch({ ...design, nodes: setListAt(design.nodes, path, listAt(design.nodes, path).map((x) => (x.id === id ? { ...x, h: Math.ceil(height) } : x))) });
+    // If the taller box would now run into elements below it, move those down by the same amount
+    // (as text pushes the next line down), so growing text never creates an overlap.
+    const h = Math.ceil(height), bottom = n.y + n.h, grow = h - n.h;
+    const below = (x: FreeNode) => x.id !== id && x.y >= bottom - 1 && x.x < n.x + n.w && x.x + x.w > n.x;
+    const hits = listAt(design.nodes, path).some((x) => below(x) && x.y < n.y + h);
+    // A shape or container behind it (a card background) stretches by the same amount, so it still covers everything.
+    const behind = (x: FreeNode) => x.id !== id && (x.type === "shape" || BOXES.has(x.type)) && x.z < n.z
+      && x.x <= n.x && x.x + x.w >= n.x + n.w && x.y <= n.y && x.y + x.h >= bottom - 1;
+    onPatch({ ...design, nodes: setListAt(design.nodes, path, listAt(design.nodes, path).map((x) =>
+      x.id === id ? { ...x, h } : hits && below(x) ? { ...x, y: x.y + grow } : hits && behind(x) ? { ...x, h: x.h + grow } : x)) });
   }, [design, path, readOnly, onPatch]);
 
   // ---- drop from the toolbox at the pointer
@@ -430,11 +444,16 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
             {one.type === "shape" || BOXES.has(one.type) ? (
               <BoxProps node={one} disabled={readOnly} onChange={(p, k) => setProps(one.id, p, k)}
                 onEnter={() => { setPath([...path, one.id]); setSelected([]); }} onUngroup={ungroup} />
+            ) : one.type === "table" ? (
+              <TableProps node={one} disabled={readOnly} onChange={(p, k) => setProps(one.id, p, k)} />
+            ) : one.type === "qr" ? (
+              <QrProps node={one} disabled={readOnly} onChange={(p, k) => setProps(one.id, p, k)} />
             ) : (
               <BlockProps block={{ id: one.id, type: one.type as BlockType, row: "", col: 0, props: one.props } as DesignBlock} brand={brand} disabled={readOnly}
                 person={person} canUpload={canUpload} onPersonPhoto={onPersonPhoto}
                 onChange={(p, k) => setProps(one.id, p, k)} onDelete={remove} onDuplicate={duplicate} onDone={() => setSelected([])} />
             )}
+            {one.type !== "shape" && !BOXES.has(one.type) && <StyleProps node={one} disabled={readOnly} onChange={(p, k) => setProps(one.id, p, k)} />}
             {!readOnly && (
               <div className="pp-actions wrap">
                 <button className="secondary small" onClick={() => reorder("front")} title="Ctrl+Shift+]">Bring to front</button>
@@ -472,11 +491,11 @@ function NodeList(props: NodeListProps) {
 
 function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; inScope: boolean }) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const texty = TEXTY.has(n.type) || ["contact", "delegation", "verification", "social", "feedback"].includes(n.type);
+  const texty = TEXTY.has(n.type) || ["contact", "delegation", "verification", "social", "feedback", "table"].includes(n.type);
   useEffect(() => {
     const el = contentRef.current;
     if (!el || !texty) return;
-    const ro = new ResizeObserver(() => p.onMeasured(n.id, el.scrollHeight));
+    const ro = new ResizeObserver(() => p.onMeasured(n.id, el.scrollHeight + 2 * num(n.props.margin, 0)));
     ro.observe(el);
     return () => ro.disconnect();
   }, [n.id, texty, p.onMeasured]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -508,16 +527,31 @@ function NodeView({ node: n, inScope, ...p }: NodeListProps & { node: FreeNode; 
           borderRadius: kind === "circle" ? "50%" : num(n.props.radius, 0) };
     return <div className={cls} data-ff={inScope ? n.id : undefined} style={style}><div style={look} /></div>;
   }
-  // An element from the regular designer, at the box's size.
-  const props = { ...n.props, ...(n.type === "logo" || n.type === "image" ? { width: n.w } : n.type === "photo" ? { size: Math.min(n.w, n.h) } : {}) };
+  // Every other element: its own box (outer space, background, border, inner space, typography),
+  // with the content at what's left of the width. Matches freeform.py's _leaf.
+  const margin = num(n.props.margin, 0), pad = num(n.props.pad, 0), bw = num(n.props.border_width, 0);
+  const inner = Math.max(4, n.w - 2 * (margin + pad + bw));
+  const props = { ...n.props, ...(n.type === "logo" || n.type === "image" ? { width: inner } : n.type === "photo" ? { size: Math.max(16, Math.min(inner, n.h - 2 * (margin + pad + bw))) } : {}) };
   const block = { id: n.id, type: n.type as BlockType, row: "", col: 0, props } as DesignBlock;
+  const fam = String(n.props.font_family ?? "");
+  const box: CSSProperties = {
+    background: (n.props.background as string) || undefined, border: bw ? `${bw}px solid ${String(n.props.border_color || p.s.accent)}` : undefined,
+    borderRadius: num(n.props.radius, 0) || undefined, padding: pad || undefined, minHeight: Math.max(1, n.h - 2 * margin), boxSizing: "border-box",
+    fontFamily: fam ? FONTS.find((f) => f.toLowerCase().startsWith(fam.toLowerCase())) ?? undefined : undefined,
+    lineHeight: Number(n.props.line_height) >= 1 ? Number(n.props.line_height) : undefined,
+    letterSpacing: num(n.props.letter_spacing, 0) || undefined,
+    textTransform: (["uppercase", "lowercase", "capitalize"].includes(String(n.props.text_transform)) ? n.props.text_transform : undefined) as CSSProperties["textTransform"],
+    textAlign: (n.props.text_align === "center" || n.props.text_align === "right" ? n.props.text_align : undefined) as CSSProperties["textAlign"],
+  };
   return (
-    <div className={cls} data-ff={inScope ? n.id : undefined} style={{ ...style, height: undefined, minHeight: n.h }}
+    <div className={cls} data-ff={inScope ? n.id : undefined} style={{ ...style, height: undefined, minHeight: n.h, padding: margin || undefined }}
       onDoubleClick={(e) => { if (inScope && TEXTY.has(n.type)) { e.stopPropagation(); p.onEdit(n.id); } }}>
-      <div ref={contentRef} className="ff-content">
-        {p.editing === n.id
-          ? <InlineText block={block} s={p.s} person={p.person} brand={p.brand} onChange={(patch, key) => p.onText(n.id, patch, key)} onDone={p.onDoneEditing} />
-          : <BlockView block={block} s={p.s} brand={p.brand} person={p.person} />}
+      <div ref={contentRef} className="ff-content" style={box}>
+        {n.type === "table" ? <TableView node={n} s={p.s} />
+          : n.type === "qr" ? <QrView node={n} size={inner} person={p.person} />
+          : p.editing === n.id
+            ? <InlineText block={block} s={p.s} person={p.person} brand={p.brand} onChange={(patch, key) => p.onText(n.id, patch, key)} onDone={p.onDoneEditing} />
+            : <BlockView block={block} s={p.s} brand={p.brand} person={p.person} />}
       </div>
     </div>
   );
@@ -619,8 +653,6 @@ function Layers({ nodes, selected, disabled, onSelect, onToggleLock, onReorder }
 }
 
 function SignatureSettings({ s, disabled, onChange }: { s: FreeformDesign["settings"]; disabled: boolean; onChange: (p: Partial<FreeformDesign["settings"]>, key?: string) => void }) {
-  const FONTS = ["Arial, Helvetica, sans-serif", "Helvetica, Arial, sans-serif", "Verdana, Geneva, sans-serif", "Tahoma, Geneva, sans-serif",
-    "'Segoe UI', Arial, sans-serif", "Georgia, 'Times New Roman', serif", "'Times New Roman', Times, serif", "'Trebuchet MS', Arial, sans-serif", "Calibri, Arial, sans-serif"];
   return (
     <div className="pp">
       <div className="pp-head"><strong>Signature</strong><span className="sub">Select an element to edit it</span></div>
@@ -636,5 +668,132 @@ function SignatureSettings({ s, disabled, onChange }: { s: FreeformDesign["setti
       <Field label="Background"><ColorInput value={s.background} fallback="#ffffff" disabled={disabled} onChange={(v) => onChange({ background: v }, "bg")} /></Field>
       <p className="ff-note">Shortcuts: arrows move (Shift: 10 px), Ctrl+C / V / X / D, Ctrl+G group, Ctrl+Shift+G ungroup, Ctrl+] / [ layer order, Delete, Ctrl+Z / Y.</p>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- tables, QR codes, element style
+
+type Cells = string[][];
+const cellsOf = (n: FreeNode): Cells => (Array.isArray(n.props.cells) ? (n.props.cells as unknown[]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : [])) : []);
+
+function TableView({ node, s }: { node: FreeNode; s: Design["settings"] }) {
+  const p = node.props;
+  const rows = Math.max(1, Math.min(12, num(p.rows, 2))), cols = Math.max(1, Math.min(12, num(p.cols, 2)));
+  const cells = cellsOf(node), widths = Array.isArray(p.col_widths) ? (p.col_widths as number[]) : [];
+  const bw = num(p.cell_border, 1), bc = String(p.cell_border_color || "#d6dee8"), cp = num(p.cell_padding, 6), fs = num(p.font_size, s.font_size - 1);
+  const head = p.header !== false;
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <tbody>
+        {Array.from({ length: rows }, (_, r) => (
+          <tr key={r}>
+            {Array.from({ length: cols }, (_, c) => {
+              const bg = r === 0 && head && p.header_background ? String(p.header_background) : p.stripe && r % 2 === (head ? 1 : 0) ? String(p.stripe) : undefined;
+              return <td key={c} style={{ width: widths[c] ? `${widths[c]}%` : undefined, padding: cp, fontSize: fs, verticalAlign: "top", border: bw ? `${bw}px solid ${bc}` : undefined, fontWeight: r === 0 && head ? 700 : undefined, background: bg, whiteSpace: "pre-wrap" }}>
+                {cells[r]?.[c] || "\u00a0"}
+              </td>;
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function QrView({ node, size, person }: { node: FreeNode; size: number; person?: Employee }) {
+  const p = node.props;
+  const [src, setSrc] = useState("");
+  const kind = String(p.kind ?? "card"), url = String(p.url ?? ""), color = String(p.color ?? "#111111").replace("#", "");
+  useEffect(() => {
+    const q = new URLSearchParams({ kind, url, email: person?.email ?? "", color, size: String(Math.min(800, size * 2)) });
+    api<{ src: string }>(`/designer/qr-src?${q}`).then((r) => setSrc(r.src.replace(/^https?:\/\/[^/]+/, ""))).catch(() => setSrc(""));
+  }, [kind, url, color, size, person?.email]);
+  if (!src) return <div className="ff-qr-empty" style={{ width: size, height: size }}>{kind === "url" ? "QR: type a link" : kind === "website" ? "QR: set a website in the Brand kit" : "QR code"}</div>;
+  return <img src={src} width={size} height={size} alt="QR code" style={{ display: "block" }} />;
+}
+
+function TableProps({ node, disabled, onChange }: { node: FreeNode; disabled: boolean; onChange: (p: Record<string, unknown>, key?: string) => void }) {
+  const p = node.props;
+  const rows = Math.max(1, Math.min(12, num(p.rows, 2))), cols = Math.max(1, Math.min(12, num(p.cols, 2)));
+  const cells = cellsOf(node);
+  const setCell = (r: number, c: number, v: string) => {
+    const next = Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => (i === r && j === c ? v : cells[i]?.[j] ?? "")));
+    onChange({ cells: next }, `cell-${r}-${c}`);
+  };
+  const n = (k: string, label: string, lo: number, hi: number, d: number) => (
+    <Field label={label}><input type="number" min={lo} max={hi} value={num(p[k], d)} disabled={disabled} onChange={(e) => onChange({ [k]: Math.max(lo, Math.min(hi, Number(e.target.value) || lo)) }, k)} /></Field>
+  );
+  return (
+    <>
+      <div className="pp-pair">{n("rows", "Rows", 1, 12, 2)}{n("cols", "Columns", 1, 12, 2)}</div>
+      <div className="pp-field"><span>Cells</span>
+        <div className="ff-cells" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => (
+            <input key={`${r}-${c}`} value={cells[r]?.[c] ?? ""} disabled={disabled} aria-label={`Row ${r + 1}, column ${c + 1}`} placeholder={r === 0 ? "Heading" : ""}
+              onChange={(e) => setCell(r, c, e.target.value)} />
+          )))}
+        </div>
+        <small>Fields such as {"{{phone}}"} or {"{{email}}"} fill in for each person.</small>
+      </div>
+      <label className="check"><input type="checkbox" checked={p.header !== false} disabled={disabled} onChange={(e) => onChange({ header: e.target.checked })} /> First row is a heading</label>
+      <div className="pp-pair">{n("cell_padding", "Cell space (px)", 0, 24, 6)}{n("cell_border", "Lines (px)", 0, 6, 1)}</div>
+      <Field label="Line colour"><ColorInput value={String(p.cell_border_color ?? "")} fallback="#d6dee8" disabled={disabled} onChange={(v) => onChange({ cell_border_color: v }, "cbc")} /></Field>
+      <Field label="Heading background"><ColorInput value={String(p.header_background ?? "")} fallback="#f4f7fb" disabled={disabled} onChange={(v) => onChange({ header_background: v }, "hb")} /></Field>
+      <Field label="Stripe every other row"><ColorInput value={String(p.stripe ?? "")} fallback="#fafbfc" disabled={disabled} onChange={(v) => onChange({ stripe: v }, "st")} /></Field>
+      {n("font_size", "Text size", 9, 20, 12)}
+    </>
+  );
+}
+
+function QrProps({ node, disabled, onChange }: { node: FreeNode; disabled: boolean; onChange: (p: Record<string, unknown>, key?: string) => void }) {
+  const p = node.props;
+  const kind = String(p.kind ?? "card");
+  return (
+    <>
+      <Field label="The code opens"><div className="seg">
+        {([["card", "Contact card"], ["website", "Website"], ["url", "A link"]] as const).map(([v, l]) => (
+          <button key={v} className={kind === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ kind: v })}>{l}</button>
+        ))}
+      </div></Field>
+      {kind === "url" && <Field label="Link" hint="Must start with https://"><input value={String(p.url ?? "")} disabled={disabled} placeholder="https://" onChange={(e) => onChange({ url: e.target.value }, "url")} /></Field>}
+      <Field label="Colour"><ColorInput value={String(p.color ?? "")} fallback="#111111" disabled={disabled} onChange={(v) => onChange({ color: v }, "qc")} /></Field>
+      <Field label="Alt text"><input value={String(p.alt ?? "")} disabled={disabled} placeholder="QR code" onChange={(e) => onChange({ alt: e.target.value }, "alt")} /></Field>
+      <p className="ff-note">{kind === "card" ? "Each person gets a code with their own name, title, phone and email; scanning saves them as a contact." : kind === "website" ? "Opens the website from the Brand kit." : "Opens the same link for everyone."} Keep it at least 80 px so phones can read it.</p>
+    </>
+  );
+}
+
+function StyleProps({ node, disabled, onChange }: { node: FreeNode; disabled: boolean; onChange: (p: Record<string, unknown>, key?: string) => void }) {
+  const p = node.props;
+  const n = (k: string, label: string, lo: number, hi: number, step = 1) => (
+    <Field label={label}><input type="number" min={lo} max={hi} step={step} value={Number(p[k] ?? 0) || ""} placeholder="0" disabled={disabled}
+      onChange={(e) => onChange({ [k]: e.target.value === "" ? undefined : Math.max(lo, Math.min(hi, Number(e.target.value))) }, k)} /></Field>
+  );
+  const texty = node.type !== "image" && node.type !== "logo" && node.type !== "photo" && node.type !== "qr";
+  return (
+    <details className="ff-style" open>
+      <summary>Style</summary>
+      {texty && <>
+        <Field label="Font"><select value={String(p.font_family ?? "")} disabled={disabled} onChange={(e) => onChange({ font_family: e.target.value || undefined })}>
+          <option value="">Signature's font</option>
+          {FONTS.map((f) => <option key={f} value={f.split(",")[0].replace(/'/g, "")}>{f.split(",")[0].replace(/'/g, "")}</option>)}
+        </select></Field>
+        <div className="pp-pair">{n("line_height", "Line height", 1, 3, 0.1)}{n("letter_spacing", "Letter spacing (px)", -2, 12)}</div>
+        <Field label="Letters"><div className="seg">
+          {([["", "As typed"], ["uppercase", "UPPER"], ["capitalize", "Title"]] as const).map(([v, l]) => (
+            <button key={v} className={(p.text_transform ?? "") === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ text_transform: v || undefined })}>{l}</button>
+          ))}
+        </div></Field>
+      </>}
+      <Field label="Align inside its box"><div className="seg">
+        {([["", "Left"], ["center", "Centre"], ["right", "Right"]] as const).map(([v, l]) => (
+          <button key={v} className={(p.text_align ?? "") === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ text_align: v || undefined })}>{l}</button>
+        ))}
+      </div></Field>
+      <Field label="Background"><ColorInput value={String(p.background ?? "")} fallback="#ffffff" disabled={disabled} onChange={(v) => onChange({ background: v || undefined }, "bg")} /></Field>
+      <div className="pp-pair">{n("border_width", "Border (px)", 0, 12)}{n("radius", "Corners (px)", 0, 60)}</div>
+      {num(p.border_width, 0) > 0 && <Field label="Border colour"><ColorInput value={String(p.border_color ?? "")} fallback="#2878d0" disabled={disabled} onChange={(v) => onChange({ border_color: v }, "bc")} /></Field>}
+      <div className="pp-pair">{n("pad", "Inner space (px)", 0, 40)}{n("margin", "Outer space (px)", 0, 40)}</div>
+    </details>
   );
 }

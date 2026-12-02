@@ -37,3 +37,8 @@
 /* Moveable's handles in SignGuard's colour. */
 .ff-canvas .moveable-control { background: #fff !important; border: 2px solid var(--accent) !important; }
 .ff-canvas .moveable-line { background: var(--accent) !important; }
+.ff-qr-empty { display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px; box-sizing: border-box; border: 1px dashed #9fb0c4; background: repeating-linear-gradient(45deg, #f4f7fb, #f4f7fb 6px, #eef2f7 6px, #eef2f7 12px); font: 600 11px var(--font); color: #5b6b7c; }
+.ff-cells { display: grid; gap: 4px; }
+.ff-cells input { min-width: 0; height: 28px; font-size: 12px; }
+.ff-style { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
+.ff-style summary { font-weight: 600; font-size: 12.5px; cursor: pointer; margin-bottom: 6px; }

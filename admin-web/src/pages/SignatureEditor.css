@@ -184,3 +184,5 @@ body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-selec
 .cv-wrap.no-guides .cv-col-resize, .cv-wrap.no-guides .cv-width { display: none; }
 .cv-pic { position: relative; display: inline-block; max-width: 100%; }
 .cv-pic .cv-resize { right: -6px; bottom: 0; }
+.se-save { font-size: 12px; white-space: nowrap; }
+.se-save.bad { color: var(--bad, #b42318); }

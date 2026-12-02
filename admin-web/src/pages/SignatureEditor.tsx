@@ -1,7 +1,7 @@
 import "./SignatureEditor.css";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeformDesign } from "../api";
+import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeNode, type FreeformDesign } from "../api";
 import FreeformStudio from "./FreeformStudio";
 import { Badge, ImageUpload, ScoreBadge, SeverityBadge, StateBadge, useConfirm, useLoad } from "../ui";
 import type { TemplateRow } from "./Signatures";
@@ -114,6 +114,9 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const design = anyDesign && !isFreeform(anyDesign) ? anyDesign : null;
   const ff = isFreeform(anyDesign) ? anyDesign : null;
   const [layoutProblems, setLayoutProblems] = useState<string[]>([]);
+  const [savedJSON, setSavedJSON] = useState("null");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [savedAt, setSavedAt] = useState("");
   const [html, setHtml] = useState("");
   const [mode, setMode] = useState<Mode>(params.get("panel") === "history" ? "history" : "design");
   const [selected, setSelectedBlock] = useState<string | null>(null);
@@ -155,6 +158,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     if (t) {
       setHtml(t.latest?.html ?? t.live_html ?? "");
       hist.reset(t.latest?.design ?? null);
+      setSavedJSON(JSON.stringify(t.latest?.design ?? null));
       setMode((m) => (m === "history" ? m : t.latest?.design ? "design" : "html"));
       api<Version[]>(`/templates/${t.id}/versions`).then(setVersions).catch(() => setVersions([]));
     }
@@ -192,8 +196,28 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(anyDesign), anyDesign ? "" : html, previewAs, audience, onBehalf, tpl?.id, renderTick, conversation]);
 
-  const savedDesign = JSON.stringify(latest?.design ?? null);
-  const dirty = !!latest && (JSON.stringify(anyDesign) !== savedDesign || (!anyDesign && html !== latest.html));
+  // Compared with what was last saved here (loaded, saved by hand or autosaved).
+  const dirty = !!latest && (JSON.stringify(anyDesign) !== savedJSON || (!anyDesign && html !== latest.html));
+
+  // Autosave: two seconds after the last change, the design is saved as the draft.
+  useEffect(() => {
+    if (!anyDesign || !dirty || readOnly || busy) return;
+    const timer = setTimeout(async () => {
+      const snapshot = JSON.stringify(anyDesign);
+      setSaveState("saving");
+      try {
+        const source = (await api<{ html: string }>("/designer/compile", { body: { design: anyDesign } })).html;
+        const saved = await api<TemplateRow>(`/templates/${tid}`, { method: "PUT", body: { html: source, design: anyDesign } });
+        setSavedJSON(snapshot);
+        setTpl(saved);
+        setSaveState("saved");
+        setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      } catch {
+        setSaveState("error");
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [JSON.stringify(anyDesign), dirty, readOnly, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -245,6 +269,33 @@ export default function SignatureEditor({ me }: { me: Employee }) {
 
   // ---- design mutations
   const update = (d: AnyDesign, key = "") => { if (!readOnly) hist.commit(d, key); };
+  // Turn a rows-and-columns design into a freeform one, keeping every element where it is on the canvas now.
+  // One undo step, so Ctrl+Z brings the rows back.
+  const convertToFreeform = () => {
+    const root = document.querySelector<HTMLElement>(".cv-sig");
+    if (!design || !root || readOnly) return;
+    const base = root.getBoundingClientRect();
+    const box = (el: HTMLElement) => {
+      // The content edge, not the selection outline the old designer draws around each element.
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const [pl, pr, pt, pb] = [cs.paddingLeft, cs.paddingRight, cs.paddingTop, cs.paddingBottom].map((v) => parseFloat(v) || 0);
+      return { x: Math.max(0, Math.round(r.left + pl - base.left)), y: Math.max(0, Math.round(r.top + pt - base.top)),
+        w: Math.max(8, Math.round(r.width - pl - pr)), h: Math.max(8, Math.round(r.height - pt - pb)) };
+    };
+    const nodes: FreeNode[] = [];
+    let z = 1;
+    for (const row of design.settings.rows) {
+      const el = root.querySelector<HTMLElement>(`[data-row="${row.id}"]`);
+      if (el && row.background) nodes.push({ id: `bg-${row.id}`, type: "shape", ...box(el), rot: 0, z: z++, props: { shape: "rect", background: row.background } });
+    }
+    for (const b of design.blocks) {
+      const el = root.querySelector<HTMLElement>(`[data-block="${b.id}"]`);
+      if (el) nodes.push({ id: b.id, type: b.type, ...box(el), rot: 0, z: z++, props: { ...b.props } });
+    }
+    const st = design.settings;
+    hist.commit({ mode: "freeform", nodes, settings: { width: st.width, font: st.font, font_size: st.font_size, text_color: st.text_color, accent: st.accent, muted: st.muted ?? "#6b7785", background: "", grid: 8 } } as FreeformDesign);
+    setSelected(null); selectRow(null);
+  };
   const setBlocks = (blocks: DesignBlock[]) => design && update({ settings: design.settings, blocks });
   const setSettings = (patch: Partial<Design["settings"]>, key = "") => design && update({ settings: { ...design.settings, ...patch }, blocks: design.blocks }, key);
   const setProps = (bid: string, patch: Record<string, unknown>, key = "") =>
@@ -426,7 +477,13 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           <span className="row tight">
             {tpl.live_version ? <Badge tone="good">Live v{tpl.live_version}</Badge> : <Badge>Not live</Badge>}
             {latest && latest.status !== "live" && <><StateBadge state={latest.status} /><span className="sub">v{latest.number}</span></>}
-            {dirty && <Badge tone="warn">Unsaved</Badge>}
+            {anyDesign && !readOnly && (
+              saveState === "saving" ? <span className="sub se-save">Saving…</span>
+              : saveState === "error" ? <span className="se-save bad">Couldn't save. <button className="link-button" onClick={save}>Retry</button></span>
+              : dirty ? <span className="sub se-save">Unsaved changes</span>
+              : saveState === "saved" ? <span className="sub se-save">Saved {savedAt}</span> : null
+            )}
+            {dirty && !anyDesign && <Badge tone="warn">Unsaved</Badge>}
           </span>
         </div>
         <div className="seg" role="tablist" aria-label="Editor view">
@@ -446,7 +503,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
         {canEdit && !pending && (
           <>
-            <button className="secondary" disabled={!dirty || busy} onClick={save}>Save draft</button>
+            <button className="secondary" disabled={!dirty || busy} onClick={save} title="Changes also save by themselves after two seconds">Save now</button>
             {((!dirty && latest?.status !== "draft") || blockers.length > 0) && (
               <span className="se-hint">{blockers.length ? "Fix the checks first" : "No changes to submit"}</span>
             )}
@@ -536,7 +593,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
                 <RowProps row={rows.find((r) => r.id === selectedRow)!} index={rows.findIndex((r) => r.id === selectedRow)} count={rows.length} disabled={readOnly}
                   onChange={(patch, key) => updateRow(selectedRow, patch, key)} onMove={(d) => moveRow(selectedRow, d)}
                   onAddBelow={(n) => addRow(n, selectedRow)} onDelete={() => removeRow(selectedRow)} onDone={() => selectRow(null)} />
-              ) : <SignatureProps design={design} disabled={readOnly} onChange={setSettings} onAddRow={addRow} />
+              ) : <SignatureProps design={design} disabled={readOnly} onChange={setSettings} onAddRow={addRow} onConvert={convertToFreeform} />
             )}
           </aside>
         </div>
@@ -701,7 +758,7 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides
   };
   const element = (b: DesignBlock, i: number, count: number) => (
     <div key={b.id}>
-      <div className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""}`}
+      <div data-block={b.id} className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""}`}
         draggable={!readOnly && editing !== b.id} tabIndex={0} role="button" aria-label={`${LABEL[b.type]} element`} aria-pressed={selected === b.id}
         onDoubleClick={(e) => { if (!readOnly && TYPED[b.type]) { e.stopPropagation(); onSelect(b.id); setEditing(b.id); } }}
         onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData(MOVE_KEY, b.id); e.dataTransfer.effectAllowed = "move"; setDragging(b.id); }}
@@ -766,7 +823,7 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides
         }}>
         <div className="cv-sig" style={{ fontFamily: s.font, fontSize: s.font_size, color: s.text_color, maxWidth: s.width }}>
           {s.rows.map((row, ri) => (
-            <div key={row.id} className={`cv-row ${selectedRow === row.id ? "sel" : ""}`}
+            <div key={row.id} data-row={row.id} className={`cv-row ${selectedRow === row.id ? "sel" : ""}`}
               style={{ background: row.background || undefined, padding: row.padding ? `${14 + row.padding}px ${10 + row.padding}px ${4 + row.padding}px` : undefined }}
               onClick={(e) => { e.stopPropagation(); onSelectRow(row.id); }}>
               <button type="button" className="cv-row-tag" onClick={(e) => { e.stopPropagation(); onSelectRow(row.id); }}
@@ -919,7 +976,8 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
     case "social": {
       const nets = (p.networks as string[] | undefined) ?? ["linkedin", "twitter"];
       const urls = (p.urls ?? {}) as Record<string, string>;
-      const style = p.style === "circles" || p.style === "text" ? p.style : "buttons";
+      const style = p.style === "circles" || p.style === "text" || p.style === "icons" ? p.style : "buttons";
+      const iconPx = ({ small: 20, medium: 24, large: 30 } as Record<string, number>)[String(p.size)] ?? 20;
       const size = fs + (SOCIAL_SIZE[String(p.size)] ?? SOCIAL_SIZE.small);
       return row(nets.map((n) => {
         const meta = NETWORKS.find((x) => x[0] === n);
@@ -932,8 +990,12 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
           : style === "circles"
             ? { display: "inline-block", marginRight: 6, width: size * 2 + 2, height: size * 2 + 2, lineHeight: `${size * 2 + 2}px`, textAlign: "center", background: tint, color: "#fff", borderRadius: "50%", fontSize: size, fontWeight: 700 }
             : { display: "inline-block", marginRight: 6, padding: "3px 8px", background: tint, color: "#fff", borderRadius: 3, fontSize: size, fontWeight: 700 };
-        return <span key={n} className={has ? "" : "cv-missing"} title={has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then"}
-          style={look}>{style === "circles" ? meta[3] : meta[1]}</span>;
+        const why = has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then";
+        if (style === "icons") {
+          return <img key={n} className={has ? "" : "cv-missing"} title={why} alt={meta[1]} width={iconPx} height={iconPx}
+            src={`/icons/${n}/${tint.slice(1).toLowerCase()}/${iconPx}.png`} style={{ display: "inline-block", marginRight: 6, verticalAlign: "middle" }} />;
+        }
+        return <span key={n} className={has ? "" : "cv-missing"} title={why} style={look}>{style === "circles" ? meta[3] : meta[1]}</span>;
       }), { padding: "6px 0 2px" });
     }
     case "address":
@@ -1029,7 +1091,7 @@ function RowProps({ row, index, count, disabled, onChange, onMove, onAddBelow, o
   );
 }
 
-function SignatureProps({ design, onChange, onAddRow, disabled }: { design: Design; onChange: (p: Partial<Design["settings"]>, key?: string) => void; onAddRow: (columns: number) => void; disabled: boolean }) {
+function SignatureProps({ design, onChange, onAddRow, onConvert, disabled }: { design: Design; onChange: (p: Partial<Design["settings"]>, key?: string) => void; onAddRow: (columns: number) => void; onConvert: () => void; disabled: boolean }) {
   const s = design.settings;
   return (
     <div className="pp">
@@ -1039,6 +1101,10 @@ function SignatureProps({ design, onChange, onAddRow, disabled }: { design: Desi
         <span className="row tight">
           {[1, 2, 3].map((n) => <button key={n} type="button" className="secondary small" disabled={disabled} onClick={() => onAddRow(n)}>+ Row with {n} column{n > 1 ? "s" : ""}</button>)}
         </span>
+      </div>
+      <div className="pp-field"><span>Place things anywhere</span>
+        <p className="pp-info" style={{ margin: 0 }}>Freeform lets you drag, resize and rotate each element, put a logo in any corner, and add tables, shapes and QR codes.</p>
+        <span className="row tight"><button type="button" className="secondary small" disabled={disabled} onClick={onConvert}>Change to Freeform</button></span>
       </div>
       <Field label="Font">
         <select value={s.font} disabled={disabled} onChange={(e) => onChange({ font: e.target.value })}>
@@ -1199,7 +1265,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           <div className="seg">{options.map(([v, l]) => <button key={v} className={cur === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ [k]: v })}>{l}</button>)}</div>
         );
         return <>
-          <Field label="Style">{seg("style", style, [["buttons", "Buttons"], ["circles", "Round"], ["text", "Text links"]])}</Field>
+          <Field label="Style">{seg("style", style, [["icons", "Icons"], ["buttons", "Buttons"], ["circles", "Round"], ["text", "Text"]])}</Field>
           <Field label="Colour">{seg("colors", colors, [["accent", "Brand"], ["network", "Each network's"], ["grey", "Grey"], ["custom", "Custom"]])}</Field>
           {colors === "custom" && c("color", "Custom colour", "#2878d0")}
           <Field label="Size">{seg("size", (p.size as string) ?? "small", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]])}</Field>
@@ -1217,7 +1283,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
               </div>
             );
           })}
-          {info(<>Empty links use the <Link to="/settings/brand">Brand kit</Link>'s, so one change there updates every signature. A network with no link is left out of the email (faded here). Round marks show as squares in older Outlook for Windows.</>)}
+          {info(<>Empty links use the <Link to="/settings/brand">Brand kit</Link>'s, so one change there updates every signature. A network with no link is left out of the email (faded here). "Icons" are round images, so they stay round in every email app; "Round" marks show as squares in older Outlook for Windows.</>)}
         </>;
       })()}
       {block.type === "button" && <>{t("label", "Label", "Book a meeting")}{t("url", "Link", "https://", "Must start with https://")}{c("color", "Colour", "#2878d0")}

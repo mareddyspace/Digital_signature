@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, extras, integrity, verification, feedback
+from . import audit, extras, integrity, verification, feedback, qr
 from .config import settings
 from .models import (
     Delegation,
@@ -222,6 +222,8 @@ def build(
         "is_new": "1" if message_type == "new" else "",
         "is_reply": "1" if message_type == "reply" else "",
         "feedback_url": feedback.url_for(sender.email),
+        "qr_card_url": qr.card_url(sender.email),
+        "qr_site_url": qr.data_url(brand.website) if brand.website else "",
     }
     if not brand.company_name:
         values["company"] = settings.company_name

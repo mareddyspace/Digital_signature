@@ -22,6 +22,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { "/api": backend, "/verify": backend },
+    proxy: { "/api": backend, "/verify": backend, "/icons": backend, "/qr": backend },
   },
 });

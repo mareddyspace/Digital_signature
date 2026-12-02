@@ -619,3 +619,70 @@ The real `launchevent.js` was run in Node with Office.js and `fetch` simulated (
 - There is no "delete signature" in the app.
 - Delegation approvals and Mailbox access removals are recorded in SignGuard only. Exchange changes need `workers/apply-delegation.ps1` (or a future worker with Exchange.ManageAsApp and a certificate).
 - Automatic directory sync (4.21) only runs while the server is awake; on the free Render plan it sleeps after 15 minutes.
+
+### 4.31 Signature Studio additions (2 Dec, "please add everything")
+
+**Added**
+- **Autosave:** two seconds after the last change. The header shows Saving…, Saved HH:MM, Unsaved changes, or Couldn't save with Retry. The button is now "Save now".
+- **Per-element style (freeform):**
+  - Typography: font, line height, letter spacing, upper/title case, alignment inside the box.
+  - Box: background, border width and colour, corners, inner space and outer space.
+  - These are compiled to table-cell styles in `freeform._leaf`, so they are email-safe: no classes and no `<style>`.
+- **Table element:**
+  - Up to 12×12 cells; cells can hold fields such as `{{phone}}`.
+  - Options: heading row, heading background, row stripes, line width and colour, cell space, text size, column widths.
+- **QR code element:** opens one of three things.
+  - The person's contact card: a signed per-person vCard at `/qr/c/<token>.png`.
+  - The Brand kit website.
+  - A fixed https link, signed at `/qr/u/...png` so the address can't be tampered with.
+  - The canvas shows the real code through `GET /api/designer/qr-src`.
+- **Social "Icons" style:** round PNG images from `/icons/{network}/{colour}/{px}.png`.
+  - They stay round in every email client, including older Outlook for Windows.
+  - They are generic letter marks, not the networks' trademarked logos.
+  - Available in both designers; it is the default for new freeform social elements.
+- **Change to Freeform:** a button in the rows-and-columns designer.
+  - It measures each element's on-screen position and turns rows with backgrounds into shapes.
+  - It is one undo step.
+- **Rotation:** QR codes can now be rotated.
+- **New dependencies:** `segno` (QR) and `Pillow` (icons).
+
+**Test results so far**
+- TypeScript type check: passes.
+- Backend module checks: styles, table and QR compile cleanly; the signed QR round-trips; `check_template` reports no problems.
+- Icon PNGs were checked visually.
+- Browser (local):
+  - Icons route returns 200 image/png.
+  - Adding a QR code shows the real contact-card code on the canvas.
+  - Adding a table selects it and opens the Table panel with the starter cells.
+  - Autosave PUT returned 200.
+- **After the backend restart (12:00 to 12:12, local browser):**
+  - QR address endpoint:
+    - A https link gives a signed image address.
+    - A `javascript:` link is refused (empty address).
+    - The website option uses the Brand kit website.
+    - An unknown person gets no contact-card address.
+    - A tampered `/qr/u/` address returns 404; the genuine one returns 200 image/png.
+  - Table: typing `{{email}}` in a cell shows on the canvas and autosave says "Saved". The email preview fills in the person's phone and email; heading row, lines and cell space match the canvas.
+  - QR code: the email preview has the person's own `/qr/c/<token>.png`, and the element survives save and reload.
+  - Style panel on the name:
+    - Settings tried: background, 2 px border, 6 px corners, 6 px inner space, 2 px letter spacing, UPPER.
+    - The canvas shows all of them, and the compiled email has them as cell styles: `bgcolor`, border, border-radius, letter-spacing, text-transform, padding. The content width shrinks to fit.
+  - **Bug found and fixed: growing text now pushes elements below it down.**
+    - Before: added inner space made the name box grow into the job title. That overlap blocked Submit.
+    - Now: elements underneath move down by the same amount, and a card shape behind stretches to keep covering them.
+    - Retest: inner space 24 grew the name from 52 to 72 px. Title, contact, social and verification moved down 20 px, the card went from 140 to 160 px, and no overlap was reported.
+  - Typing values: Y on the job title and contact, and Height on the card shape, all applied.
+  - Bring to front set z from 7 to 8 (the highest); Send to back set it to 0 (the lowest).
+  - Shift-click in Layers selected 3 elements.
+    - Align right gave all three the same right edge (540); align left gave the same left edge (20).
+    - Space evenly ↕ gave equal gaps (7 px and 7 px). No overlaps.
+  - Group (Ctrl+G) turned the 3 elements into one group.
+  - Container → "Edit inside" showed the breadcrumb "Signature › Container". Text added there is nested inside the container; it saved, with no problems.
+  - Drag-to-select from the grey area (simulated mouse) selected 4 elements.
+  - Regular designer, social "Icons" style: three 20 px images load (`/icons/linkedin/2878d0/20.png` and the others).
+  - Change to Freeform:
+    - Template 8: all 9 elements landed within 1 px of their old positions, and Ctrl+Z restored the rows.
+    - Template 7 was converted and autosaved, so it now opens as freeform. After a reload, Undo can't reverse a saved conversion.
+    - Refinement: the measurement now uses the content edge rather than the old designer's 5 px selection outline.
+- Testing note: the browser pane was hidden for part of the run, and hidden pages don't deliver resize notifications. Auto-height was retested with the tab in front.
+- **Not verified:** the snap guides shown while dragging (they need a real mouse drag); real Outlook rendering of tables, QR codes and icon images (part of the Outlook rounds); pytest; `npm test`.

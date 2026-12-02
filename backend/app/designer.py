@@ -63,7 +63,8 @@ SOCIAL_MARKS = {"linkedin": "in", "twitter": "X", "facebook": "f", "instagram": 
                 "github": "GH", "whatsapp": "WA", "tiktok": "TT"}
 SOCIAL_COLORS = {"linkedin": "#0a66c2", "twitter": "#000000", "facebook": "#1877f2", "instagram": "#c13584",
                  "youtube": "#ff0000", "github": "#24292f", "whatsapp": "#25d366", "tiktok": "#010101"}
-SOCIAL_STYLES = ("buttons", "circles", "text")
+SOCIAL_STYLES = ("buttons", "circles", "text", "icons")
+ICON_PX = {"small": 20, "medium": 24, "large": 30}
 SOCIAL_SIZES = {"small": -3, "medium": -1, "large": 1}
 CONTACT_FIELDS = {
     "phone": ("T", "{{phone}}", "tel:{{phone}}"),
@@ -352,7 +353,14 @@ def render_block(b: dict, s: dict) -> str:
             if not own and not url:
                 continue  # a network the Brand kit has no field for needs a typed link
             tint = {"accent": accent, "network": SOCIAL_COLORS[n], "grey": "#5b6b7c"}.get(scheme, color(p.get("color"), accent))
-            if style == "text":
+            if style == "icons":
+                # Round PNG icons drawn by SignGuard (icons.py): round in every email app, Outlook included.
+                from .config import settings
+                px = ICON_PX.get(p.get("size"), ICON_PX["small"])
+                a = (f'<a href="{own or url}" style="display:inline-block;margin-right:6px;text-decoration:none;">'
+                     f'<img src="{settings.base_url}/icons/{n}/{tint[1:].lower()}/{px}.png" width="{px}" height="{px}" '
+                     f'alt="{label}" style="display:block;border:0;width:{px}px;height:{px}px;"></a>')
+            elif style == "text":
                 # Spacing, not separators: a person without one of the links would get a stray "·".
                 a = (f'<a href="{own or url}" style="display:inline-block;margin-right:14px;color:{tint};'
                      f'font-size:{size}px;font-weight:bold;text-decoration:none;">{label}</a>')

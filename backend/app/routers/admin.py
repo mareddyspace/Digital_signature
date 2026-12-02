@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit, automation, compliance, deployments, designer, directory, extras, feedback, integrity, signature, trust
+from .. import audit, automation, compliance, deployments, designer, directory, extras, feedback, integrity, qr, signature, trust
 from ..auth import ADMIN, ADMIN_OR_DEPT, APP_ROLES, CAN_READ_AUDIT, current_user, require_role
 from ..db import get_db
 from ..models import (
@@ -482,6 +482,8 @@ def preview_template(body: PreviewIn, db: Session = Depends(get_db), _: Employee
         "is_new": "1" if body.message_type == "new" else "",
         "is_reply": "1" if body.message_type == "reply" else "",
         "feedback_url": feedback.url_for(e.email),
+        "qr_card_url": qr.card_url(e.email),
+        "qr_site_url": qr.data_url(brand.website) if brand.website else "",
     }
     if owner:
         values.update(on_behalf_of=owner.name, on_behalf_title=owner.job_title, on_behalf_email=owner.email)

@@ -536,3 +536,36 @@ def test_freeform_starters_compile_without_problems(client):
 def test_health_says_which_build_answers(client):
     body = client.get("/api/health").json()
     assert body["ok"] and body["build"]  # "local" here; the commit on Render
+
+
+def test_freeform_styling_tables_qr_codes_and_icon_images(client):
+    import re
+    from app import feedback, qr
+    from app.rendering import check_template
+    d = {"mode": "freeform", "settings": {"width": 560}, "nodes": [
+        _ff("t", "text", 0, 0, 300, 40, props={"text": "Styled", "margin": 6, "pad": 8, "background": "#eef2f7", "border_width": 1,
+                                                "font_family": "Georgia", "line_height": 1.6, "letter_spacing": 1, "text_transform": "uppercase"}),
+        _ff("tb", "table", 0, 60, 400, 80, props={"rows": 2, "cols": 2, "cells": [["Office", "Hours"], ["{{phone}}", "9-6"]]}),
+        _ff("q1", "qr", 420, 0, 100, 100, props={"kind": "card"}),
+        _ff("q2", "qr", 420, 110, 100, 100, props={"kind": "url", "url": "https://vknowtech.ai/contact"}),
+        _ff("s", "social", 0, 160, 200, 30, props={"style": "icons", "colors": "network", "networks": ["linkedin"]}),
+    ]}
+    html = designer.compile_design(d)
+    assert "font-family:Georgia" in html and "letter-spacing:1px" in html and "padding:8px" in html and 'bgcolor="#eef2f7"' in html
+    assert "border-collapse:collapse" in html and "{{phone}}" in html and "{{qr_card_url}}" in html
+    assert check_template(html) == []
+    # The images email apps load: signed QR link, each person's contact card, round icons.
+    link = re.search(r'/qr/u/[^"]+', html).group(0).replace("&amp;", "&")
+    r = client.get(link)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+    assert client.get(link.replace("/qr/u/", "/qr/u/x")).status_code == 404  # changed payload: refused
+    who = client.get("/api/employees", headers=ADMIN).json()[0]
+    card = client.get(f"/qr/c/{feedback.token_for(who['email'])}.png?c=0a66c2&s=200")
+    assert card.status_code == 200 and card.content[:4] == b"\x89PNG"
+    assert "BEGIN:VCARD" in qr.vcard(who["name"], "", "Co", "", "", who["email"], "")
+    icon = client.get(re.search(r'/icons/[^"]+\.png', html).group(0))
+    assert icon.status_code == 200 and icon.content[:4] == b"\x89PNG"
+    assert client.get("/icons/myspace/000000/20.png").status_code == 404
+    # The preview fills in the person's contact-card address.
+    out = client.post("/api/templates/preview", headers=ADMIN, json={"html": html, "employee_email": who["email"]}).json()["html"]
+    assert "/qr/c/" in out and "{{qr_card_url}}" not in out

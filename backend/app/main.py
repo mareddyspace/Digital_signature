@@ -14,6 +14,7 @@ from .db import SessionLocal, engine
 from . import automation, migrate
 from .routers import addin, admin, assets, integrations, outlook_files, platform, trust_routes, verify
 from .routers import feedback as feedback_routes
+from .routers import media
 from .seed import seed, seed_platform
 
 log = logging.getLogger("signguard")
@@ -92,6 +93,7 @@ app.include_router(integrations.router)
 app.include_router(outlook_files.router)
 app.include_router(assets.router)
 app.include_router(feedback_routes.router)
+app.include_router(media.router)
 
 
 @app.get("/api/health")
@@ -121,4 +123,6 @@ if (_static / "index.html").is_file():
             # MSAL's redirect bridge page must never be cached (Microsoft's MSAL v5 guidance).
             headers = {"Cache-Control": "no-store"} if target.name == "redirect.html" else None
             return FileResponse(target, headers=headers)
-        return FileResponse(_root / "index.html")  # client-side routes
+        # The page itself is never cached, so a new deploy shows on the next load (its scripts have
+        # content hashes in their names and can be cached).
+        return FileResponse(_root / "index.html", headers={"Cache-Control": "no-cache"})  # client-side routes

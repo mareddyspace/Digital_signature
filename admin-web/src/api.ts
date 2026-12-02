@@ -229,7 +229,7 @@ export interface Design {
 /** One element of a freeform signature: a box placed anywhere (px from its parent's top-left). */
 export interface FreeNode {
   id: string;
-  type: BlockType | "shape" | "container" | "group";
+  type: BlockType | "shape" | "container" | "group" | "table" | "qr";
   x: number; y: number; w: number; h: number;
   /** Degrees; kept only for pictures and shapes (email can't rotate text). */
   rot: number;
