@@ -775,8 +775,11 @@ def test_official_icons_use_the_uploaded_file_unaltered_in_a_frame(client):
         assert r.status_code == 200 and img.size == (72, 72)
         assert img.getpixel((36, 36))[:3] == (10, 102, 194)  # the icon's own colour, unchanged
         assert img.getpixel((10, 36))[:3] == (0xee, 0xf1, 0xf5)  # the tile
-        # No black version uploaded: SignGuard's letter mark instead (still a valid image).
-        assert client.get("/icons/o/linkedin/black/none/eef1f5/24.png").status_code == 200
+        # Only the colour icon is uploaded: a black or white request (dark tiles, bands) uses it too.
+        dark = Image.open(io.BytesIO(client.get("/icons/o/linkedin/white/rounded/1f2933/24.png").content)).convert("RGBA")
+        assert dark.getpixel((36, 36))[:3] == (10, 102, 194)
+        # A platform with no upload: SignGuard's letter mark (still a valid image).
+        assert client.get("/icons/o/youtube/colour/none/eef1f5/24.png").status_code == 200
         assert client.get("/icons/o/linkedin/purple/none/eef1f5/24.png").status_code == 404
         design = {"mode": "blocks", "blocks": [{"type": "social", "props": {
             "style": "official", "networks": ["linkedin", "youtube"], "frame": "square", "tile": "#1f2933", "px": 24}}]}

@@ -1169,11 +1169,9 @@ const ICON_VERSION = Date.now().toString(36);
 /** Ready-made looks for official icons. */
 const ICON_PRESETS: [string, Record<string, unknown>][] = [
   ["Official colour", { variant: "colour", frame: "none", tile: undefined }],
-  ["Black", { variant: "black", frame: "none", tile: undefined }],
-  ["White (dark bands)", { variant: "white", frame: "none", tile: undefined }],
   ["Soft circles", { variant: "colour", frame: "circle", tile: "#eef1f5" }],
   ["Soft rounded", { variant: "colour", frame: "rounded", tile: "#eef1f5" }],
-  ["Dark tiles", { variant: "white", frame: "rounded", tile: "#1f2933" }],
+  ["Dark tiles", { variant: "colour", frame: "rounded", tile: "#1f2933" }],
   ["Accent ring", { variant: "colour", frame: "ring", tile: undefined }],
 ];
 
@@ -1455,7 +1453,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
                   const on = look.variant === o.variant && look.frame === o.frame && look.tile === o.tile;
                   return (
                     <button key={name} type="button" className={on ? "on" : ""} disabled={disabled} onClick={() => onChange(props)} title={name}>
-                      <span className="icon-preset-row" style={{ background: props.variant === "white" && props.frame === "none" ? "#1f2933" : undefined }}>
+                      <span className="icon-preset-row">
                         {["linkedin", "youtube", "instagram"].map((n) => <img key={n} alt="" width={18} height={18} src={`/icons/o/${n}/${look.variant}/${look.frame}/${look.tile}/20.png?v=${o.version}`} />)}
                       </span>
                       <small>{name}</small>
@@ -1463,10 +1461,8 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
                   );
                 })}
               </div>
-              <Field label="Version">{seg("variant", o.variant, [["colour", "Colour"], ["black", "Black"], ["white", "White"]])}</Field>
               <Field label="Frame">{seg("frame", o.frame, [["none", "None"], ["circle", "Circle"], ["rounded", "Rounded"], ["square", "Square"], ["ring", "Ring"]])}</Field>
               {o.frame !== "none" && c("tile", o.frame === "ring" ? "Ring colour" : "Tile colour", o.frame === "ring" ? accent : "#eef1f5")}
-              {o.dark && info(<>Dark tile: the white official version is used, as LinkedIn, Facebook and X require on dark backgrounds.</>)}
               <Field label="Size">{seg("px", String(o.px), [["16", "16"], ["20", "20"], ["24", "24"], ["28", "28"]])}</Field>
               {n("gap", "Space between (px)", 0, 24, 8)}
               <Field label="Layout">{seg("direction", o.vertical ? "column" : "row", [["row", "In a row"], ["column", "Stacked"]])}</Field>

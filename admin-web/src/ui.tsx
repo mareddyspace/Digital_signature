@@ -174,8 +174,8 @@ export function Drawer({ title, onClose, children, footer, width }: { title: Rea
 export function SignatureThumb({ html, height = 132 }: { html: string; height?: number }) {
   return (
     <div className="sig-thumb" style={{ height }}>
-      {html ? <iframe sandbox="" tabIndex={-1} aria-hidden="true" title="" style={{ height: height / 0.65 }}
-        srcDoc={`<!doctype html><html><body style="margin:16px;background:#fff">${html}</body></html>`} /> : <div className="sub" style={{ padding: 12 }}>No preview</div>}
+      {html ? <iframe sandbox="" tabIndex={-1} aria-hidden="true" title="" scrolling="no" style={{ height: height / 0.65 }}
+        srcDoc={`<!doctype html><html><body style="margin:16px;background:#fff;overflow:hidden">${html}</body></html>`} /> : <div className="sub" style={{ padding: 12 }}>No preview</div>}
     </div>
   );
 }

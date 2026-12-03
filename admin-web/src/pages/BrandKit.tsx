@@ -17,8 +17,8 @@ const ICONS: [string, string, string][] = [
   ["twitter", "X", "https://about.x.com/en/who-we-are/brand-toolkit"], ["whatsapp", "WhatsApp", "https://about.meta.com/brand/resources/whatsapp/"],
   ["website", "Website", ""],
 ];
-/** Each platform's official files: the colour icon and its one-colour versions (used on light and dark backgrounds). */
-const ICON_VERSIONS: [string, string][] = [["", "Colour"], ["_black", "Black"], ["_white", "White"]];
+/** Each platform's official colour icon (one per platform). */
+const ICON_VERSIONS: [string, string][] = [["", "Icon"]];
 
 export default function BrandKit({ me }: { me: Employee }) {
   const brand = useLoad(() => api<Brand>("/brand"));
@@ -121,27 +121,37 @@ export default function BrandKit({ me }: { me: Employee }) {
             <h2>Social links</h2>
             <div className="form-grid">{SOCIAL.map(([k, label]) => <div key={k}>{text(k, label, "https://")}</div>)}</div>
             <h3 style={{ marginTop: 18 }}>Official icons</h3>
-            <p className="sub">Download each platform's official icon files from its brand page (the link beside it) and upload them here as PNG, 96 px or larger: the colour icon, and the black and white versions if the pack has them. Signatures with the "Official" icon style then use them, unaltered. Platforms ask that their logos aren't recoloured or redrawn, so SignGuard only frames them. Until a file is uploaded, SignGuard's own letter mark is shown.</p>
-            <div className="icon-uploads">
-              {ICONS.map(([n, label, page]) => (
-                <div key={n} className="icon-upload official">
-                  <span className="icon-net"><b>{label}</b>{page && <><br /><small><a href={page} target="_blank" rel="noreferrer">Brand page</a></small></>}</span>
-                  {ICON_VERSIONS.map(([suffix, version]) => {
-                    const key = `${n}${suffix}`;
-                    const url = form.icon_images?.[key];
-                    return (
-                      <div key={key} className={`icon-slot${suffix === "_white" ? " dark" : ""}`}>
-                        {url ? <img src={url} alt={`${label} ${version.toLowerCase()} icon`} width={28} height={28} style={{ objectFit: "contain" }} />
-                          : <span className="icon-empty" aria-hidden="true">–</span>}
-                        <small>{version}</small>
-                        {isAdmin && <ImageUpload label={url ? "Replace" : "Upload"} onUploaded={(u) => setForm({ ...form, icon_images: { ...(form.icon_images ?? {}), [key]: u } })} />}
-                        {isAdmin && url && <button type="button" className="link-button" onClick={() => { const next = { ...(form.icon_images ?? {}) }; delete next[key]; setForm({ ...form, icon_images: next }); }}>Remove</button>}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+            <p className="sub">Download each platform's official icon files from its brand page (the link beside it) and upload them here as PNG, 96 px or larger: the platform's normal colour icon. Signatures with the "Official" icon style then use them, unaltered. Platforms ask that their logos aren't recoloured or redrawn, so SignGuard only frames them. Until a file is uploaded, SignGuard's own letter mark is shown.</p>
+            <table className="icon-table">
+              <thead><tr><th>Platform</th>{ICON_VERSIONS.map(([, v]) => <th key={v}>{v}</th>)}</tr></thead>
+              <tbody>
+                {ICONS.map(([n, label, page]) => (
+                  <tr key={n}>
+                    <th scope="row">{label}{page && <a href={page} target="_blank" rel="noreferrer">Brand page ↗</a>}</th>
+                    {ICON_VERSIONS.map(([suffix, version]) => {
+                      const key = `${n}${suffix}`;
+                      const url = form.icon_images?.[key];
+                      return (
+                        <td key={key}>
+                          <div className={`icon-cell${suffix === "_white" ? " dark" : ""}`}>
+                            {url ? <img src={url} alt={`${label} ${version.toLowerCase()} icon`} width={24} height={24} />
+                              : <span className="icon-empty" title="Not uploaded">–</span>}
+                            {isAdmin && (
+                              <span className="icon-acts">
+                                <ImageUpload label={url ? "Replace" : "Upload"} onUploaded={(u) => setForm({ ...form, icon_images: { ...(form.icon_images ?? {}), [key]: u } })} />
+                                {url && <button type="button" className="link-button" aria-label={`Remove ${label} ${version.toLowerCase()} icon`}
+                                  onClick={() => { const next = { ...(form.icon_images ?? {}) }; delete next[key]; setForm({ ...form, icon_images: next }); }}>Remove</button>}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="sub" style={{ marginTop: 6 }}>One icon per platform: the normal colour one. Remember to click <b>Save</b> after uploading.</p>
             <p className="sub">Social blocks hide networks without a link.</p>
           </div>
         </div>

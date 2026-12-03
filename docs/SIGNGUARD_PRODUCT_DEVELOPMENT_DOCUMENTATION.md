@@ -1128,3 +1128,47 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 - "Edit a copy" reports a clear error if the chosen design couldn't be loaded.
 
 **Test:** `test_gallery_comes_with_previews_in_one_request`. Type check passes.
+
+### 4.48 Dialog buttons out of reach (3 Dec, 11:20, build 75a41cd)
+
+**Owner's report:** the buttons still don't work.
+
+**Found on live**
+- The gallery now loads in 3.5 s with 47 designs, and the button is enabled.
+- But `.modal` scrolled as one box, so Cancel / "Edit a copy" sat at y≈4714 px, below all 47 designs. Elements below the visible part were covered by the backdrop.
+- The thumbnails also showed scrollbars, and the window scrolled sideways.
+
+**Fix**
+- Dialogs are now a flex column: the header and the buttons stay in view and only the middle scrolls. This applies to the New signature and Assign dialogs.
+- Thumbnails use `scrolling="no"`.
+- The gallery grid shrinks to the window, with no sideways scroll.
+
+**Check:** the same CSS was injected on the live page. The buttons sat at y=620 in a 718 px window, and `elementFromPoint` hit the buttons themselves ("clickable"). Type check passes.
+
+### 4.49 Clearer Brand kit icon uploads; "Create and open" without a name (3 Dec, 11:30)
+
+**Owner's report:** the official icons section is "full stacked up, very confusing".
+
+**Found on live:** each platform's three slots overflowed the two-column grid, so rows overlapped the next platform. The owner had already uploaded colour icons for LinkedIn, YouTube, Instagram, Facebook and Website.
+
+**Fix**
+- Rebuilt as a table: one row per platform (name + brand page link), with Colour, Black and White columns.
+- Each cell shows a 24 px preview, Upload/Replace and Remove. The White column sits on a dark cell so white icons are visible.
+- A note says Black and White are optional and reminds to Save.
+
+**"Create and open" (AI and Copy tabs)**
+- It was disabled until a name was typed, with no hint. The name is now optional everywhere: it defaults to the design name, "AI signature" or "<signature> (copy)", numbered if taken.
+- A hint shows when the button can't be used yet ("Describe the signature and click Generate first", "Choose a signature to copy").
+
+**Check:** type check passes.
+
+### 4.50 One official icon per platform (3 Dec, 11:35)
+
+**Owner's request:** remove the Black and White versions.
+
+**Changes**
+- Brand kit asks for one icon per platform (the colour icon).
+- Editor: the Version choice and the Black / White looks are removed. Looks left: Official colour, Soft circles, Soft rounded, Dark tiles, Accent ring.
+- `/icons/o/...` with black or white (used by dark tiles, brand bands and the black-icon designs) uses a black or white file if one was uploaded earlier, otherwise the colour icon. So no design falls back to letter marks once the colour icon is uploaded.
+
+**Test:** the official-icon test now checks that a white request on a dark tile returns the uploaded colour icon. Type check passes.

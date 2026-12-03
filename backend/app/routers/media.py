@@ -63,8 +63,10 @@ def official_icon(network: str, variant: str, frame: str, tile: str, size: int, 
             or not HEX6.match(tile) or not 12 <= size <= 64):
         raise HTTPException(404, "Not found")
     from ..models import Asset
-    key = network if variant == "colour" else f"{network}_{variant}"
-    url = extras.icon_images(extras.get_brand(db)).get(key, "")
+    uploaded = extras.icon_images(extras.get_brand(db))
+    # Only the colour icon is asked for in the Brand kit; a black or white one is used if it was uploaded earlier.
+    url = uploaded.get(f"{network}_{variant}", "") if variant != "colour" else ""
+    url = url or uploaded.get(network, "")
     asset = db.get(Asset, url.rsplit("/img/", 1)[-1].split(".", 1)[0]) if "/img/" in url else None
     body = (icons.official(asset.data, frame, tile.lower(), size) if asset
             else icons.fallback(network, variant, frame, tile.lower(), size))

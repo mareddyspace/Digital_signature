@@ -244,6 +244,14 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     }
   };
 
+  /** The name, numbered if a signature already has it ("Compact Pro 2"). */
+  const unique = (base: string) => {
+    const taken = new Set(templates.map((t) => t.name));
+    let own = base;
+    for (let i = 2; taken.has(own); i++) own = `${base} ${i}`;
+    return own;
+  };
+
   const create = async (starterId?: string) => {
     setBusy(true);
     setError(null);
@@ -253,16 +261,13 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
         const s = starters.find((x) => x.id === (starterId ?? picked)) ?? starters[0];
         if (!s?.html) throw new Error("That design couldn't be loaded. Pick another, or reopen this window.");
         // Your own copy: the gallery design itself never changes.
-        const taken = new Set(templates.map((t) => t.name));
-        let own = name.trim() || s.name;
-        for (let i = 2; taken.has(own); i++) own = `${name.trim() || s.name} ${i}`;
-        body = { name: own, html: s.html!, design: s.design, description: `From the ${s.name} design` };
+        body = { name: unique(name.trim() || s.name), html: s.html!, design: s.design, description: `From the ${s.name} design` };
       } else if (mode === "ai") {
         const v = variants[pickedAi];
-        body = { name, html: v.html, design: v.design, description: `Created from: ${prompt.slice(0, 200)}` };
+        body = { name: unique(name.trim() || "AI signature"), html: v.html, design: v.design, description: `Created from: ${prompt.slice(0, 200)}` };
       } else {
         const t = copyable.find((x) => x.id === copyFrom)!;
-        body = { name, html: (t.latest?.html ?? t.live_html)!, design: t.latest?.design ?? undefined, description: t.description };
+        body = { name: unique(name.trim() || `${t.name} (copy)`), html: (t.latest?.html ?? t.live_html)!, design: t.latest?.design ?? undefined, description: t.description };
       }
       const t = await api<TemplateRow>("/templates", { body });
       onCreated(t.id);
@@ -272,7 +277,10 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     }
   };
 
-  const ready = (mode === "layout" || name.trim()) && (mode === "layout" ? starters.length > 0 : mode === "ai" ? variants.length > 0 : !!copyFrom);
+  // A name is optional everywhere: without one the design's (or copied signature's) name is used.
+  const ready = mode === "layout" ? starters.length > 0 : mode === "ai" ? variants.length > 0 : !!copyFrom;
+  const waiting = mode === "layout" ? (starters.length ? "" : "Loading designs…")
+    : mode === "ai" ? (variants.length ? "" : "Describe the signature and click Generate first.") : (copyFrom ? "" : "Choose a signature to copy.");
 
   return (
     <>
@@ -280,7 +288,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
       <div className="modal" role="dialog" aria-modal="true" aria-label="New signature">
         <div className="drawer-head"><h2>New signature</h2><button className="icon" aria-label="Close" onClick={onClose}>✕</button></div>
         <div className="drawer-body">
-          <label className="field">Name<input autoFocus value={name} placeholder="e.g. Sales external" onChange={(e) => setName(e.target.value)} /></label>
+          <label className="field">Name<input autoFocus value={name} placeholder="Optional: e.g. Sales external" onChange={(e) => setName(e.target.value)} /></label>
           <div className="tabs" style={{ marginTop: 16 }} role="tablist">
             {([["layout", "Start from a layout"], ["ai", "Describe it (AI)"], ...(copyable.length ? [["copy", "Copy a signature"]] : [])] as [Start, string][]).map(([k, label]) => (
               <button key={k} role="tab" aria-selected={mode === k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>{label}</button>
@@ -359,7 +367,8 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
         })()}
         <div className="drawer-foot">
           <button className="secondary" onClick={onClose}>Cancel</button>
-          <button onClick={() => create()} disabled={busy || !ready}>{mode === "layout" ? "Edit a copy" : "Create and open"}</button>
+          {waiting && <span className="sub" style={{ marginRight: "auto" }}>{waiting}</span>}
+          <button onClick={() => create()} disabled={busy || !ready}>{busy ? "Creating…" : mode === "layout" ? "Edit a copy" : "Create and open"}</button>
         </div>
       </div>
     </>
