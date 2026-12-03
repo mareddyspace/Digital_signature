@@ -1224,3 +1224,34 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 - **Checked on live:** all 16 VKnowTech signatures list LinkedIn, YouTube, Instagram and Facebook, and their HTML has all 4 official icons.
 - **Cause:** the editor's "Try a look" sample buttons were hard-coded to show LinkedIn, YouTube and Instagram. They now show every network the social element uses.
 - **Found at the same time:** the Brand kit's LinkedIn link had been changed to `https://www.linkedin.com/company/113362972/admin/page-posts/published/`, the page admins see when managing the company page. Reported to the owner rather than changed: Brand kit edits are hers.
+
+### 4.52 Designs reviewed against WiseStamp's professional examples (3 Dec, 13:00)
+
+**Source:** wisestamp.com/examples/professional-email-signature-examples: 27 layouts and the page's design rules.
+
+**Their rules vs our designs**
+- 2–3 columns at most: met.
+- One CTA at most: met.
+- Headshots 80–100 px: met (88–100).
+- Height 150–200 px: met (66–208).
+- Web-safe fonts, at most two weights: met.
+- Inline images, no background images: met.
+- Logos 150–200 px wide: **missed**. Our boxes were 116–156 px, and VKnowTech's wide logo rendered at about 115 px.
+- Social icons: they suggest 1–3. We keep 4, the owner's choice; Exclaimer allows 3–5.
+- Width: they suggest 300–400 px. Ours stay 560 px, within Exclaimer and CodeTwo's 600 px limit; phones scale it down.
+- Background behind text: Footer Band, Executive Card, Logo Panel and Tech Identity use light panels. Noted as a dark-mode risk for the real tests.
+
+**Changes**
+- `freeform._grow_logos`: each premium logo grows towards 150–190 px from its own corner. A size is kept only if it overlaps nothing and `problems()` still finds the layout reproducible in email; otherwise it stays as drawn.
+  - Result: 18 designs now have logos ≥150 px, for example Signature Bar 190, Brand Header 160, Executive Card 150.
+  - Unchanged where the layout has no room: Footer Band, Tech Identity, Personal Profile, Campaign Signature, Tech/SaaS.
+- Four new premium designs from their strongest layouts:
+  - **Inline Social** (local business): headshot, name with the icons on the same line, one contact line, logo below.
+  - **Logo Above** (branded business): a large logo leads, then an accent rule, name, stacked contacts and icons.
+  - **Schedule a Call** (enterprise sales): headshot and details, logo and icons right, a full-width outline "Schedule a call" link.
+  - **Headshot & Logo** (promotions): headshot left, details, a hairline divider, large logo and ringed icons right.
+- Premium designs: 28, all with 0 layout problems.
+
+**Test:** `test_premium_logos_are_readable_and_layouts_stay_intact`; premium count updated to 28.
+
+**Visual check of the new designs:** waits for the deploy (they need the live image addresses).

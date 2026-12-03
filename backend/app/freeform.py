@@ -428,7 +428,9 @@ def starter(kind: str, brand: dict | None = None) -> dict:
 # The ten best (2 Dec, owner: "best 10 should be here"), drafted and checked against the live compiler.
 BEST = ("executive-prestige", "signature-bar", "executive-card", "logo-panel", "brand-header", "split-columns",
         "centred-classic", "cta-showcase", "monogram-identity", "asymmetric-modern", "tech-identity",
-        "personal-profile", "campaign-signature", "footer-band", "photo-spotlight", "compact-pro")
+        "personal-profile", "campaign-signature", "footer-band", "photo-spotlight", "compact-pro",
+        # Layouts drawn from WiseStamp's professional examples (3 Dec).
+        "inline-social", "logo-above", "schedule-call", "headshot-logo")
 
 PREMIUM = {
     "executive-luxury": ("Executive Luxury", "Serif type, spaced capitals, a fine rule: quiet and senior"),
@@ -449,6 +451,10 @@ PREMIUM = {
     "cta-showcase": ("CTA Showcase", "Logo and details with a button to the website"),
     "photo-spotlight": ("Photo Spotlight", "Round photo first, logo signing off, brand rule above the icons"),
     "compact-pro": ("Compact Pro", "Icon logo and two tidy lines: light but designed"),
+    "inline-social": ("Inline Social", "Headshot, name with the social icons beside it, contacts paired on two lines"),
+    "logo-above": ("Logo Above", "Large logo on top, a short accent rule, then name, contacts and icons"),
+    "schedule-call": ("Schedule a Call", "Headshot and details, logo on the right, a full-width Schedule a call link"),
+    "headshot-logo": ("Headshot & Logo", "Headshot left, details in the middle, a divider, large logo and icons right"),
     "executive-prestige": ("Executive Prestige", "Serif name over a fine rule, one refined line of contact, logo signing off"),
     "monogram-identity": ("Monogram Identity", "Initials in a brand-colour circle, details beside, logo on the right"),
     "asymmetric-modern": ("Asymmetric Modern", "Large name on the left, an accent rule set in, contact stacked on the right"),
@@ -733,6 +739,49 @@ def premium(kind: str, brand: dict | None = None) -> dict:
                 line("rule", 0, 128, W, 2, accent, 2),
                 social(0, 138, 300),
             ] + tail(176)
+        elif kind == "inline-social":
+            # WiseStamp "local business": the name and the social icons share the first line.
+            nodes = [
+                n("photo", "photo", 0, 0, 88, 88, size=88),
+                n("name", "name", 106, 2, 250, 28, size=21, color=ink),
+                social(360, 4, 200, text_align="right"),
+                n("role", "text", 106, 32, 454, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                line("rule", 106, 58, 454, 1),
+                n("contact", "contact", 106, 66, 454, 22, fields=["phone", "email", "website"], label_style="icons",
+                  color=ink, inline=True),
+                n("logo", "logo", 0, 104, 170, 56),
+            ] + tail(172)
+        elif kind == "logo-above":
+            # WiseStamp "branded business": the logo leads, the person follows.
+            nodes = [
+                n("logo", "logo", 0, 0, 180, 62),
+                line("rule", 0, 74, 48, 3, accent, 3),
+                n("name", "name", 0, 86, 380, 28, size=21, color=ink),
+                n("role", "text", 0, 116, 380, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 0, 142, 300, ["phone", "email", "website"]),
+                social(360, 186, 200, text_align="right"),
+            ] + tail(222)
+        elif kind == "schedule-call":
+            # WiseStamp "enterprise sales": details first, then one clear call to action across the width.
+            nodes = [
+                n("photo", "photo", 0, 0, 92, 92, size=92),
+                n("name", "name", 112, 0, 280, 28, size=21, color=ink),
+                n("role", "text", 112, 30, 280, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 112, 56, 280, ["phone", "email"]),
+                n("logo", "logo", 400, 0, 160, 58), social(400, 70, 160, text_align="right"),
+                line("rule", 0, 108, W, 1),
+                n("book", "button", 0, 118, W, 36, label="Schedule a call", link_to="booking", style="outline", arrow=True),
+            ] + tail(166)
+        elif kind == "headshot-logo":
+            # WiseStamp "promotions": headshot left, logo right, the details between them.
+            nodes = [
+                n("photo", "photo", 0, 4, 96, 96, size=96),
+                n("name", "name", 116, 4, 250, 28, size=21, color=ink),
+                n("role", "text", 116, 34, 250, 20, text=who, size=11, color=accent, bold=True, **spaced),
+                contact("contact", 116, 60, 250, ["phone", "email", "website"]),
+                n("divider", "shape", 382, 6, 2, 108, shape="line", color=hair, thickness=1),
+                n("logo", "logo", 400, 8, 160, 58), social(400, 80, 160, text_align="right"),
+            ] + tail(132)
         else:  # compact-pro
             nodes = [
                 n("logo", "logo", 0, 4, 44, 44, variant="icon"),
@@ -755,6 +804,7 @@ def premium(kind: str, brand: dict | None = None) -> dict:
             n("social", "social", 0, 204, 300, 30, style="icons", colors="network", size="small", linkedin_from="person",
               networks=["linkedin", "youtube", "instagram", "facebook"]),
         ] + tail(246)
+    nodes = _grow_logos(nodes, W)
     # Every premium design uses the platforms' official icons (Brand kit), each in its own look.
     look = ICON_LOOKS.get(kind, {})
     for node in nodes:
@@ -765,6 +815,33 @@ def premium(kind: str, brand: dict | None = None) -> dict:
     settings = {"width": W, "font": font if font in designer.SAFE_FONTS else designer.SAFE_FONTS[0], "font_size": 13,
                 "text_color": ink, "accent": accent, "grid": 8}
     return {"mode": "freeform", "settings": settings, "nodes": nodes}
+
+
+def _grow_logos(nodes: list[dict], width: int) -> list[dict]:
+    """Logos at a size people can read: towards 150-200 px wide (WiseStamp's guidance), as far as each layout
+    allows. A logo grows from its own corner (a right-aligned logo keeps its right edge) and only to a size that
+    overlaps nothing else, so the design's balance stays as drawn."""
+    for logo in [x for x in nodes if x["type"] == "logo" and x["w"] >= 90]:
+        right = logo["x"] + logo["w"] >= width - 2
+        others = [x for x in nodes if x is not logo and x["type"] not in ("verification", "banner", "disclaimer")]
+        x0, y0, w0, h0 = logo["x"], logo["y"], logo["w"], logo["h"]
+        for w in (190, 180, 170, 160, 150):
+            if w <= w0:
+                break
+            h = max(h0, round(w / 2.9))
+            x = x0 + w0 - w if right else x0
+            if x < 0 or x + w > width:
+                continue
+            clash = any(x < o["x"] + o["w"] and o["x"] < x + w and y0 < o["y"] + o["h"] and o["y"] < y0 + h for o in others
+                        if not (o["type"] == "shape" and o["x"] <= x and o["y"] <= y0 and o["x"] + o["w"] >= x + w and o["y"] + o["h"] >= y0 + h))
+            if clash:
+                continue
+            logo.update(x=x, w=w, h=h)
+            # Email lays the design out as nested table rows and columns; keep the size only if it still can.
+            if not problems({"mode": "freeform", "settings": {"width": width}, "nodes": nodes}):
+                break
+            logo.update(x=x0, w=w0, h=h0)
+    return nodes
 
 
 # Gallery categories, so people can filter the designs.
@@ -778,6 +855,7 @@ CATEGORIES: dict[str, str] = {
     "sales-marketing": "Sales & campaigns", "brand-campaign": "Sales & campaigns", "cta-showcase": "Sales & campaigns",
     "campaign-signature": "Sales & campaigns",
     "professional-profile": "Personal", "personal-profile": "Personal",
+    "inline-social": "Personal", "logo-above": "Corporate", "schedule-call": "Sales & campaigns", "headshot-logo": "Corporate",
 }
 
 
@@ -807,4 +885,8 @@ ICON_LOOKS: dict[str, dict] = {
     "footer-band": {"frame": "circle", "tile": "#ffffff"},
     "photo-spotlight": _SOFT,
     "compact-pro": {"frame": "none", "px": 16},
+    "inline-social": {"frame": "none"},
+    "logo-above": _SOFT,
+    "schedule-call": _ROUND,
+    "headshot-logo": {"frame": "ring"},
 }

@@ -799,7 +799,7 @@ def test_gallery_designs_have_categories_and_premium_designs_use_official_icons(
     starters = client.get("/api/designer/starters", headers=ADMIN).json()
     assert all(s.get("category") for s in starters)
     premium = [s for s in starters if s["group"] == "Premium"]
-    assert len(premium) == 24 and {"Executive", "Corporate", "Minimal", "Creative", "Technology"} <= {s["category"] for s in premium}
+    assert len(premium) == 28 and {"Executive", "Corporate", "Minimal", "Creative", "Technology"} <= {s["category"] for s in premium}
     for s in premium:
         socials = [n for n in s["design"]["nodes"] if n["type"] == "social"]
         assert all(n["props"]["style"] == "official" for n in socials), s["id"]
@@ -816,3 +816,17 @@ def test_gallery_comes_with_previews_in_one_request(client):
     assert all("{{" not in s["preview"] for s in items if s["preview"])
     plain = client.get("/api/designer/starters", headers=ADMIN).json()
     assert "preview" not in plain[0]
+
+
+def test_premium_logos_are_readable_and_layouts_stay_intact(client):
+    """WiseStamp's guidance: logos about 150-200 px wide. Logos grow only where the layout still works in email."""
+    from app import freeform
+    for kind in freeform.PREMIUM:
+        d = freeform.premium(kind, {"primary_color": "#1d4ed8"})
+        assert not freeform.problems(d), kind
+        for logo in (x for x in d["nodes"] if x["type"] == "logo" and x["w"] >= 90):
+            assert logo["x"] >= 0 and logo["x"] + logo["w"] <= d["settings"]["width"], kind
+    big = [k for k in freeform.PREMIUM for x in freeform.premium(k)["nodes"] if x["type"] == "logo" and x["w"] >= 150]
+    assert len(big) >= 18
+    for kind in ("inline-social", "logo-above", "schedule-call", "headshot-logo"):
+        assert kind in freeform.BEST and freeform.CATEGORIES[kind] and kind in freeform.ICON_LOOKS
