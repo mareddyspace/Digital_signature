@@ -1015,3 +1015,48 @@ Not yet run.
 **Test:** `test_people_can_switch_to_an_allowed_signature_in_outlook` covers: not offered → ignored; non-admin 403; unknown signature 422; offered → used, with the reason; internal choices don't apply to outside email. Type check and add-in JS parse pass. Not yet run: pytest, real Outlook.
 
 **Preview pictures:** the owner reported "images were not included". The current `docs/signature-options.html` embeds all 49 pictures (logo, contact and social icons). The first file sent at 17:51 had none, because the chat preview blocks remote images.
+
+### 4.44 Live setup of the owner's designs (2 Dec, 18:35, build 0dc1ffc)
+
+**Done on live (owner's OK)**
+- All 24 Premium designs (8 original + 16 new) are listed in the gallery.
+- New signatures created from the Premium designs, submitted and approved (one-admin approval), each at version 1:
+  - 7 "VKnowTech – Executive Card" (compliance 100)
+  - 8 "VKnowTech – Executive Prestige" (95)
+  - 9 "VKnowTech – Logo Panel" (100)
+  - 10 "VKnowTech – Brand Header" (100)
+  - All with 0 layout problems.
+- Rules:
+  - "Everyone to colleagues" → Executive Card.
+  - "Everyone to outside" → Brand Header.
+  - "Finance to outside" (install rule, priority 10) left unchanged: it still gives Finance staff "Finance external".
+- Outlook choices: internal = 7, 8, 9; external = none.
+- Recipient settings: `self_as` = internal.
+
+**Checked through the live add-in endpoint (`/api/addin/signature`, as admin@vknowtech.ai)**
+- Self-addressed → Executive Card, "email to yourself: your colleague signature"; choices = Executive Card, Executive Prestige, Logo Panel.
+- Self-addressed with choice 9 → Logo Panel, "chosen in Outlook: VKnowTech – Logo Panel".
+- someone@gmail.com → Brand Header; no choices.
+- someone@gmail.com with choice 9 → Brand Header (choice ignored, as designed).
+
+Not yet tested: real Outlook (insertion, panel buttons) and the received email's HTML.
+
+### 4.45 Assigning a signature to everyone, link clicks in previews, sharper icons (3 Dec)
+
+**Owner's report**
+1. No way to make a signature the internal or external signature from Signatures.
+2. "Save assignment" does nothing.
+3. Social icons unclear; clicking them should open the accounts.
+
+**Found on live**
+1. The Assign dialog only handled named people.
+2. "Save assignment" stays disabled until a person is picked from the search list, with no hint why. With someone picked, it saves (covered by existing tests).
+3. The links in the HTML are correct: LinkedIn, YouTube, Instagram and Facebook all point to the Brand kit's VKnowTech accounts. But every preview frame in SignGuard used `sandbox=""`, which blocks link clicks, so nothing happened when clicked. The icons were 20 px images shown at 20 px, so they blurred on screens scaled to 125–150 %. Brand kit → Icons is empty, so SignGuard's own letter marks are used.
+
+**Changes**
+- `POST /api/policies/default {template_id, recipient_type: internal|external}` (admin, audited, live signatures only) sets the catch-all rule for that kind of email, or adds one. Department rules and named assignments above it still win.
+- Assign dialog: "Who gets it: Everyone in the organisation / Chosen people", with "Colleagues (internal)" and "People outside the company (external)". It shows which signature it replaces. When nobody is picked it says "Add at least one person to save".
+- Previews use `sandbox="allow-popups allow-popups-to-escape-sandbox"` plus `<base target="_blank">`, so links open in a new tab and scripts still can't run. Thumbnails are unchanged.
+- Social and contact icons are now drawn at 3× the size in the HTML and shown at that size. Templates need no change.
+
+**Tests:** `test_make_a_signature_everyones_signature_for_internal_or_external` and `test_icons_are_sharp_on_high_resolution_screens`. Type check passes.

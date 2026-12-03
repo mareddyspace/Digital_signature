@@ -384,3 +384,29 @@ def test_people_can_switch_to_an_allowed_signature_in_outlook(client):
         assert out["template_name"] == "Full external" and out["choices"] == []
     finally:
         client.put("/api/settings/outlook-choices", headers=ADMIN, json={})
+
+
+def test_make_a_signature_everyones_signature_for_internal_or_external(client):
+    templates = {t["name"]: t for t in client.get("/api/templates", headers=ADMIN).json()}
+    full, short = templates["Full external"]["id"], templates["Short internal"]["id"]
+    def sig(to):
+        return client.post("/api/addin/signature", headers=SARA, json={"recipients": [to]}).json()["template_name"]
+    assert sig("x@fabrikam.example") == "Full external"
+    assert client.post("/api/policies/default", headers=SARA, json={"template_id": short, "recipient_type": "external"}).status_code == 403
+    try:
+        r = client.post("/api/policies/default", headers=ADMIN, json={"template_id": short, "recipient_type": "external"})
+        assert r.status_code == 200 and r.json()["template_name"] == "Short internal"
+        assert sig("x@fabrikam.example") == "Short internal"
+        assert sig("meera.iyer@contoso.com") == "Short internal"  # internal rule untouched
+    finally:
+        client.post("/api/policies/default", headers=ADMIN, json={"template_id": full, "recipient_type": "external"})
+    assert sig("x@fabrikam.example") == "Full external"
+
+
+def test_icons_are_sharp_on_high_resolution_screens(client):
+    import io
+    from PIL import Image
+    r = client.get("/icons/linkedin/0a66c2/20.png")
+    assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (60, 60)
+    g = client.get("/icons/glyph/phone/2878d0/16.png")
+    assert g.status_code == 200 and Image.open(io.BytesIO(g.content)).size == (48, 48)

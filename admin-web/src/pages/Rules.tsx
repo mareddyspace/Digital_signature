@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Employee } from "../api";
-import { Badge, Drawer, ErrorNote, Page, SignatureThumb, Toggle, fromLocalInput, toLocalInput, useConfirm, useLoad } from "../ui";
+import { Badge, Drawer, ErrorNote, Page, SignatureThumb, Toggle, fromLocalInput, toLocalInput, useConfirm, useLoad, LINKS_ONLY, NEW_TAB } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
 interface Policy {
@@ -563,8 +563,8 @@ function Tester({ me }: { me: Employee }) {
               </>
             ) : <div className="result-line"><Badge tone="bad">No signature</Badge> <span className="sub">{result.reason}</span></div>}
             {result.warnings.map((w) => <div key={w} className="note warn">{w}</div>)}
-            <iframe className="sig-preview" sandbox="" title="Signature result" style={{ height: 320 }}
-              srcDoc={`<!doctype html><html><body style="margin:12px;background:#fff">${result.html}</body></html>`} />
+            <iframe className="sig-preview" sandbox={LINKS_ONLY} title="Signature result" style={{ height: 320 }}
+              srcDoc={`<!doctype html><html><head>${NEW_TAB}</head><body style="margin:12px;background:#fff">${result.html}</body></html>`} />
           </div>
         </div>
       )}

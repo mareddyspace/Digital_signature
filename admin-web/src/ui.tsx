@@ -37,10 +37,14 @@ export function Badge({ tone = "neutral", children }: { tone?: "good" | "warn" |
   return <span className={`badge ${tone}`}>{children}</span>;
 }
 
+/** Signature previews: no script ever runs, but links can be clicked and open in a new tab, as they do in email. */
+export const LINKS_ONLY = "allow-popups allow-popups-to-escape-sandbox";
+export const NEW_TAB = '<base target="_blank">';
+
 /** Signature HTML is shown in a sandbox so template markup can never run script here. */
 export function SignaturePreview({ html, height = 190 }: { html: string; height?: number }) {
   if (!html) return <div className="empty">No signature</div>;
-  return <iframe className="sig-preview" sandbox="" title="Signature preview" srcDoc={`<body style="margin:12px;background:#fff">${html}</body>`} style={{ height }} />;
+  return <iframe className="sig-preview" sandbox={LINKS_ONLY} title="Signature preview" srcDoc={`${NEW_TAB}<body style="margin:12px;background:#fff">${html}</body>`} style={{ height }} />;
 }
 
 const STATE_TONES: Record<string, "good" | "warn" | "bad" | "neutral" | "info"> = {
@@ -191,8 +195,8 @@ export function EmailPreview({ html, look, height = 260 }: { html: string; look:
       : `<body style="margin:16px;background:#fff">${html}</body>`;
   return (
     <div className={`email-preview ${look}`} style={{ height }}>
-      {html ? <iframe sandbox="" tabIndex={-1} title="Signature preview" style={{ width: phone ? 375 : "100%", height: "100%" }}
-        srcDoc={`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head>${body}</html>`} /> : <div className="sub" style={{ padding: 12 }}>Loading…</div>}
+      {html ? <iframe sandbox={LINKS_ONLY} title="Signature preview" style={{ width: phone ? 375 : "100%", height: "100%" }}
+        srcDoc={`<!doctype html><html><head><meta name="viewport" content="width=device-width">${NEW_TAB}</head>${body}</html>`} /> : <div className="sub" style={{ padding: 12 }}>Loading…</div>}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Drag
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeNode, type FreeformDesign } from "../api";
 import FreeformStudio from "./FreeformStudio";
-import { AdjustPhoto, Badge, Drawer, EmailPreview, ImageUpload, type PreviewLook, ScoreBadge, SeverityBadge, SignatureThumb, StateBadge, useConfirm, useLoad } from "../ui";
+import { AdjustPhoto, Badge, Drawer, EmailPreview, ImageUpload, type PreviewLook, ScoreBadge, SeverityBadge, SignatureThumb, StateBadge, useConfirm, useLoad, LINKS_ONLY, NEW_TAB } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
 // ---------------------------------------------------------------- metadata
@@ -1550,8 +1550,8 @@ function PreviewPane({ open, onToggle, html, device, setDevice, conversation, se
       {open && (
         <div className="pv-body">
           <div className={`pv-mail ${device}`}>
-            <iframe sandbox="" title="Signature as sent"
-              srcDoc={`<!doctype html><html><body style="margin:16px;background:#fff;font:14px/1.5 Arial,sans-serif;color:#1d2733"><p style="margin:0 0 14px">${conversation === "reply" ? "Hi Alex,<br>Here it is, attached.<br>Best," : "Hi Alex,<br>Thanks for your time today. The proposal is attached.<br>Best regards,"}</p>${html}${quoted}</body></html>`} />
+            <iframe sandbox={LINKS_ONLY} title="Signature as sent"
+              srcDoc={`<!doctype html><html><head>${NEW_TAB}</head><body style="margin:16px;background:#fff;font:14px/1.5 Arial,sans-serif;color:#1d2733"><p style="margin:0 0 14px">${conversation === "reply" ? "Hi Alex,<br>Here it is, attached.<br>Best," : "Hi Alex,<br>Thanks for your time today. The proposal is attached.<br>Best regards,"}</p>${html}${quoted}</body></html>`} />
           </div>
         </div>
       )}
@@ -1578,7 +1578,7 @@ function OlderHtmlView({ rendered, report, canConvert, onConvert, ...c }: Previe
       <div className="se-html-preview">
         <PreviewControlsBar {...c} />
         <div className="pv-mail desktop">
-          <iframe sandbox="" title="Signature as sent" srcDoc={`<!doctype html><html><body style="margin:16px;background:#fff">${rendered}</body></html>`} />
+          <iframe sandbox={LINKS_ONLY} title="Signature as sent" srcDoc={`<!doctype html><html><head>${NEW_TAB}</head><body style="margin:16px;background:#fff">${rendered}</body></html>`} />
         </div>
         <Checks report={report} />
       </div>

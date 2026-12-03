@@ -843,6 +843,42 @@ def assign_signature(body: AssignIn, db: Session = Depends(get_db), user: Employ
     }
 
 
+class DefaultIn(BaseModel):
+    template_id: int
+    recipient_type: Literal["internal", "external"]
+
+
+DEFAULT_RULE = {"internal": ("Everyone to colleagues", 50), "external": ("Everyone to outside", 90)}
+
+
+@router.post("/policies/default")
+def set_default_signature(body: DefaultIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
+    """Make a signature everyone's signature for email to colleagues, or to people outside.
+
+    Sets the catch-all rule for that kind of email (no departments, people or domains), or adds one.
+    Department rules and named-people assignments above it still win for the people they cover.
+    """
+    t = db.get(Template, body.template_id) or _404()
+    if not t.live_version_id:
+        raise HTTPException(422, f"\"{t.name}\" isn't live yet: approve it first")
+    rule = next((p for p in db.scalars(select(SignaturePolicy).where(
+        SignaturePolicy.recipient_type == body.recipient_type, SignaturePolicy.assignment.is_(False)
+    ).order_by(SignaturePolicy.priority.desc())) if not (p.departments or p.people or p.recipient_domains
+                                                         or p.starts_at or p.ends_at) and p.message_type == "any"), None)
+    if rule is None:
+        name, priority = DEFAULT_RULE[body.recipient_type]
+        rule = SignaturePolicy(name=name, priority=priority, recipient_type=body.recipient_type, message_type="any",
+                               template_id=t.id, enabled=True, people="", assignment=False)
+        db.add(rule)
+        db.flush()
+    before = rule.template_id
+    rule.template_id, rule.enabled = t.id, True
+    audit.record(db, user.email, "policy.default_set", "policy", rule.id, audience=body.recipient_type,
+                 template=t.name, before=before)
+    db.commit()
+    return policy_out(db, rule)
+
+
 class PolicyOrder(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=1000)
 

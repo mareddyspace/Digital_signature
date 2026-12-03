@@ -11,7 +11,7 @@ from . import designer
 def png(network: str, color: str, size: int, shape: str = "circle", ink: str = "ffffff") -> bytes:
     from PIL import Image, ImageDraw, ImageFont  # Pillow; in requirements.txt
     mark = designer.SOCIAL_MARKS[network]
-    big = size * 4  # drawn large, then scaled down for smooth edges
+    big = size * 4 * SHARP  # drawn large, then scaled down for smooth edges
     img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     if shape == "rounded":
@@ -31,10 +31,12 @@ def png(network: str, color: str, size: int, shape: str = "circle", ink: str = "
     d.text(((big - (box[2] - box[0])) / 2 - box[0], (big - (box[3] - box[1])) / 2 - box[1]), mark, font=font,
            fill=f"#{ink}", stroke_width=stroke, stroke_fill=f"#{ink}")
     out = io.BytesIO()
-    img.resize((size, size), Image.LANCZOS).save(out, format="PNG", optimize=True)
+    # 3x the size asked for: the HTML shows it at `size` px, so it stays sharp on laptop screens set to 125-200 %.
+    img.resize((size * SHARP, size * SHARP), Image.LANCZOS).save(out, format="PNG", optimize=True)
     return out.getvalue()
 
 
+SHARP = 3
 GLYPHS = ("phone", "mobile", "email", "website", "address")
 
 
@@ -43,7 +45,7 @@ def glyph(kind: str, color: str, size: int) -> bytes:
     """Small round contact icons (phone, mobile, email, website, address): a white pictogram on a circle
     of the given colour, drawn with simple shapes. Used instead of "T", "E", "W" in contact details."""
     from PIL import Image, ImageDraw
-    big = size * 8
+    big = size * 8 * SHARP
     img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.ellipse((0, 0, big - 1, big - 1), fill=f"#{color}")
@@ -70,5 +72,5 @@ def glyph(kind: str, color: str, size: int) -> bytes:
         d.rounded_rectangle((8.8 * u, 8.6 * u, 12 * u, 12 * u), radius=u * 0.9, fill=w)
         d.line((5.4 * u, 6.6 * u, 6.2 * u, 9 * u, 8 * u, 10.6 * u, 10.2 * u, 11.2 * u), fill=w, width=int(u * 2.2), joint="curve")
     out = io.BytesIO()
-    img.resize((size, size), Image.LANCZOS).save(out, format="PNG", optimize=True)
+    img.resize((size * SHARP, size * SHARP), Image.LANCZOS).save(out, format="PNG", optimize=True)
     return out.getvalue()

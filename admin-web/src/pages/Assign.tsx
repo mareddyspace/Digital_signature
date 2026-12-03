@@ -4,7 +4,16 @@ import { ErrorNote } from "../ui";
 import { PeoplePicker } from "./Rules";
 
 export type Audience = "external" | "internal" | "any";
-export interface AssignPolicy { id: number; name: string; template_id: number; recipient_type: string; people: string; assignment?: boolean }
+export interface AssignPolicy {
+  id: number; name: string; template_id: number; template_name?: string | null; recipient_type: string; people: string; assignment?: boolean;
+  departments?: string; recipient_domains?: string; message_type?: string; enabled?: boolean; starts_at?: string | null; ends_at?: string | null;
+}
+
+/** The rule that gives everyone their signature for this kind of email (no departments, people or domains). */
+export function everyoneRule(policies: AssignPolicy[], audience: "internal" | "external"): AssignPolicy | undefined {
+  return policies.filter((p) => !p.assignment && p.enabled !== false && p.recipient_type === audience && !p.departments && !p.people
+    && !p.recipient_domains && !p.starts_at && !p.ends_at && (p.message_type ?? "any") === "any").at(-1);
+}
 export const AUDIENCE_TEXT: Record<Audience, string> = { external: "People outside the company", internal: "Colleagues", any: "Everyone" };
 
 const list = (v: string) => v.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -25,7 +34,11 @@ export default function AssignDialog({ template, people, policies, onClose, onDo
   template: { id: number; name: string; live_version: number | null };
   people: Employee[]; policies: AssignPolicy[]; onClose: () => void; onDone: (message: string) => void;
 }) {
+  const [who, setWho] = useState<"everyone" | "people">("everyone");
   const [audience, setAudience] = useState<Audience>("external");
+  const orgAudience: "internal" | "external" = audience === "internal" ? "internal" : "external";
+  const nowForEveryone = everyoneRule(policies, orgAudience);
+  const alreadyEveryone = nowForEveryone?.template_id === template.id;
   const current = useMemo(() => assignedTo(policies, template.id, audience), [policies, template.id, audience]);
   const [chosen, setChosen] = useState<Record<Audience, string[] | undefined>>({ external: undefined, internal: undefined, any: undefined });
   const picked = chosen[audience] ?? current;
@@ -38,6 +51,15 @@ export default function AssignDialog({ template, people, policies, onClose, onDo
 
   const save = async () => {
     setBusy(true); setError(null);
+    if (who === "everyone") {
+      try {
+        await api("/policies/default", { body: { template_id: template.id, recipient_type: orgAudience } });
+        onDone(`“${template.name}” is now everyone's signature for ${AUDIENCE_TEXT[orgAudience].toLowerCase()}.` +
+          (nowForEveryone?.template_name && !alreadyEveryone ? ` It replaces “${nowForEveryone.template_name}”.` : "") +
+          " Department rules and people assigned by name still get their own.");
+      } catch (e) { setError((e as Error).message); setBusy(false); }
+      return;
+    }
     try {
       const moved: string[] = [];
       if (added.length) moved.push(...(await assign(added, template.id, audience)).removed_from.filter((n) => !n.includes(`Assigned: ${template.name} (`)));
@@ -60,22 +82,40 @@ export default function AssignDialog({ template, people, policies, onClose, onDo
       <div className="modal" role="dialog" aria-modal="true" aria-label={`Assign ${template.name}`}>
         <div className="drawer-head"><h2>Assign “{template.name}”</h2><button className="icon" aria-label="Close" onClick={onClose}>✕</button></div>
         <div className="drawer-body">
-          <p className="sub" style={{ marginTop: 0 }}>The people you choose get this signature ahead of the department rules. Someone assigned here is taken out of any other assignment for the same emails.</p>
-          {!template.live_version && <div className="note warn">This signature isn't live yet. Assignments start working once it's approved.</div>}
+          {!template.live_version && <div className="note warn">This signature isn't live yet. Approve it first, then assign it.</div>}
+          <div className="field">Who gets it
+            <div className="seg" role="group" aria-label="Who gets it" style={{ marginTop: 6 }}>
+              <button type="button" className={who === "everyone" ? "on" : ""} aria-pressed={who === "everyone"} onClick={() => { setWho("everyone"); if (audience === "any") setAudience("external"); }}>Everyone in the organisation</button>
+              <button type="button" className={who === "people" ? "on" : ""} aria-pressed={who === "people"} onClick={() => setWho("people")}>Chosen people</button>
+            </div>
+          </div>
           <div className="field">Used for emails to
             <div className="seg" role="group" aria-label="Used for emails to" style={{ marginTop: 6 }}>
-              {(Object.keys(AUDIENCE_TEXT) as Audience[]).map((a) => (
-                <button key={a} type="button" className={audience === a ? "on" : ""} aria-pressed={audience === a} onClick={() => setAudience(a)}>{AUDIENCE_TEXT[a]}</button>
+              {(Object.keys(AUDIENCE_TEXT) as Audience[]).filter((a) => who === "people" || a !== "any").map((a) => (
+                <button key={a} type="button" className={audience === a ? "on" : ""} aria-pressed={audience === a} onClick={() => setAudience(a)}>
+                  {a === "internal" ? "Colleagues (internal)" : a === "external" ? "People outside the company (external)" : AUDIENCE_TEXT[a]}
+                </button>
               ))}
             </div>
           </div>
-          <PeoplePicker label="People" hint={current.length ? `${current.length} assigned now.` : "Nobody is assigned yet."} people={people} chosen={picked}
-            onAdd={(e) => setPicked([...picked, e])} onRemove={(e) => setPicked(picked.filter((x) => x !== e))} />
+          {who === "everyone" ? (
+            <p className="sub">
+              {alreadyEveryone ? <>This is already everyone's signature for {AUDIENCE_TEXT[orgAudience].toLowerCase()}.</>
+                : <>Everyone gets this signature on email to {AUDIENCE_TEXT[orgAudience].toLowerCase()}{nowForEveryone?.template_name ? <>, instead of “{nowForEveryone.template_name}”</> : null}. Department rules and people assigned by name keep their own signature.</>}
+            </p>
+          ) : (
+            <>
+              <p className="sub" style={{ marginTop: 0 }}>The people you choose get this signature ahead of the department rules. Someone assigned here is taken out of any other assignment for the same emails.</p>
+              <PeoplePicker label="People" hint={current.length ? `${current.length} assigned now.` : "Nobody is assigned yet. Search, then click a name to add it."} people={people} chosen={picked}
+                onAdd={(e) => setPicked([...picked, e])} onRemove={(e) => setPicked(picked.filter((x) => x !== e))} />
+            </>
+          )}
           <ErrorNote error={error} />
         </div>
         <div className="drawer-foot">
           <button className="secondary" onClick={onClose}>Cancel</button>
-          <button onClick={save} disabled={busy || (!added.length && !removed.length)}>{busy ? "Saving…" : "Save assignment"}</button>
+          {who === "people" && !added.length && !removed.length && <span className="sub" style={{ marginRight: "auto" }}>Add at least one person to save.</span>}
+          <button onClick={save} disabled={busy || !template.live_version || (who === "everyone" ? alreadyEveryone : !added.length && !removed.length)}>{busy ? "Saving…" : "Save assignment"}</button>
         </div>
       </div>
     </>
