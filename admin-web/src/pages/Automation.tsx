@@ -61,7 +61,7 @@ export default function Automation({ me }: { me: Employee }) {
         <div>
           <div className="card">
             <h2>Signature approvals</h2>
-            <p className="sub" style={{ marginTop: 4 }}>Who must approve a signature change before it reaches email. Every change of this setting is recorded in the audit log.</p>
+            <p className="sub" style={{ marginTop: 4 }}>Who approves signature changes.</p>
             <ErrorNote error={approval.error} />
             <div role="radiogroup" aria-label="Signature approvals" style={{ marginTop: 12 }}>
               {approval.data && Object.entries(approval.data.modes).map(([k, text]) => (
@@ -75,7 +75,7 @@ export default function Automation({ me }: { me: Employee }) {
             </div>
             {approval.data?.mode === "two_admins" && approval.data.admins !== undefined && approval.data.admins < 2 && (
               <div className="note warn" style={{ marginTop: 12 }}>
-                There is only one admin, so that admin's own changes can never be approved. Add a second admin, or choose “One admin” until there is one.
+                Only one admin: their own changes can't be approved. Add an admin or choose “One admin”.
               </div>
             )}
             {pendingMode && (
@@ -102,7 +102,7 @@ export default function Automation({ me }: { me: Employee }) {
           </div>
           <div className="card">
             <h2>Employee self-service</h2>
-            <p className="sub" style={{ marginTop: 4 }}>Fields people may fill in themselves on My signature, only while the directory has no value. Job title stays with admins and the directory.</p>
+            <p className="sub" style={{ marginTop: 4 }}>Fields people can fill in themselves.</p>
             {selfService.data?.available.map((f) => (
               <div key={f} className="switch-row">
                 <Toggle label={({ phone: "Phone", mobile: "Mobile", photo_url: "Photo (people upload their own)", office_location: "Office", city: "City", country: "Country",

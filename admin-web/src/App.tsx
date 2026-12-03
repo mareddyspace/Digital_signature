@@ -132,7 +132,6 @@ function SignIn({ error }: { error: string | null }) {
           SignGuard
         </div>
         <h1>Sign in</h1>
-        <p className="sub">Use your work Microsoft account. What you can do in SignGuard comes from the roles your administrator assigns in Microsoft Entra ID.</p>
         {error && <div className="note bad" role="alert">{error}</div>}
         <button disabled={busy} onClick={() => { setBusy(true); signIn().catch(() => setBusy(false)); }}>
           {busy ? "Opening Microsoft sign-in…" : "Sign in with Microsoft"}

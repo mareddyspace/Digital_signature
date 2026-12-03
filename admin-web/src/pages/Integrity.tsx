@@ -53,11 +53,10 @@ export default function Integrity() {
               ))}
             </tbody>
           </table>
-          <p className="sub">Seals are HMAC-SHA256 with the server's CODE_SECRET, written when a version is approved (see Automation & approvals).</p>
         </div>
         <div className="card">
           <h2>Check a received signature</h2>
-          <p className="sub">For suspected invoice or payment fraud: paste the signature from the email. Recipients can do the same on the public verify page.</p>
+          <p className="sub">Paste a signature from an email to check it.</p>
           <label className="field">Verification code<input value={code} placeholder="SG-XXXX-XXXX" onChange={(e) => setCode(e.target.value)} className="mono" /></label>
           <label className="field">Signature or whole email<textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} /></label>
           <button onClick={check} disabled={code.trim().length < 4 || !text.trim()}>Compare</button>

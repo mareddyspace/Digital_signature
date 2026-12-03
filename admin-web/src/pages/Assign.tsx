@@ -100,13 +100,12 @@ export default function AssignDialog({ template, people, policies, onClose, onDo
           </div>
           {who === "everyone" ? (
             <p className="sub">
-              {alreadyEveryone ? <>This is already everyone's signature for {AUDIENCE_TEXT[orgAudience].toLowerCase()}.</>
-                : <>Everyone gets this signature on email to {AUDIENCE_TEXT[orgAudience].toLowerCase()}{nowForEveryone?.template_name ? <>, instead of “{nowForEveryone.template_name}”</> : null}. Department rules and people assigned by name keep their own signature.</>}
+              {alreadyEveryone ? <>Already everyone's signature for {AUDIENCE_TEXT[orgAudience].toLowerCase()}.</>
+                : nowForEveryone?.template_name ? <>Replaces “{nowForEveryone.template_name}” for everyone. Department rules still apply.</> : <>Department rules still apply.</>}
             </p>
           ) : (
             <>
-              <p className="sub" style={{ marginTop: 0 }}>The people you choose get this signature ahead of the department rules. Someone assigned here is taken out of any other assignment for the same emails.</p>
-              <PeoplePicker label="People" hint={current.length ? `${current.length} assigned now.` : "Nobody is assigned yet. Search, then click a name to add it."} people={people} chosen={picked}
+              <PeoplePicker label="People" hint={current.length ? `${current.length} assigned now.` : "Search, then click a name to add it."} people={people} chosen={picked}
                 onAdd={(e) => setPicked([...picked, e])} onRemove={(e) => setPicked(picked.filter((x) => x !== e))} />
             </>
           )}

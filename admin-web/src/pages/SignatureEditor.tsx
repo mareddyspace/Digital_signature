@@ -609,20 +609,19 @@ export default function SignatureEditor({ me }: { me: Employee }) {
           {canEdit && !pending && latest?.status === "draft" && blockers.length > 0 && (
             <div className="note warn">This version can't be submitted yet. Fix: {blockers.join("; ")}{brand.data?.enforce_compliance ? " (the brand kit enforces compliance)" : ""}.</div>
           )}
-          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email && !(mode === "design" && anyDesign))) && <div className="note warn">Approvals need two admins, but there is only one admin. That admin's own changes can never be approved. Add a second admin, or choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
-          {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."} Make a change and save it to start a new version.</div>; })()}
+          {soloAdmin && canEdit && (latest?.status === "draft" || (pending && latest?.created_by === me.email && !(mode === "design" && anyDesign))) && <div className="note warn">Only one admin: their own changes can't be approved. Choose "One admin" in <Link to="/settings/automation">Automation & approvals</Link>.</div>}
+          {latest?.status === "rejected" && (() => { const v = versions.find((x) => x.id === latest.id); return <div className="note bad">Version {latest.number} was rejected{v?.decided_by ? ` by ${v.decided_by}` : ""}{v?.note ? `: "${v.note}".` : "."}</div>; })()}
           {pending && me.role === "admin" && (latest?.created_by !== me.email || approvalMode !== "two_admins") && (
             <label className="field">Reason if you reject (the author sees it)
               <input value={rejectNote} maxLength={500} placeholder="e.g. The logo is missing" onChange={(e) => setRejectNote(e.target.value)} />
             </label>
           )}
-          {tpl.integrity === false && <div className="note bad">The live version doesn't match what was approved, so SignGuard is not using it. Save and submit a new version.</div>}
+          {tpl.integrity === false && <div className="note bad">The live version doesn't match what was approved, so it isn't used. Submit a new version.</div>}
         </div>
       )}
 
       {mode === "design" && ff && opened && autoFrom.current && (
         <div className="note" style={{ margin: "0 0 8px" }}>
-          Opened in the canvas: drag, resize or rotate anything. Your saved signature changes only when you edit it.{" "}
           <button className="link-button" onClick={() => chooseClassic(true)}>Use the old rows-and-columns editor</button>
         </div>
       )}
@@ -710,7 +709,6 @@ export default function SignatureEditor({ me }: { me: Employee }) {
               ))}
             </tbody>
           </table>
-          <p className="sub">Every approved version is kept and sealed. A new version replaces the live one only once it's approved (see Automation & approvals).</p>
         </div>
       )}
       {confirmDialog}
@@ -1255,13 +1253,11 @@ function SignatureProps({ design, onChange, onAddRow, onConvert, disabled }: { d
     <div className="pp">
       <div className="pp-head"><strong>Signature</strong><span className="sub">Select an element or a row to edit it</span></div>
       <div className="pp-field"><span>Layout</span>
-        <p className="pp-info" style={{ margin: 0 }}>Rows stack top to bottom; each row has up to 4 columns side by side. Drag elements into any column. Click a row's tag on the canvas to change its columns.</p>
         <span className="row tight">
           {[1, 2, 3].map((n) => <button key={n} type="button" className="secondary small" disabled={disabled} onClick={() => onAddRow(n)}>+ Row with {n} column{n > 1 ? "s" : ""}</button>)}
         </span>
       </div>
       <div className="pp-field"><span>Place things anywhere</span>
-        <p className="pp-info" style={{ margin: 0 }}>Freeform lets you drag, resize and rotate each element, put a logo in any corner, and add tables, shapes and QR codes.</p>
         <span className="row tight"><button type="button" className="secondary small" disabled={disabled} onClick={onConvert}>Change to Freeform</button></span>
       </div>
       <Field label="Font">
@@ -1309,7 +1305,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
   };
   const info = (text: ReactNode) => <p className="pp-info">{text}</p>;
   const who = person?.name ?? "this person";
-  const profile = (what: string) => info(<>Left empty, each person gets their own {what} from their profile (the preview shows {who}'s). Type fixed text only for a signature everyone shares, such as a team or shared mailbox. To change one person's details, open <Link to="/people">People</Link>.</>);
+  const profile = (what: string) => info(<>Leave empty to use each person's own {what}.</>);
   const fixedField = (label: string, own?: string) => (
     <Field label={`${label} (optional fixed text)`}>
       <input value={String(p.text ?? "")} maxLength={200} disabled={disabled} placeholder={own ? `${own} (each person's own)` : "Each person's own"}
@@ -1354,7 +1350,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           <button className={p.shape === "square" ? "on" : ""} disabled={disabled} onClick={() => onChange({ shape: "square" })}>Square</button>
         </div></Field>
         {n("size", "Size (px)", 40, 140, 72)}
-        {info(<>Left out for anyone without a photo. You can also upload photos on <Link to="/people">People</Link>, or let people upload their own (<Link to="/settings/automation">Automation</Link>).</>)}</>}
+        </>}
       {block.type === "name" && <>{fixedField("Name", person?.name)}{n("size", "Size (px)", 12, 26, 17)}{b("bold", "Bold", true)}
         {b("show_credentials", "Add credentials (e.g. MBA, PMP)", true)}{b("show_pronouns", "Add pronouns (e.g. she/her)", true)}
         {c("color", "Colour", "#1f2933")}{profile("name, credentials and pronouns (each left out when empty)")}</>}
@@ -1416,7 +1412,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           ))}
         </div>
         {c("color", "Colour", "#2878d0")}
-        {info(<>Recipients click an answer, then confirm on a SignGuard page (link scanners can't answer for them). Answers appear under <Link to="/analytics">Analytics</Link>. Tip: show it only on replies.</>)}</>}
+        </>}
       {block.type === "divider" && <>{c("color", "Colour", "#e1e6ec")}{n("thickness", "Thickness", 1, 6, 1)}</>}
       {block.type === "spacer" && n("height", "Height (px)", 2, 40, 8)}
       {block.type === "emoji" && <>
@@ -1468,7 +1464,6 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
               <Field label="Layout">{seg("direction", o.vertical ? "column" : "row", [["row", "In a row"], ["column", "Stacked"]])}</Field>
               <Field label="Align">{seg("align", o.align, [["left", "Left"], ["center", "Centre"], ["right", "Right"]])}</Field>
               <label className="check"><input type="checkbox" checked={o.labels} disabled={disabled} onChange={(e) => onChange({ labels: e.target.checked || undefined })} /> Show the platform's name beside each icon</label>
-              {info(<>The platforms' own icon files from the <Link to="/settings/brand">Brand kit</Link>, unaltered, drawn sharp for high-resolution screens. Platforms without an uploaded file show SignGuard's letter mark until you add one. Order: untick and tick networks below to move them to the end.</>)}
             </>;
           })() : <>
           <Field label="Colour">{seg("colors", colors, [["accent", "Brand"], ["network", "Each network's"], ["grey", "Grey"], ["custom", "Custom"]])}</Field>
@@ -1493,7 +1488,6 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
               </div>
             );
           })}
-          {info(<>Empty links use the <Link to="/settings/brand">Brand kit</Link>'s, so one change there updates every signature. A network with no link is left out of the email (faded here). "Icons" are round images, so they stay round in every email app; "Round" marks show as squares in older Outlook for Windows.</>)}
         </>;
       })()}
       {block.type === "button" && <>{t("label", "Label", "Book a meeting")}
@@ -1520,8 +1514,8 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           <input value={String(p.prefix ?? "")} maxLength={120} disabled={disabled} placeholder="Verify this email at {{verify_url}} with code"
             onChange={(e) => onChange({ prefix: e.target.value }, "prefix")} /></Field>
         {info("Shown only on external email. The code itself is added for each email; recipients check it on your public verify page.")}</>}
-      {block.type === "banner" && info(<>Where the campaign banner goes. Which banner appears depends on the sender's department and the recipients. Change the banners themselves in <Link to="/campaigns">Campaigns</Link>.</>)}
-      {block.type === "disclaimer" && info(<>Where disclaimers go. Without this element they're added at the end. Change their wording in <Link to="/disclaimers">Disclaimers</Link>.</>)}
+      {block.type === "banner" && info(<>Banners are set in <Link to="/campaigns">Campaigns</Link>.</>)}
+      {block.type === "disclaimer" && info(<>Wording is set in <Link to="/disclaimers">Disclaimers</Link>.</>)}
       <div className="pp-common">
         {block.type !== "banner" && block.type !== "disclaimer" && block.type !== "divider" && block.type !== "spacer" && (
           <Field label="Position">
@@ -1643,10 +1637,9 @@ function OlderHtmlView({ rendered, report, canConvert, onConvert, ...c }: Previe
     <div className="se-html">
       <div className="se-html-src">
         <div className="note info">
-          This older signature was written in HTML and keeps working exactly as it is.
-          {canConvert ? <> To change it, <button className="link-button" onClick={onConvert}>rebuild it in the designer</button>.</> : " An admin can rebuild it in the designer to change it."}
+          This older signature was written in HTML.
+          {canConvert ? <> <button className="link-button" onClick={onConvert}>Rebuild it in the designer</button></> : " An admin can rebuild it in the designer."}
         </div>
-        <p className="sub">Rebuilding keeps its fields, their order, the font and the colours, and turns them into elements you can edit. Nothing is saved until you click Save draft, and the live version stays in use until the new one is approved.</p>
       </div>
       <div className="se-html-preview">
         <PreviewControlsBar {...c} />
@@ -1676,11 +1669,10 @@ function DesignPicker({ person, onClose, onPick }: { person: string; onClose: ()
   }, [person]);
   return (
     <Drawer title="Change design" onClose={onClose} width={900}>
-      <p className="sub" style={{ marginTop: 0 }}>Pick a design to start this signature again from. It becomes a new draft: people keep the live signature until it's approved, and Undo (Ctrl+Z) brings the current design back.</p>
       <div className="row tight" style={{ marginBottom: 6 }}>
         <span className="seg">{([["desktop", "Desktop"], ["mobile", "Phone"], ["dark", "Dark mode"]] as const).map(([v, l]) => (
           <button key={v} type="button" className={look === v ? "on" : ""} onClick={() => setLook(v)}>{l}</button>))}</span>
-        <span className="sub">{look === "dark" ? "Approximation: Outlook.com and Apple Mail invert colours like this; Outlook for Windows and Gmail differ." : look === "mobile" ? "Apple Mail and Gmail shrink the signature to the phone's width." : `Shown with ${person}'s details and your Brand kit.`}</span>
+        <span className="sub">{look === "dark" ? "Approximate." : `Shown with ${person}'s details.`}</span>
       </div>
       {error && <div className="note bad">{error}</div>}
       {[...new Set(items.map((x) => x.group ?? "Layouts"))].map((g) => (

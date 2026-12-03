@@ -808,7 +808,6 @@ function SignatureSettings({ s, disabled, onChange }: { s: FreeformDesign["setti
   return (
     <div className="pp">
       <div className="pp-head"><strong>Signature</strong><span className="sub">Select an element to edit it</span></div>
-      <p className="pp-info">Place elements anywhere: drag from the left, or click to add. Drag on empty space to select several. Double-click a container or group to edit inside it.</p>
       <div className="pp-pair">
         <Field label="Width (px)"><input type="number" min={280} max={700} step={10} value={s.width} disabled={disabled} onChange={(e) => onChange({ width: Number(e.target.value) }, "w")} /></Field>
         <Field label="Grid (px)"><input type="number" min={1} max={40} value={s.grid} disabled={disabled} onChange={(e) => onChange({ grid: Number(e.target.value) }, "grid")} /></Field>

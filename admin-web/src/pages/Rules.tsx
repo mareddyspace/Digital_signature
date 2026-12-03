@@ -60,7 +60,7 @@ export default function Rules({ me }: { me: Employee }) {
     >
       {domains.data && (
         <p className="hint" style={{ marginTop: 0 }}>
-          “Colleagues” (internal) means every recipient is at {domains.data.domains.length ? domains.data.domains.map((d, i) => <span key={d}>{i ? ", " : ""}<strong>{d}</strong></span>) : "no domain yet"}; any other recipient makes the email external. <Link to="/rules?tab=internal">Change who counts as internal</Link>
+          Internal = every recipient is at {domains.data.domains.length ? domains.data.domains.map((d, i) => <span key={d}>{i ? ", " : ""}<strong>{d}</strong></span>) : "no domain yet"}. <Link to="/rules?tab=internal">Change</Link>
         </p>
       )}
       <div className="tabs" role="tablist">
@@ -584,7 +584,6 @@ function Coverage() {
   return (
     <>
       <ErrorNote error={error} />
-      <p className="sub">The signature each department gets for each kind of email, worked out from the live rules, banners and disclaimers.</p>
       {gaps > 0 && <div className="note warn">{gaps} department{gaps > 1 ? "s" : ""} send some email without a signature. <Link to="/settings/automation">See suggested fixes</Link></div>}
       {data && (
         <div className="card flush table-wrap">
@@ -651,7 +650,6 @@ function InternalDomains({ me, onSaved }: { me: Employee; onSaved: () => void })
     <div className="two-wide">
       <div className="card">
         <h2>Organisation domains</h2>
-        <p className="sub">An email gets the internal signature only when every recipient is a colleague: one of these domains, or the exact address of someone in your directory (including their other addresses).</p>
         <table className="table">
           <thead><tr><th>Domain</th><th>Comes from</th></tr></thead>
           <tbody>{data.data.domains.map((d) => <tr key={d.domain}><td><strong>{d.domain}</strong></td><td className="sub">{d.source}</td></tr>)}</tbody>
@@ -718,7 +716,6 @@ function OutlookChoices({ me }: { me: Employee }) {
   );
   return (
     <>
-      <p className="hint" style={{ marginTop: 0 }}>Outlook puts in the signature your rules choose. People can switch to any signature ticked here from the SignGuard panel (Home ribbon → SignGuard), for that one email. Only live, approved signatures can be offered.</p>
       <div className="two-wide">
         {list("internal", "To colleagues (and yourself)", "Offered when every recipient is a colleague.")}
         {list("external", "To people outside", "Offered when any recipient is outside the organisation.")}

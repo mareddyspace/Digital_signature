@@ -109,9 +109,9 @@ export default function Integrations({ me }: { me: Employee }) {
             )}
           </div>
           {target === "microsoft_365" ? (
-            <p className="note warn">This only creates a file. Signatures change in Outlook when an admin runs <code>workers/deploy-outlook-signatures.ps1</code> with it, and the script can't set them while roaming signatures are on (Microsoft 365's default). The Outlook add-in is the supported way to sign Outlook email.</p>
+            <p className="note warn">This only creates a file; an admin runs <code>workers/deploy-outlook-signatures.ps1</code> to apply it.</p>
           ) : (
-            <p className="sub">Each person gets the signature their external-email rule picks, with banner and disclaimers. Static signatures can't carry per-email verification codes; the Outlook add-in adds those.</p>
+            <p className="sub">Each person gets their external signature. No per-email codes: the Outlook add-in adds those.</p>
           )}
           {googleOff && <p className="note warn">Google Workspace isn't connected, so nothing can be sent to Gmail. Connect it first (How to connect, above).</p>}
           <button onClick={deploy} disabled={busy || !!googleOff || (scope !== "all" && !value.trim())}>{target === "microsoft_365" ? "Create export" : "Deploy"}</button>

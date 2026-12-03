@@ -222,7 +222,7 @@ function sgInsert(item, sig) {
     // Only now that SignGuard has a signature is the user's own Outlook signature switched off.
     steps.push(sgDisableClientSignature(item).then(function () {
       return sgAsync(function (cb) {
-        item.body.setSignatureAsync(sig.html, { coercionType: Office.CoercionType.Html }, cb);
+        item.body.setSignatureAsync(sgFixed(sig.html), { coercionType: Office.CoercionType.Html }, cb);
       });
     }));
   } else {
@@ -230,6 +230,13 @@ function sgInsert(item, sig) {
     steps.push(sgNotify(item, "SignGuard has no signature for this email (" + (sig.reason || "no rule matches") + "). Your own Outlook signature is used.", false));
   }
   return Promise.all(steps);
+}
+
+/** The signature as one block that can't be clicked into or dragged apart while writing: not editable,
+ * pictures not draggable. Outlook on the web and the new Outlook honour this; classic Outlook for Windows
+ * ignores it, and there the check at Send puts back anything changed. Recipients see no difference. */
+function sgFixed(html) {
+  return '<div contenteditable="false">' + String(html || "").replace(/<img\b/gi, '<img draggable="false"') + "</div>";
 }
 
 /** Who the signature was made for: recipients and sender, in a stable order. */

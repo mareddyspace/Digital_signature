@@ -127,7 +127,7 @@ function InstallInOutlook({ html }: { html: string }) {
       <div className="install-head">
         <div>
           <h2 className="section" style={{ margin: 0 }}>Use it in Outlook</h2>
-          <p className="sub" style={{ margin: "4px 0 0" }}>Copy your signature once and paste it into Outlook's signature settings. Copy again whenever your details change.</p>
+          <p className="sub" style={{ margin: "4px 0 0" }}>Copy it into Outlook's signature settings.</p>
         </div>
         <button onClick={copy}>{state === "copied" ? "✓ Copied" : "Copy signature"}</button>
       </div>

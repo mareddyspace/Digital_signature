@@ -170,7 +170,7 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
             </div>
             <small className="sub">Square PNG or JPEG, up to 512 KB. Signatures with a Photo element show it.</small>
           </div>
-          <p className="hint">Directory fields are used only while your directory has no value. Pronouns, credentials and links are kept only in SignGuard. Nothing changes in Microsoft 365 or Google Workspace.</p>
+          <p className="hint">Used only where your directory has no value.</p>
           <div className="row tight">
             <button className="secondary" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
             <button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save details"}</button>
@@ -197,9 +197,9 @@ function PersonDrawer({ person, everyone, canEdit, onClose, onSaved }: {
             {field("Manager", person.manager_email)}
             {field("Last synced", fmt(person.synced_at))}
           </dl>
-          <p className="hint">These come from your directory. {canEdit
-            ? <>If a job title, phone, office or photo is missing there, or to add pronouns, credentials and links (kept only in SignGuard), <button className="link-button" onClick={startEdit}>edit details here</button>.</>
-            : "To change them, update the person in Microsoft 365 or Google Workspace and sync."}</p>
+          <p className="hint">From your directory. {canEdit
+            ? <><button className="link-button" onClick={startEdit}>Edit details</button></>
+            : "Change them in Microsoft 365 or Google Workspace."}</p>
         </>
       )}
       {canEdit && <AssignPanel person={person} onChanged={() => setRefresh((n) => n + 1)} />}

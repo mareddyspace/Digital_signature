@@ -78,7 +78,7 @@ export default function BrandKit({ me }: { me: Employee }) {
               <div className="logo-preview"><img src={form.logo_url} alt="Logo preview" width={form.logo_width} /></div>
             )}
             <h3 style={{ marginTop: 18 }}>Logo versions</h3>
-            <p className="sub">Other versions your company provides. A signature's Logo element can use any of them (Properties → Version); where one isn't uploaded, the main logo is used. Upload PNGs with a transparent background, at least twice as wide as they're shown.</p>
+            <p className="sub">Optional. Used where a design asks for that version.</p>
             <div className="icon-uploads">
               {LOGO_VERSIONS.map(([v, label]) => {
                 const url = form.logo_variants?.[v];
@@ -121,7 +121,7 @@ export default function BrandKit({ me }: { me: Employee }) {
             <h2>Social links</h2>
             <div className="form-grid">{SOCIAL.map(([k, label]) => <div key={k}>{text(k, label, "https://")}</div>)}</div>
             <h3 style={{ marginTop: 18 }}>Official icons</h3>
-            <p className="sub">Download each platform's official icon files from its brand page (the link beside it) and upload them here as PNG, 96 px or larger: the platform's normal colour icon. Signatures with the "Official" icon style then use them, unaltered. Platforms ask that their logos aren't recoloured or redrawn, so SignGuard only frames them. Until a file is uploaded, SignGuard's own letter mark is shown.</p>
+            <p className="sub">Upload each platform's official icon (PNG, 96 px+). Get it from the Brand page link.</p>
             <table className="icon-table">
               <thead><tr><th>Platform</th>{ICON_VERSIONS.map(([, v]) => <th key={v}>{v}</th>)}</tr></thead>
               <tbody>
@@ -163,7 +163,6 @@ export default function BrandKit({ me }: { me: Employee }) {
             <label className="field">Minimum score: {form.min_compliance_score}
               <input type="range" min={0} max={100} step={5} value={form.min_compliance_score} disabled={!isAdmin} onChange={(e) => set("min_compliance_score", Number(e.target.value))} />
             </label>
-            <p className="sub">Checks: email-safe HTML, required fields, brand colours and font, logo, width, readability and contrast, image alt text, secure links, verification code.</p>
             <p className="sub">Last changed by {form.updated_by} · {fmt(form.updated_at)}</p>
           </div>
           <div className="card">

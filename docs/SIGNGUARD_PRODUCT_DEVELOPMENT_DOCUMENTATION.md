@@ -1255,3 +1255,27 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 **Test:** `test_premium_logos_are_readable_and_layouts_stay_intact`; premium count updated to 28.
 
 **Visual check of the new designs:** waits for the deploy (they need the live image addresses).
+
+### 4.53 Long explanation text removed from the admin site (3 Dec, 13:15)
+
+**Owner's request:** remove the long explanatory text; keep the app clean. The full list was shown to the owner first and approved ("yes").
+
+- **Removed (22):** sign-in role note; editor how-tos (rows/columns, Freeform, "Opened in the canvas", sealed versions, Change design, preview notes, photo, feedback, both social notes, banner, rebuild); Freeform canvas tip; Rules (by-department intro, internal-domains explanation, Choices in Outlook); Assign explanation; Brand kit checks list; Integrity HMAC note; Signatures Details intro.
+- **Shortened to one line (13):** Brand kit official icons and logo versions; Rules "Internal = every recipient is at …"; Assign "Replaces "X" for everyone. Department rules still apply."; People (2); Automation (2); Integrations (2); Integrity check; Analytics empty state; My signature; photo cropper.
+- **Kept, trimmed to the essential sentence (6 warnings):** one-admin approvals (2), version rejected, live version doesn't match its seal, older HTML signature, Integrations "only creates a file".
+- **Result:** 14 files, 47 lines out, 31 in. No text of 110+ characters is left (the 3 the scan still lists are code).
+- **Checks:** type check passes. No behaviour changed.
+
+### 4.54 Signature parts moving when clicked in Outlook (3 Dec, 14:00)
+
+**Owner's report:** clicking the signature in Outlook makes everything move.
+
+**Why:** Outlook's editor treats pictures and tables in the body as selectable and draggable, and the signature is part of the body.
+
+**Change:** the add-in now inserts the signature as one non-editable block, with no draggable pictures: `sgFixed` wraps it in `<div contenteditable="false">` and adds `draggable="false"` to every `<img>`.
+- These are standard HTML attributes. Recipients see no difference.
+- The Send-time lock still compares text and links, which are unchanged by the wrapper.
+
+**Limit:** classic Outlook for Windows (Word editor) ignores these attributes. There, anything moved or changed is undone by the check at Send (4.50).
+
+**Not yet tested:** in real Outlook on the web, the new Outlook, and classic Outlook.

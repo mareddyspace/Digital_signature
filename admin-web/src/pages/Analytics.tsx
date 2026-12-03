@@ -102,7 +102,7 @@ export default function Analytics() {
           <div className="card section">
             <h2>Feedback from recipients</h2>
             {!fb.data ? <p className="sub">{fb.error ?? "Loading…"}</p> : fb.data.total === 0 ? (
-              <p className="sub">No answers in this period. Add the Feedback element to a signature (Signatures → edit → Content → Feedback); answers appear here.</p>
+              <p className="sub">No answers yet. Add the Feedback element to a signature.</p>
             ) : (
               <>
                 <div className="row tight" style={{ marginBottom: 12 }}>

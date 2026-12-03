@@ -427,7 +427,7 @@ function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, on
 
       <div className="section">
         <h3>Who gets it now <span className="sub">{usage.data ? `${people.length} ${people.length === 1 ? "person" : "people"}` : ""}</span></h3>
-        <p className="sub">Each person is run through your rules, as Outlook does. {rules.length ? <>Rules that pick it: {rules.map((r) => <Link key={r.id} to={`/rules?edit=${r.id}`} className={`rule-chip ${r.enabled ? "" : "off"}`}>{r.name}</Link>)}</> : "No rule picks it."}</p>
+        <p className="sub">{rules.length ? <>Rules that pick it: {rules.map((r) => <Link key={r.id} to={`/rules?edit=${r.id}`} className={`rule-chip ${r.enabled ? "" : "off"}`}>{r.name}</Link>)}</> : "No rule picks it."}</p>
         {usage.error ? <ErrorNote error={usage.error} /> : !usage.data ? <p className="sub">Working it out…</p> : people.length === 0 ? (
           <p className="note warn">Nobody gets this signature right now{t.live_version ? ": an earlier rule wins for everyone, or no rule uses it." : " (it isn't live)."}</p>
         ) : (

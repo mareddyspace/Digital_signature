@@ -422,7 +422,7 @@ export function PhotoCropper({ source, shape, onCancel, onDone }: {
     }}>
       <div className="crop-box">
         <h2>{shape === "free" ? "Crop image" : "Crop photo"}</h2>
-        <p className="sub">{shape === "free" ? "Choose a frame, drag the picture to place it and zoom to trim the edges." : `Drag the picture to place it, and zoom to frame the face. The ${shape === "circle" ? "circle" : "square"} shows what the signature uses.`}</p>
+        <p className="sub">{shape === "free" ? "Choose a frame, drag to place, zoom to trim." : "Drag to place, zoom to frame."}</p>
         {shape === "free" && <div className="seg" style={{ marginBottom: 6 }}>{FRAMES.map(([l, a]) => (
           <button key={l} type="button" className={aspect === a ? "on" : ""} onClick={() => { setAspect(a); setZoom(1); setPos({ x: 0, y: 0 }); }}>{l}</button>
         ))}</div>}
