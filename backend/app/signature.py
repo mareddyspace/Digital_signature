@@ -410,3 +410,25 @@ def build(
         template_version_id=version.id,
         choices=outlook_choices(db, rtype),
     )
+
+
+# ---------------------------------------------------------------- locked signature (checked when Send is pressed)
+
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_HIDDEN = re.compile(r"<(style|script|head)\b.*?</\1>", re.S | re.I)
+_TAG = re.compile(r"<[^>]+>")
+_ENTITY = re.compile(r"&#?\w+;")
+_HREF = re.compile(r'href="([^"]+)"', re.I)
+
+
+def lock_text(html: str) -> str:
+    """The signature's words, letters and digits only, lower case. The Outlook add-in computes the same from
+    the email body (launchevent.js sgLockText), so spacing or markup Outlook adds doesn't count as a change."""
+    out = _TAG.sub(" ", _HIDDEN.sub(" ", _COMMENT.sub(" ", html or "")))
+    return re.sub(r"[^a-z0-9]", "", _ENTITY.sub("", out).lower())
+
+
+def fingerprint(html: str) -> dict:
+    """What must still be in the email when it's sent: the signature's text and every link in it."""
+    links = sorted({h.replace("&amp;", "&") for h in _HREF.findall(html or "")})
+    return {"text": lock_text(html), "links": links} if html else {}

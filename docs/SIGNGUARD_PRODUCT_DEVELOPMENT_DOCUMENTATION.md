@@ -1188,3 +1188,33 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 - Email to outside → Brand Header (4 official icons).
 
 **Not yet tested:** received email in Outlook and Gmail, including clicking each icon.
+
+### 4.50 Locked signature in Outlook (3 Dec, 12:30)
+
+**Owner's request:** once the signature is in an Outlook email, nobody should be able to change or edit it.
+
+**What Outlook allows:** an add-in can't make part of an email body read-only, because there are no locked regions in Outlook's editor. The enforceable point is Send (the `OnMessageSend` event, `SendMode="PromptUser"`, already in the manifest).
+
+**Built**
+- `/api/addin/signature` returns `lock = {text, links}`:
+  - `text` is the signature's words, letters and digits only, lower case (`signature.lock_text`);
+  - `links` is every href in it.
+- The add-in stores it in the email's session data (`sgLock`) when it inserts the signature.
+- On Send, `sgLockCheck` reads the body HTML. It computes the same text (`sgLockText`: regex only, because Outlook for Windows runs the event file without a DOM) and checks that the signature text is there in full and every link is present.
+- If something was changed or deleted, SignGuard fetches the approved signature, puts it back with `setSignatureAsync`, and stops the send with: "Your email signature is managed by SignGuard and can't be changed. The approved signature has been put back: check the email, then send it." Whatever is then sent carries the approved signature.
+- If SignGuard can't be reached, or the email has no SignGuard signature, the email still goes (no outage blocks email).
+
+**Checked locally (node, Office API stubbed, real compiled Executive Card)**
+- Server and add-in text are identical.
+- Allowed: untouched; Outlook markup (`MsoNormal`, `<o:p>`); no SignGuard signature.
+- Caught: name edited, phone edited, LinkedIn link changed, signature deleted.
+
+**Test:** `test_outlook_gets_a_lock_to_check_the_signature_is_unchanged_at_send`.
+
+**Limits**
+- People can still type into the signature while writing; the edit is undone at Send.
+- Pictures (logo, icons) aren't compared, because Outlook may embed them.
+- In a reply to colleagues, an identical older signature quoted lower down could satisfy the text check. Email going outside carries a per-email verification code, so it can't.
+- The Outlook "Send anyway" button sends the restored signature.
+
+**Not yet tested in real Outlook:** `setSignatureAsync` inside the Send handler.

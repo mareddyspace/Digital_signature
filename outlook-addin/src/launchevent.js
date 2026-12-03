@@ -213,7 +213,9 @@ function sgDisableClientSignature(item) {
 
 /** Put the HTML in Outlook's signature area. It replaces SignGuard's previous signature, never stacks. */
 function sgInsert(item, sig) {
-  var steps = [sgSessionSet(item, "sgCode", sig.verification_code)];
+  var steps = [sgSessionSet(item, "sgCode", sig.verification_code),
+    // What Send checks: the approved signature's text and links (see sgLockCheck).
+    sgSessionSet(item, "sgLock", sig.html && sig.lock ? JSON.stringify(sig.lock) : "")];
   if (sig.html) {
     if (sig.warnings && sig.warnings.length) steps.push(sgNotify(item, sig.warnings[0], false));
     else steps.push(sgClearNotice(item));  // e.g. an earlier "SignGuard is starting up" message
@@ -279,17 +281,65 @@ function sgRecheck(item) {
   }).catch(function (err) { console.error("SignGuard: send-time check failed", err); });
 }
 
-/** Record that the code was sent. Never blocks sending, even if SignGuard is down. */
+/** The words in some HTML, letters and digits only, lower case: the same as SignGuard's
+ * signature.lock_text, so spacing or markup Outlook adds doesn't count as a change. No DOM here:
+ * Outlook for Windows runs this file without one. */
+function sgLockText(html) {
+  return String(html || "")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#?\w+;/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/** Is the approved signature still in the email, unchanged? Its text must be there in full and
+ * every one of its links must still be present. Resolves true when there's nothing to check. */
+function sgLockCheck(item) {
+  return sgSessionGet(item, "sgLock").then(function (raw) {
+    if (!raw) return true;
+    var lock;
+    try { lock = JSON.parse(raw); } catch (e) { return true; }
+    return sgAsync(function (cb) { item.body.getAsync(Office.CoercionType.Html, cb); }).then(function (html) {
+      var hrefs = String(html || "").replace(/&amp;/g, "&");
+      var textOk = !lock.text || sgLockText(html).indexOf(lock.text) !== -1;
+      var linksOk = (lock.links || []).every(function (l) { return hrefs.indexOf('"' + l + '"') !== -1; });
+      return textOk && linksOk;
+    });
+  }).catch(function () { return true; });
+}
+
+/** The signature is locked: if it was edited or removed, put the approved one back and ask the sender
+ * to look before sending. Records that the code was sent. If SignGuard can't be reached the email still goes. */
 function onMessageSendHandler(event) {
   var item = Office.context.mailbox.item;
   sgRecheck(item)
-    .then(function () { return Promise.all([sgSessionGet(item, "sgCode"), sgAsync(function (cb) { item.subject.getAsync(cb); }).catch(function () { return ""; })]); })
-    .then(function (parts) {
-      if (!parts[0]) return null;
-      return sgPost("/addin/sent", { verification_code: parts[0], subject: parts[1] || "" }, false);
+    .then(function () { return sgLockCheck(item); })
+    .then(function (intact) {
+      if (intact) return true;
+      // Edited or deleted: fetch the approved signature again and put it back in place of the edited one.
+      return sgRequest(item)
+        .then(function (body) { return sgPost("/addin/signature", body, false, 0); })
+        .then(function (sig) { return sig.html ? sgInsert(item, sig).then(function () { return false; }) : true; })
+        .catch(function (err) { console.error("SignGuard: could not restore the signature", err); return true; });
     })
-    .catch(function (err) { console.error("SignGuard: could not record send", err); })
-    .then(function () { event.completed({ allowEvent: true }); });
+    .then(function (ok) {
+      if (!ok) {
+        event.completed({
+          allowEvent: false,
+          errorMessage: "Your email signature is managed by SignGuard and can't be changed. The approved signature has been put back: check the email, then send it.",
+        });
+        return null;
+      }
+      return Promise.all([sgSessionGet(item, "sgCode"), sgAsync(function (cb) { item.subject.getAsync(cb); }).catch(function () { return ""; })])
+        .then(function (parts) {
+          if (!parts[0]) return null;
+          return sgPost("/addin/sent", { verification_code: parts[0], subject: parts[1] || "" }, false);
+        })
+        .catch(function (err) { console.error("SignGuard: could not record send", err); })
+        .then(function () { event.completed({ allowEvent: true }); });
+    });
 }
 
 // The task pane loads this file for its helpers; only the event runtime registers handlers.

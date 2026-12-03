@@ -39,6 +39,8 @@ class SignatureResponse(BaseModel):
     recipient_checks: list[dict] = []
     choices: list[dict] = []
     template_id: int | None = None
+    # The approved signature's text and links: the add-in checks they're unchanged when Send is pressed.
+    lock: dict = {}
     # Which SignGuard build answered, so the Outlook panel can show it.
     build: str = ""
 
@@ -53,11 +55,12 @@ def get_signature(
         db, user, body.recipients, body.message_type, body.from_email, body.previous_code, source=body.client,
         choice=body.choice,
     )
-    out = {k: getattr(result, k) for k in SignatureResponse.model_fields if k not in ("build", "template_id")}
+    out = {k: getattr(result, k) for k in SignatureResponse.model_fields if k not in ("build", "template_id", "lock")}
     if result.template_version_id:
         v = db.get(TemplateVersion, result.template_version_id)
         out["template_id"] = v.template_id if v else None
-    return SignatureResponse(**out, build=(os.environ.get("RENDER_GIT_COMMIT") or "local")[:7])
+    return SignatureResponse(**out, lock=signature.fingerprint(out.get("html") or ""),
+                             build=(os.environ.get("RENDER_GIT_COMMIT") or "local")[:7])
 
 
 class SentRequest(BaseModel):

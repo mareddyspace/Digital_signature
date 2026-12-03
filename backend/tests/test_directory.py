@@ -410,3 +410,15 @@ def test_icons_are_sharp_on_high_resolution_screens(client):
     assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (60, 60)
     g = client.get("/icons/glyph/phone/2878d0/16.png")
     assert g.status_code == 200 and Image.open(io.BytesIO(g.content)).size == (48, 48)
+
+
+def test_outlook_gets_a_lock_to_check_the_signature_is_unchanged_at_send(client):
+    """The signature is locked: the add-in compares the email at Send with this fingerprint."""
+    from app import signature
+    r = client.post("/api/addin/signature", headers=SARA, json={"recipients": ["x@fabrikam.example"]}).json()
+    lock = r["lock"]
+    assert lock["text"] == signature.lock_text(r["html"]) and len(lock["text"]) > 20
+    assert lock["links"] and all(l.startswith(("http", "mailto:", "tel:")) for l in lock["links"])
+    email = "<p>Hello,</p>" + r["html"]
+    assert lock["text"] in signature.lock_text(email)
+    assert lock["text"] not in signature.lock_text(email.replace(r["html"][-400:], ""))  # part of it deleted
