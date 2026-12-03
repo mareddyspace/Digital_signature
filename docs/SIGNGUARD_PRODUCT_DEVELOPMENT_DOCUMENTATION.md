@@ -1218,3 +1218,9 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 - The Outlook "Send anyway" button sends the restored signature.
 
 **Not yet tested in real Outlook:** `setSignatureAsync` inside the Send handler.
+
+### 4.51 "Only 3 social icons" (3 Dec, 12:40)
+
+- **Checked on live:** all 16 VKnowTech signatures list LinkedIn, YouTube, Instagram and Facebook, and their HTML has all 4 official icons.
+- **Cause:** the editor's "Try a look" sample buttons were hard-coded to show LinkedIn, YouTube and Instagram. They now show every network the social element uses.
+- **Found at the same time:** the Brand kit's LinkedIn link had been changed to `https://www.linkedin.com/company/113362972/admin/page-posts/published/`, the page admins see when managing the company page. Reported to the owner rather than changed: Brand kit edits are hers.

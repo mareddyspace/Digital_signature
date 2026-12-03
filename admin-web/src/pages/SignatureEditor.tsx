@@ -1454,7 +1454,7 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
                   return (
                     <button key={name} type="button" className={on ? "on" : ""} disabled={disabled} onClick={() => onChange(props)} title={name}>
                       <span className="icon-preset-row">
-                        {["linkedin", "youtube", "instagram"].map((n) => <img key={n} alt="" width={18} height={18} src={`/icons/o/${n}/${look.variant}/${look.frame}/${look.tile}/20.png?v=${o.version}`} />)}
+                        {chosen.map((n) => <img key={n} alt="" width={18} height={18} src={`/icons/o/${n}/${look.variant}/${look.frame}/${look.tile}/20.png?v=${o.version}`} />)}
                       </span>
                       <small>{name}</small>
                     </button>
