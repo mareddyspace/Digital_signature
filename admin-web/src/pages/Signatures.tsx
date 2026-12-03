@@ -224,12 +224,8 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
 
   useEffect(() => {
     (async () => {
-      const list = await api<{ id: string; name: string; description?: string; group?: string; category?: string; design: Design }[]>("/designer/starters");
-      const full = await Promise.all(list.map(async (s) => {
-        const c = await api<{ html: string }>("/designer/compile", { body: { design: s.design } });
-        return { ...s, html: c.html, preview: await render(c.html) };
-      }));
-      setStarters(full);
+      // One request: the server compiles every design and fills in your details (previews included).
+      setStarters(await api<{ id: string; name: string; description?: string; group?: string; category?: string; design: Design; html: string; preview: string }[]>("/designer/starters?preview=true"));
     })().catch((e: Error) => setError(e.message));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -254,7 +250,8 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     try {
       let body: { name: string; html: string; design?: Design; description?: string };
       if (mode === "layout") {
-        const s = starters.find((x) => x.id === (starterId ?? picked))!;
+        const s = starters.find((x) => x.id === (starterId ?? picked)) ?? starters[0];
+        if (!s?.html) throw new Error("That design couldn't be loaded. Pick another, or reopen this window.");
         // Your own copy: the gallery design itself never changes.
         const taken = new Set(templates.map((t) => t.name));
         let own = name.trim() || s.name;

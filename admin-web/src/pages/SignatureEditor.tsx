@@ -1673,13 +1673,9 @@ function DesignPicker({ person, onClose, onPick }: { person: string; onClose: ()
   const [look, setLook] = useState<PreviewLook>("desktop");
   useEffect(() => {
     (async () => {
-      const list = await api<{ id: string; name: string; description?: string; group?: string; design: AnyDesign }[]>("/designer/starters");
-      setItems(list);
-      await Promise.all(list.map(async (x) => {
-        const c = await api<{ html: string }>("/designer/compile", { body: { design: x.design } });
-        const r = await api<{ html: string }>("/templates/preview", { body: { html: c.html, employee_email: person, with_extras: false } });
-        setItems((all) => all.map((y) => (y.id === x.id ? { ...y, preview: r.html } : y)));
-      }));
+      // One request for every design with its preview (dozens at once overloaded the server).
+      setItems(await api<{ id: string; name: string; description?: string; group?: string; design: AnyDesign; preview: string }[]>(
+        `/designer/starters?preview=true&person=${encodeURIComponent(person)}`));
     })().catch((e: Error) => setError(e.message));
   }, [person]);
   return (

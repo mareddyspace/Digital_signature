@@ -1110,3 +1110,21 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 **Not yet done:**
 - Official files not uploaded yet: the owner downloads them from the brand pages.
 - Real received-email tests (Outlook, Gmail, dark mode, images off) wait for the files and the Gmail address.
+
+### 4.47 "Create and open" not working: gallery overloaded the server (3 Dec, 11:10)
+
+**Owner's report:** the New signature button doesn't work.
+
+**Reproduced on live (build 6e8af1e)**
+- The window stayed empty: no categories, no cards, and the button disabled.
+- The network log showed the gallery firing two requests per design (compile + preview), about 94 at once. Render answered one with **502**, `Promise.all` rejected, and the gallery never loaded, so the button stayed disabled.
+- The editor's "Change design" window loaded the same way.
+
+**Earlier the same day:** 12 more premium designs were added to Signatures as drafts (ids 12–23: Signature Bar, Footer Band, Centred Classic, Split Columns, CTA Showcase, Monogram Identity, Asymmetric Modern, Tech Identity, Personal Profile, Campaign Signature, Photo Spotlight, Compact Pro). Each compiles with 0 layout problems, compliance 95–100 and 4 official icons. The owner's own Brand Header draft (v2, 10:24) was left alone.
+
+**Fix**
+- `GET /api/designer/starters?preview=true[&person=email]` returns every design already compiled and filled in, in one request. A design that fails gets an empty preview instead of breaking the list.
+- Both windows use it.
+- "Edit a copy" reports a clear error if the chosen design couldn't be loaded.
+
+**Test:** `test_gallery_comes_with_previews_in_one_request`. Type check passes.

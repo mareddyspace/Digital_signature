@@ -207,7 +207,25 @@ def design_from_html(body: FromHtmlIn, db: Session = Depends(get_db), _: Employe
 
 
 @router.get("/designer/starters")
-def starters(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+def starters(preview: bool = False, person: str = "", db: Session = Depends(get_db), user: Employee = Depends(require_role(*READERS))):
+    """The design gallery. With preview=true each design also comes compiled (html) and filled in with the
+    signed-in person's details (preview), in this one request: the gallery used to send two requests per
+    design (about 90 at once), and one dropped request left it unusable."""
+    items = _starters(db)
+    if not preview:
+        return items
+    from .admin import PreviewIn, preview_template
+    for s in items:
+        try:
+            s["html"] = designer.compile_design(s["design"])
+            s["preview"] = preview_template(PreviewIn(html=s["html"], employee_email=person or user.email, with_extras=False), db, user)["html"]
+        except Exception:  # noqa: BLE001  one design that can't be drawn shouldn't hide the rest
+            s.setdefault("html", "")
+            s["preview"] = ""
+    return items
+
+
+def _starters(db: Session) -> list[dict]:
     brand = extras.brand_dict(extras.get_brand(db))
     from .. import freeform
     gallery = [{"id": k, "name": n, "description": d, "group": "Gallery", "category": "More designs",

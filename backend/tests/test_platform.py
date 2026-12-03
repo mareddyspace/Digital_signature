@@ -803,3 +803,13 @@ def test_gallery_designs_have_categories_and_premium_designs_use_official_icons(
         if socials:
             html = client.post("/api/designer/compile", headers=ADMIN, json={"design": s["design"]}).json()["html"]
             assert "/icons/o/" in html and 'alt="{{company}} on ' in html, s["id"]
+
+
+def test_gallery_comes_with_previews_in_one_request(client):
+    """Found live: the gallery sent ~90 requests at once; one 502 left "Create and open" greyed out."""
+    items = client.get("/api/designer/starters?preview=true", headers=ADMIN).json()
+    assert items and all("html" in s and "preview" in s for s in items)
+    assert sum(1 for s in items if s["preview"]) >= len(items) - 1
+    assert all("{{" not in s["preview"] for s in items if s["preview"])
+    plain = client.get("/api/designer/starters", headers=ADMIN).json()
+    assert "preview" not in plain[0]
