@@ -755,6 +755,56 @@ def premium(kind: str, brand: dict | None = None) -> dict:
             n("social", "social", 0, 204, 300, 30, style="icons", colors="network", size="small", linkedin_from="person",
               networks=["linkedin", "youtube", "instagram", "facebook"]),
         ] + tail(246)
+    # Every premium design uses the platforms' official icons (Brand kit), each in its own look.
+    look = ICON_LOOKS.get(kind, {})
+    for node in nodes:
+        if node["type"] == "social":
+            node["props"].update(style="official", **look)
+            node["props"].setdefault("align", node["props"].get("text_align") or "left")
+            node["h"] = max(node["h"], (look.get("px") or 20) + 8)
     settings = {"width": W, "font": font if font in designer.SAFE_FONTS else designer.SAFE_FONTS[0], "font_size": 13,
                 "text_color": ink, "accent": accent, "grid": 8}
     return {"mode": "freeform", "settings": settings, "nodes": nodes}
+
+
+# Gallery categories, so people can filter the designs.
+CATEGORIES: dict[str, str] = {
+    "executive-luxury": "Executive", "executive-prestige": "Executive", "executive-card": "Executive", "monogram-identity": "Executive",
+    "modern-corporate": "Corporate", "signature-bar": "Corporate", "logo-panel": "Corporate", "brand-header": "Corporate",
+    "split-columns": "Corporate", "footer-band": "Corporate",
+    "minimal-elegant": "Minimal", "centred-classic": "Minimal", "compact-pro": "Minimal",
+    "creative-studio": "Creative", "asymmetric-modern": "Creative", "photo-spotlight": "Creative",
+    "tech-saas": "Technology", "tech-identity": "Technology",
+    "sales-marketing": "Sales & campaigns", "brand-campaign": "Sales & campaigns", "cta-showcase": "Sales & campaigns",
+    "campaign-signature": "Sales & campaigns",
+    "professional-profile": "Personal", "personal-profile": "Personal",
+}
+
+
+# The official icon look each premium design uses (version, frame, tile, size). See designer._official_icons.
+_SOFT, _ROUND = {"frame": "circle", "tile": "#eef1f5"}, {"frame": "rounded", "tile": "#eef1f5"}
+ICON_LOOKS: dict[str, dict] = {
+    "executive-luxury": {"variant": "black", "frame": "none", "px": 20},
+    "modern-corporate": _ROUND,
+    "creative-studio": {"frame": "square", "tile": "#1f2933"},
+    "tech-saas": {"frame": "ring"},
+    "sales-marketing": {"frame": "none"},
+    "professional-profile": _SOFT,
+    "brand-campaign": {"frame": "none", "px": 24},
+    "signature-bar": {"frame": "none"},
+    "executive-card": _ROUND,
+    "logo-panel": {"frame": "none"},
+    "brand-header": _SOFT,
+    "split-columns": {"frame": "none"},
+    "centred-classic": {"variant": "black", "frame": "none"},
+    "cta-showcase": {"frame": "ring"},
+    "executive-prestige": {"frame": "ring"},
+    "monogram-identity": _ROUND,
+    "asymmetric-modern": {"frame": "none", "px": 24},
+    "tech-identity": {"frame": "rounded", "tile": "#1f2933"},
+    "personal-profile": _SOFT,
+    "campaign-signature": {"frame": "none", "px": 24},
+    "footer-band": {"frame": "circle", "tile": "#ffffff"},
+    "photo-spotlight": _SOFT,
+    "compact-pro": {"frame": "none", "px": 16},
+}

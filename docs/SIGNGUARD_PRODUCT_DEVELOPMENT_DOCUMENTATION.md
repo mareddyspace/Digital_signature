@@ -1060,3 +1060,53 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 - Social and contact icons are now drawn at 3× the size in the HTML and shown at that size. Templates need no change.
 
 **Tests:** `test_make_a_signature_everyones_signature_for_internal_or_external` and `test_icons_are_sharp_on_high_resolution_screens`. Type check passes.
+
+### 4.46 Official social icon library, icon styles in every design, gallery categories (3 Dec)
+
+**Research and the platforms' rules (decided with the owner)**
+- Email clients don't show SVG (Outlook blocks it), so icons stay PNG, served at 3× and shown at a fixed size.
+- Dark mode: classic Outlook for Windows inverts fully; the Gmail apps invert; Gmail web doesn't. Icons on a tile hold up best; plain black icons are the weakest.
+- LinkedIn: use only approved assets, don't recreate the logo, [in] only in blue, black or white.
+- Instagram: glyph only from Meta's files; any solid colour allowed.
+- Facebook: blue, or white on dark.
+- X: black or white.
+- Consequences:
+  - SignGuard doesn't draw or recolour platform logos.
+  - The owner uploads the official files; SignGuard only frames them.
+  - A "recolour every logo to the brand colour" style isn't offered.
+
+**Root cause of "basic" icons:** Brand kit → Icons was empty, so SignGuard's own letter marks (Pillow default font) were shown.
+
+**Built**
+- Brand kit "Official icons": colour, black and white slot per platform (LinkedIn, YouTube, Instagram, Facebook, X, WhatsApp, Website), with links to the brand pages. Keys: `linkedin`, `linkedin_black`, `linkedin_white`; anything else is rejected.
+- `GET /icons/o/{network}/{colour|black|white}/{none|circle|rounded|square|ring}/{tile}/{16–64}.png`:
+  - takes the uploaded file and trims its empty margins, without recolouring;
+  - places it in the frame, drawn at 3×; tiles are part of the PNG, so they stay round in Outlook;
+  - if no file is uploaded, shows SignGuard's letter mark in matching colours;
+  - `?v={{icon_v}}` (a hash of the Brand kit icons) makes email apps fetch replaced icons.
+- Social element style **Official**:
+  - Version: Colour, Black, White. On a dark tile the white version is forced, per LinkedIn, Facebook and X rules.
+  - Frame: None, Circle, Rounded, Square, Ring. Tile or ring colour.
+  - Size: 16, 20, 24 or 28 px. Spacing, row or stacked, left/centre/right, optional platform name beside each icon.
+  - Seven one-click looks with live previews: Official colour, Black, White (dark bands), Soft circles, Soft rounded, Dark tiles, Accent ring.
+  - Output is a table layout with fixed `width`/`height` and alt text "{company} on {platform}". Every icon is wrapped in a link to its profile (person's LinkedIn or the company page) and left out when there's no link.
+- All 24 Premium designs use Official icons, each with its own look (`freeform.ICON_LOOKS`). The Gallery designs use them too (white version on brand bands). Classic layouts keep their text, button and round styles.
+- New-signature gallery:
+  - category filter (Executive, Corporate, Minimal, Creative, Technology, Sales & campaigns, Personal, …);
+  - category tag on each card;
+  - Preview (large), Select and "Edit a copy". Name is optional and defaults to the design name, numbered if taken. Gallery designs never change.
+
+**Checked locally:**
+- All 24 premium designs compile with official icons, 0 layout problems, 4–11 KB.
+- Frames rendered and inspected by eye.
+- The rendered HTML links each icon to the profile and drops networks with no link.
+- Type check passes.
+
+**Tests added:**
+- `test_official_icons_use_the_uploaded_file_unaltered_in_a_frame`
+- `test_gallery_designs_have_categories_and_premium_designs_use_official_icons`
+- two band-icon tests updated for the white official version
+
+**Not yet done:**
+- Official files not uploaded yet: the owner downloads them from the brand pages.
+- Real received-email tests (Outlook, Gmail, dark mode, images off) wait for the files and the Gmail address.

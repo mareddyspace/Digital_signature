@@ -1,6 +1,7 @@
 """Brand kit values, marketing banners and legal disclaimers added to signatures."""
 from __future__ import annotations
 
+import hashlib
 import json
 
 import html
@@ -69,6 +70,7 @@ def brand_values(brand: BrandKit) -> dict[str, str]:
         **{f"icon_{n}": url for n, url in icon_images(brand).items()},
         # Logo versions, as {{logo_stacked}}, {{logo_icon}} and so on.
         **{f"logo_{v}": url for v, url in logo_variants(brand).items()},
+        "icon_v": hashlib.sha256((brand.icon_images or "").encode()).hexdigest()[:8],
     }
 
 

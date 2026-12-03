@@ -53,6 +53,24 @@ def contact_icon(kind: str, color: str, size: int):
                     headers={**CACHE, "Cache-Control": "public, max-age=604800, immutable"})
 
 
+@router.get("/icons/o/{network}/{variant}/{frame}/{tile}/{size}.png", include_in_schema=False)
+def official_icon(network: str, variant: str, frame: str, tile: str, size: int, db: Session = Depends(get_db)):
+    """The Brand kit's official icon for a network (colour, black or white version) in a frame.
+
+    Looked up when the email is opened, so replacing an icon in the Brand kit updates every signature
+    (the HTML adds ?v=<version> so caches fetch the new one). Without an upload: SignGuard's letter mark."""
+    if (network not in designer.SOCIAL_MARKS or variant not in icons.VARIANTS or frame not in icons.FRAMES
+            or not HEX6.match(tile) or not 12 <= size <= 64):
+        raise HTTPException(404, "Not found")
+    from ..models import Asset
+    key = network if variant == "colour" else f"{network}_{variant}"
+    url = extras.icon_images(extras.get_brand(db)).get(key, "")
+    asset = db.get(Asset, url.rsplit("/img/", 1)[-1].split(".", 1)[0]) if "/img/" in url else None
+    body = (icons.official(asset.data, frame, tile.lower(), size) if asset
+            else icons.fallback(network, variant, frame, tile.lower(), size))
+    return Response(body, media_type="image/png", headers={**CACHE, "Cache-Control": "public, max-age=86400"})
+
+
 @router.get("/icons/{network}/{color}/{size}.png", include_in_schema=False)
 def social_icon(network: str, color: str, size: int, shape: str = "circle", ink: str = "ffffff"):
     if (network not in designer.SOCIAL_MARKS or not HEX6.match(color) or not HEX6.match(ink)

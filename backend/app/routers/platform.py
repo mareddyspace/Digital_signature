@@ -95,7 +95,9 @@ class BrandIn(BaseModel):
     def _icons(cls, v: dict[str, str]) -> dict[str, str]:
         out = {}
         for k, url in v.items():
-            if k not in designer.SOCIAL_MARKS:
+            # "linkedin" is the colour version; "linkedin_black" and "linkedin_white" the one-colour versions.
+            net, _, version = k.partition("_")
+            if net not in designer.SOCIAL_MARKS or version not in ("", "black", "white"):
                 raise ValueError(f"Unknown network {k}")
             if url:
                 out[k] = _check_url(url, f"{k} icon")
@@ -208,15 +210,15 @@ def design_from_html(body: FromHtmlIn, db: Session = Depends(get_db), _: Employe
 def starters(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
     brand = extras.brand_dict(extras.get_brand(db))
     from .. import freeform
-    gallery = [{"id": k, "name": n, "description": d, "group": "Gallery", "design": designer.normalize(designer.starter(k, brand))}
-               for k, n, d in designer.GALLERY]
-    premium = [{"id": k, "name": n, "description": d, "group": "Premium", "design": freeform.starter(k, brand)}
-               for k, (n, d) in freeform.PREMIUM.items()]
+    gallery = [{"id": k, "name": n, "description": d, "group": "Gallery", "category": "More designs",
+                "design": designer.normalize(designer.starter(k, brand))} for k, n, d in designer.GALLERY]
+    premium = [{"id": k, "name": n, "description": d, "group": "Premium", "category": freeform.CATEGORIES.get(k, "Corporate"),
+                "design": freeform.starter(k, brand)} for k, (n, d) in freeform.PREMIUM.items()]
     # Freeform: place anything anywhere (freeform.py).
-    free = [{"id": k, "name": n, "description": d, "group": "Freeform", "design": freeform.starter(k, brand)}
+    free = [{"id": k, "name": n, "description": d, "group": "Freeform", "category": "Blank canvas", "design": freeform.starter(k, brand)}
             for k, n, d in (("free-card", "Freeform card", "Drag anything anywhere; logo top right"),
                             ("free-blank", "Blank freeform", "Start from an empty canvas"))]
-    classic = [{"id": k, "name": n, "description": "", "group": "Classic", "design": designer.normalize(designer.starter(k, brand))}
+    classic = [{"id": k, "name": n, "description": "", "group": "Classic", "category": "Classic", "design": designer.normalize(designer.starter(k, brand))}
                for k, n in (("corporate", "Corporate"), ("split", "Modern two-column"), ("beside", "Logo beside details"),
                             ("card", "Card with photo"), ("centered", "Centred"), ("minimal", "Minimal"))]
     return premium + gallery + free + classic

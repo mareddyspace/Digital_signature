@@ -66,7 +66,11 @@ SOCIAL_MARKS = {"linkedin": "in", "twitter": "X", "facebook": "f", "instagram": 
 SOCIAL_COLORS = {"linkedin": "#0a66c2", "twitter": "#000000", "facebook": "#1877f2", "instagram": "#c13584",
                  "youtube": "#ff0000", "github": "#24292f", "whatsapp": "#25d366", "tiktok": "#010101",
                  "website": "#5b6b7c"}
-SOCIAL_STYLES = ("buttons", "circles", "text", "icons")
+SOCIAL_STYLES = ("buttons", "circles", "text", "icons", "official")
+# "official": the platforms' own icon files from the Brand kit (icons.py), unaltered, in an optional frame.
+OFFICIAL_VARIANTS = ("colour", "black", "white")
+OFFICIAL_FRAMES = ("none", "circle", "rounded", "square", "ring")
+OFFICIAL_PX = (16, 20, 24, 28)
 ICON_PX = {"small": 20, "medium": 24, "large": 30}
 ICON_SHAPES = ("circle", "rounded", "square")
 LOGO_VARIANTS = ("stacked", "icon", "mono", "light", "dark")
@@ -232,6 +236,54 @@ def _cell(content: str, style: str = "", pad: str = "2px 0") -> str:
     return f'<tr><td style="padding:{pad};{style}">{content}</td></tr>'
 
 
+
+def _official_icons(p: dict, nets: list[str], own_urls: dict, accent: str) -> str:
+    """A row (or column) of the platforms' official icons, each linked to its profile.
+
+    Each icon is a PNG from /icons/o/... : the Brand kit's uploaded official file, unaltered, drawn at 3x and
+    shown at a fixed size, with descriptive alt text. Laid out in a table so Outlook keeps the spacing."""
+    from .config import settings
+    variant = p.get("variant") if p.get("variant") in OFFICIAL_VARIANTS else "colour"
+    frame = p.get("frame") if p.get("frame") in OFFICIAL_FRAMES else "none"
+    tile = color(p.get("tile"), "#eef1f5" if frame != "ring" else accent)[1:].lower()
+    # On a dark tile the platforms ask for their white version (LinkedIn, Facebook, X), so use it.
+    if frame in ("circle", "rounded", "square") and sum(int(tile[i:i + 2], 16) for i in (0, 2, 4)) < 384:
+        variant = "white"
+    px = int(p.get("px")) if str(p.get("px")).isdigit() and int(p.get("px")) in OFFICIAL_PX else 20
+    gap = number(p.get("gap"), 8, 0, 24)
+    vertical = p.get("direction") == "column"
+    align = p.get("align") if p.get("align") in ("left", "center", "right") else "left"
+    label_color = color(p.get("label_color"), "#5b6b7c")
+    labels = bool(p.get("labels"))
+    cells = []
+    for n in nets:
+        label, url = SOCIAL_NETWORKS[n]
+        if n == "linkedin" and p.get("linkedin_from") == "person":
+            url = "{{linkedin_link}}"
+        own = safe_url(fixed(own_urls.get(n)))
+        if not own and not url:
+            continue
+        href = own or url
+        src = f"{settings.base_url}/icons/o/{n}/{variant}/{frame}/{tile}/{px}.png?v={{{{icon_v}}}}"
+        img = (f'<img src="{src}" width="{px}" height="{px}" alt="{{{{company}}}} on {label}" '
+               f'style="display:block;border:0;outline:none;width:{px}px;height:{px}px;">')
+        text = (f'<td style="padding-left:6px;vertical-align:middle;font-size:12px;line-height:{px}px;">'
+                f'<a href="{href}" style="color:{label_color};text-decoration:none;">{label}</a></td>') if labels else ""
+        pad = f"padding:0 0 {gap}px 0;" if vertical else f"padding:0 {gap}px 0 0;"
+        cell = (f'<td style="{pad}vertical-align:middle;"><table cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<td style="vertical-align:middle;"><a href="{href}" style="text-decoration:none;">{img}</a></td>{text}'
+                f'</tr></table></td>')
+        if vertical:
+            cell = f"<tr>{cell}</tr>"
+        field = url.strip("{}")
+        cells.append(cell if own else f"{{{{#{field}}}}}{cell}{{{{/{field}}}}}")
+    if not cells:
+        return ""
+    body = "".join(cells) if vertical else f"<tr>{''.join(cells)}</tr>"
+    row = f'<table cellpadding="0" cellspacing="0" border="0" align="{align}">{body}</table>'
+    return _cell(row, f"text-align:{align};", "6px 0 2px")
+
+
 def render_block(b: dict, s: dict) -> str:
     p = b["props"]
     t = b["type"]
@@ -390,6 +442,8 @@ def render_block(b: dict, s: dict) -> str:
         style = p.get("style") if p.get("style") in SOCIAL_STYLES else "buttons"
         size = fs + SOCIAL_SIZES.get(p.get("size"), SOCIAL_SIZES["small"])
         scheme = p.get("colors") if p.get("colors") in ("accent", "network", "grey", "custom") else "accent"
+        if style == "official":
+            return _official_icons(p, nets, own_urls, accent)
         links = []
         for n in nets:
             label, url = SOCIAL_NETWORKS[n]
@@ -728,7 +782,7 @@ def starter(kind: str, brand: dict | None = None) -> dict:
               (1, "address", {"icon": True})]),
             ({"background": accent, "padding": 8, "columns": [{"valign": "middle"}, {"width": 46, "align": "right", "valign": "middle"}]},
              [(0, "text", {"text": "{{website_label}}", "color": "#ffffff", "bold": True, "size": 13}),
-              (1, "social", {"style": "icons", "colors": "custom", "color": "#ffffff", "size": "medium", "icon_shape": "circle",
+              (1, "social", {"style": "official", "variant": "white", "px": 24, "icon_shape": "circle",
                              "linkedin_from": "person",
                              "networks": ["linkedin", "youtube", "instagram", "facebook", "twitter"]})]),
             ({}, [(0, t, p) for t, p in tail]))
@@ -745,7 +799,7 @@ def starter(kind: str, brand: dict | None = None) -> dict:
               (2, "logo", {"width": 120})]),
             ({"background": accent, "padding": 8, "columns": [{"valign": "middle"}, {"width": 46, "align": "right", "valign": "middle"}]},
              [(0, "address", {"color": "#ffffff"}),
-              (1, "social", {"style": "icons", "colors": "custom", "color": "#ffffff", "size": "medium",
+              (1, "social", {"style": "official", "variant": "white", "px": 24,
                              "linkedin_from": "person", "networks": ["linkedin", "youtube", "instagram", "facebook", "twitter"]})]),
             ({}, [(0, t, p) for t, p in tail]))
     if kind == "basic":
@@ -759,7 +813,7 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             ({"divider": True, "columns": [{"width": 24, "valign": "middle", "align": "center"}, {}]},
              [(0, "photo", {"size": 84}), (1, "name", {"size": 18}), (1, "title", {"show_company": True}),
               (1, "delegation", {}), (1, "contact", {"fields": ["phone", "mobile", "email", "website"]}),
-              (1, "social", {"style": "icons", "colors": "accent", "networks": ["linkedin", "twitter"]})]),
+              (1, "social", {"style": "official", "frame": "circle", "tile": "#eef1f5", "networks": ["linkedin", "twitter"]})]),
             ({}, [(0, t, p) for t, p in tail]))
     if kind == "header-band":
         return rows(
@@ -767,14 +821,14 @@ def starter(kind: str, brand: dict | None = None) -> dict:
              [(0, "name", {"size": 18, "color": "#ffffff"}), (0, "title", {"color": "#ffffff"})]),
             ({"columns": [{"valign": "middle"}, {"width": 30, "align": "right", "valign": "middle"}]},
              [(0, "delegation", {}), (0, "contact", {"fields": ["phone", "email", "website"]}), (1, "logo", {})]),
-            ({}, [(0, "social", {"style": "icons", "colors": "network"})] + [(0, t, p) for t, p in tail]))
+            ({}, [(0, "social", {"style": "official"})] + [(0, t, p) for t, p in tail]))
     if kind == "sales":
         return rows(
             ({"columns": [{"width": 22, "valign": "top"}, {}]},
              [(0, "photo", {"size": 80}), (1, "name", {}), (1, "title", {"show_company": True}), (1, "delegation", {}),
               (1, "contact", {"fields": ["phone", "mobile", "email"], "inline": True}),
               (1, "button", {"link_to": "booking", "label": "Book a meeting"})]),
-            ({}, [(0, "social", {"style": "icons", "colors": "network"})] + [(0, t, p) for t, p in tail]))
+            ({}, [(0, "social", {"style": "official"})] + [(0, t, p) for t, p in tail]))
     if kind == "reply-compact":
         return rows(
             ({}, [(0, "name", {"size": 13}), (0, "title", {"show_department": False}), (0, "delegation", {}),
@@ -785,13 +839,13 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             ({}, [(0, "name", {"size": 18}), (0, "title", {"show_company": True}), (0, "delegation", {}),
                   (0, "divider", {"color": accent, "thickness": 3}),
                   (0, "contact", {"fields": ["phone", "email", "website"], "inline": True}), (0, "address", {}),
-                  (0, "social", {"style": "icons", "colors": "accent"})] + [(0, t, p) for t, p in tail]))
+                  (0, "social", {"style": "official", "frame": "circle", "tile": "#eef1f5"})] + [(0, t, p) for t, p in tail]))
     if kind == "two-tone":
         return rows(
             ({"background": tint(accent, 0.88), "padding": 12, "columns": [{"width": 20, "valign": "middle"}, {"valign": "middle"}]},
              [(0, "photo", {"size": 76}), (1, "name", {"size": 17}), (1, "title", {"show_company": True}), (1, "delegation", {})]),
             ({"background": tint(accent, 0.96), "padding": 8, "columns": [{"valign": "middle"}, {"width": 34, "align": "right", "valign": "middle"}]},
-             [(0, "contact", {"fields": ["phone", "email"], "inline": True}), (1, "social", {"style": "icons", "colors": "accent"})]),
+             [(0, "contact", {"fields": ["phone", "email"], "inline": True}), (1, "social", {"style": "official", "frame": "circle", "tile": "#eef1f5"})]),
             ({}, [(0, t, p) for t, p in tail]))
     if kind == "logo-top":
         return rows(
@@ -799,13 +853,13 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             ({"divider": True, "columns": [{}, {}]},
              [(0, "name", {}), (0, "title", {}), (0, "delegation", {}),
               (1, "contact", {"fields": ["phone", "mobile", "email", "website"]})]),
-            ({}, [(0, "social", {"style": "icons", "colors": "network"})] + [(0, t, p) for t, p in tail]))
+            ({}, [(0, "social", {"style": "official"})] + [(0, t, p) for t, p in tail]))
     if kind == "three-column":
         return rows(
             ({"divider": True, "columns": [{"width": 24, "valign": "middle"}, {"width": 38, "valign": "middle"}, {"valign": "middle"}]},
              [(0, "logo", {}), (1, "name", {}), (1, "title", {}), (1, "delegation", {}),
               (2, "contact", {"fields": ["phone", "email", "website"]})]),
-            ({}, [(0, "social", {"style": "icons", "colors": "accent"})] + [(0, t, p) for t, p in tail]))
+            ({}, [(0, "social", {"style": "official", "frame": "circle", "tile": "#eef1f5"})] + [(0, t, p) for t, p in tail]))
     if kind == "formal":
         return rows(
             ({}, [(0, "name", {"size": 16}), (0, "title", {"show_company": True}), (0, "delegation", {}),
@@ -817,7 +871,7 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             ({"columns": [{"width": 24, "valign": "middle"}, {"valign": "middle"}]},
              [(0, "logo", {}), (1, "name", {"size": 20}), (1, "title", {}), (1, "delegation", {})]),
             ({}, [(0, "contact", {"fields": ["phone", "email", "website"], "inline": True}),
-                  (0, "social", {"style": "icons", "colors": "network", "size": "large",
+                  (0, "social", {"style": "official", "px": 28,
                                  "networks": ["linkedin", "twitter", "youtube", "instagram"]})] + [(0, t, p) for t, p in tail]),
             font="'Segoe UI', Arial, sans-serif")
     if kind == "photo-forward":
@@ -825,7 +879,7 @@ def starter(kind: str, brand: dict | None = None) -> dict:
             ({"columns": [{"width": 30, "valign": "middle"}, {"valign": "middle"}]},
              [(0, "photo", {"size": 120, "shape": "square"}), (1, "name", {"size": 20}), (1, "title", {"show_company": True}),
               (1, "delegation", {}), (1, "contact", {"fields": ["phone", "email"]}),
-              (1, "social", {"style": "icons", "colors": "network"})]),
+              (1, "social", {"style": "official"})]),
             ({}, [(0, t, p) for t, p in tail]))
     if kind == "consultant":
         return rows(

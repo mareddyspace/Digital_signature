@@ -74,3 +74,63 @@ def glyph(kind: str, color: str, size: int) -> bytes:
     out = io.BytesIO()
     img.resize((size * SHARP, size * SHARP), Image.LANCZOS).save(out, format="PNG", optimize=True)
     return out.getvalue()
+
+
+# ---------------------------------------------------------------- official icons (uploaded in the Brand kit)
+
+FRAMES = ("none", "circle", "rounded", "square", "ring")
+VARIANTS = ("colour", "black", "white")
+
+
+def _trimmed(data: bytes):
+    """The uploaded official icon with empty margins removed. Its pixels are not changed or recoloured."""
+    from PIL import Image, ImageChops
+    img = Image.open(io.BytesIO(data)).convert("RGBA")
+    alpha = img.getchannel("A")
+    if alpha.getextrema()[0] < 255:  # transparent margins
+        box = alpha.point(lambda a: 255 if a > 8 else 0).getbbox()
+    else:  # a flat background (JPEG): trim to where it differs from the corner colour
+        bg = Image.new("RGBA", img.size, img.getpixel((0, 0)))
+        box = ImageChops.difference(img, bg).convert("L").point(lambda a: 255 if a > 12 else 0).getbbox()
+    return img.crop(box) if box else img
+
+
+@lru_cache(maxsize=256)
+def official(data: bytes, frame: str, tile: str, size: int) -> bytes:
+    """An official icon placed, unaltered, in a frame: none (the icon alone), a circle, rounded or square tile
+    in `tile` colour, or a thin ring in `tile` colour. Drawn at SHARP x `size` so it stays crisp; the HTML shows
+    it at `size` px. Tiles are part of the picture, so they stay round in Outlook for Windows."""
+    from PIL import Image, ImageDraw
+    big = size * SHARP * 4
+    canvas = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    fill = f"#{tile}"
+    if frame == "circle":
+        d.ellipse((0, 0, big - 1, big - 1), fill=fill)
+    elif frame == "rounded":
+        d.rounded_rectangle((0, 0, big - 1, big - 1), radius=int(big * 0.24), fill=fill)
+    elif frame == "square":
+        d.rectangle((0, 0, big - 1, big - 1), fill=fill)
+    elif frame == "ring":
+        d.ellipse((0, 0, big - 1, big - 1), outline=fill, width=max(2, big // 16))
+    # Room for the icon: all of it alone; otherwise clear space around it inside the tile or ring.
+    room = big if frame == "none" else int(big * (0.54 if frame == "ring" else 0.58))
+    icon = _trimmed(data)
+    scale = min(room / icon.width, room / icon.height)
+    icon = icon.resize((max(1, round(icon.width * scale)), max(1, round(icon.height * scale))), Image.LANCZOS)
+    canvas.alpha_composite(icon, ((big - icon.width) // 2, (big - icon.height) // 2))
+    out = io.BytesIO()
+    canvas.resize((size * SHARP, size * SHARP), Image.LANCZOS).save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def fallback(network: str, variant: str, frame: str, tile: str, size: int) -> bytes:
+    """No official file uploaded for this network and version: SignGuard's own letter mark, in matching colours."""
+    from . import designer
+    net = designer.SOCIAL_COLORS.get(network, "#5b6b7c")[1:]
+    if frame in ("circle", "rounded", "square"):
+        dark_tile = sum(int(tile[i:i + 2], 16) for i in (0, 2, 4)) < 384
+        ink = "ffffff" if dark_tile else {"black": "111111", "white": "111111"}.get(variant, net)
+        return png(network, tile, size, frame, ink)
+    color = {"black": "111111", "white": "ffffff"}.get(variant, net)
+    return png(network, color, size, "circle", "111111" if variant == "white" else "ffffff")

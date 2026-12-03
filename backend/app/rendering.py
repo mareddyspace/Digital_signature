@@ -35,6 +35,8 @@ FIELDS = (
     "logo_stacked", "logo_icon", "logo_mono", "logo_light", "logo_dark",
     # The person's initials (monogram designs).
     "initials",
+    # Changes whenever Brand kit icons change, so email apps fetch the new official icons (?v=...).
+    "icon_v",
 )
 TEL_LINK = re.compile(r'href="tel:([^"]*)"', re.I)
 

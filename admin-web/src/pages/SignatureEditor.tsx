@@ -1085,7 +1085,27 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
     case "social": {
       const nets = (p.networks as string[] | undefined) ?? ["linkedin", "twitter"];
       const urls = (p.urls ?? {}) as Record<string, string>;
-      const style = p.style === "circles" || p.style === "text" || p.style === "icons" ? p.style : "buttons";
+      const style = p.style === "circles" || p.style === "text" || p.style === "icons" || p.style === "official" ? p.style : "buttons";
+      if (style === "official") {
+        // The same image SignGuard puts in the email: the Brand kit's official file in its frame.
+        const o = officialLook(p, accent);
+        const items = nets.map((n) => {
+          const meta = NETWORKS.find((x) => x[0] === n);
+          if (!meta) return null;
+          const own = /^https?:\/\/\S+$/i.test(typedText(urls[n]));
+          const personal = n === "linkedin" && p.linkedin_from === "person" && !!who.personal_linkedin;
+          const has = own || personal || (!!meta[2] && !!brand?.[meta[2]]);
+          const why = has ? meta[1] : meta[2] ? "No link in the Brand kit or here: hidden in email" : "Type a link in Properties: hidden in email until then";
+          return (
+            <span key={n} className={has ? "" : "cv-missing"} title={why} style={{ display: o.vertical ? "flex" : "inline-flex", alignItems: "center", gap: 6, margin: o.vertical ? `0 0 ${o.gap}px` : `0 ${o.gap}px 0 0` }}>
+              <img alt={`${brand?.company_name || "Company"} on ${meta[1]}`} width={o.px} height={o.px} style={{ display: "block" }}
+                src={`/icons/o/${n}/${o.variant}/${o.frame}/${o.tile}/${o.px}.png?v=${o.version}`} />
+              {o.labels && <span style={{ fontSize: 12, color: hex(p.label_color, "#5b6b7c") }}>{meta[1]}</span>}
+            </span>
+          );
+        });
+        return row(<div style={{ display: o.vertical ? "block" : "flex", justifyContent: o.align === "center" ? "center" : o.align === "right" ? "flex-end" : "flex-start", textAlign: o.align }}>{items}</div>, { padding: "6px 0 2px" });
+      }
       const iconPx = ({ small: 20, medium: 24, large: 30 } as Record<string, number>)[String(p.size)] ?? 20;
       const size = fs + (SOCIAL_SIZE[String(p.size)] ?? SOCIAL_SIZE.small);
       return row(nets.map((n) => {
@@ -1131,6 +1151,31 @@ export function BlockView({ block, s, brand, person }: { block: DesignBlock; s: 
       return null;
   }
 }
+
+/** Official icon settings for a social block, with the same defaults SignGuard's compiler uses (designer.py). */
+function officialLook(p: Record<string, unknown>, accent = "#2878d0") {
+  const frame = ["none", "circle", "rounded", "square", "ring"].includes(String(p.frame)) ? String(p.frame) : "none";
+  const tileHex = /^#[0-9a-f]{6}$/i.test(String(p.tile)) ? String(p.tile) : frame === "ring" ? accent : "#eef1f5";
+  const tile = tileHex.slice(1).toLowerCase();
+  const dark = frame !== "none" && frame !== "ring" && [0, 2, 4].reduce((a, i) => a + parseInt(tile.slice(i, i + 2), 16), 0) < 384;
+  const variant = dark ? "white" : ["colour", "black", "white"].includes(String(p.variant)) ? String(p.variant) : "colour";
+  const px = [16, 20, 24, 28].includes(Number(p.px)) ? Number(p.px) : 20;
+  const gap = Number.isFinite(Number(p.gap)) && p.gap !== undefined ? Math.max(0, Math.min(24, Number(p.gap))) : 8;
+  const align: "left" | "center" | "right" = p.align === "center" || p.align === "right" ? p.align : "left";
+  return { frame, tile, dark, variant, px, gap, align, vertical: p.direction === "column", labels: !!p.labels, version: ICON_VERSION };
+}
+/** Changes when the page loads, so a newly uploaded official icon shows at once. */
+const ICON_VERSION = Date.now().toString(36);
+/** Ready-made looks for official icons. */
+const ICON_PRESETS: [string, Record<string, unknown>][] = [
+  ["Official colour", { variant: "colour", frame: "none", tile: undefined }],
+  ["Black", { variant: "black", frame: "none", tile: undefined }],
+  ["White (dark bands)", { variant: "white", frame: "none", tile: undefined }],
+  ["Soft circles", { variant: "colour", frame: "circle", tile: "#eef1f5" }],
+  ["Soft rounded", { variant: "colour", frame: "rounded", tile: "#eef1f5" }],
+  ["Dark tiles", { variant: "white", frame: "rounded", tile: "#1f2933" }],
+  ["Accent ring", { variant: "colour", frame: "ring", tile: undefined }],
+];
 
 // ---------------------------------------------------------------- properties
 
@@ -1398,10 +1443,42 @@ export function BlockProps({ block, brand, person, canUpload, onPersonPhoto, onC
           <div className="seg">{options.map(([v, l]) => <button key={v} className={cur === v ? "on" : ""} disabled={disabled} onClick={() => onChange({ [k]: v })}>{l}</button>)}</div>
         );
         return <>
-          <Field label="Style">{seg("style", style, [["icons", "Icons"], ["buttons", "Buttons"], ["circles", "Round"], ["text", "Text"]])}</Field>
+          <Field label="Style">{seg("style", style, [["official", "Official"], ["icons", "Icons"], ["buttons", "Buttons"], ["circles", "Round"], ["text", "Text"]])}</Field>
+          {style === "official" ? (() => {
+            const accent = brand?.accent_color || "#2878d0";
+            const o = officialLook(p, accent);
+            return <>
+              <div className="pp-field"><span>Try a look</span></div>
+              <div className="icon-presets">
+                {ICON_PRESETS.map(([name, props]) => {
+                  const look = officialLook({ ...p, ...props }, accent);
+                  const on = look.variant === o.variant && look.frame === o.frame && look.tile === o.tile;
+                  return (
+                    <button key={name} type="button" className={on ? "on" : ""} disabled={disabled} onClick={() => onChange(props)} title={name}>
+                      <span className="icon-preset-row" style={{ background: props.variant === "white" && props.frame === "none" ? "#1f2933" : undefined }}>
+                        {["linkedin", "youtube", "instagram"].map((n) => <img key={n} alt="" width={18} height={18} src={`/icons/o/${n}/${look.variant}/${look.frame}/${look.tile}/20.png?v=${o.version}`} />)}
+                      </span>
+                      <small>{name}</small>
+                    </button>
+                  );
+                })}
+              </div>
+              <Field label="Version">{seg("variant", o.variant, [["colour", "Colour"], ["black", "Black"], ["white", "White"]])}</Field>
+              <Field label="Frame">{seg("frame", o.frame, [["none", "None"], ["circle", "Circle"], ["rounded", "Rounded"], ["square", "Square"], ["ring", "Ring"]])}</Field>
+              {o.frame !== "none" && c("tile", o.frame === "ring" ? "Ring colour" : "Tile colour", o.frame === "ring" ? accent : "#eef1f5")}
+              {o.dark && info(<>Dark tile: the white official version is used, as LinkedIn, Facebook and X require on dark backgrounds.</>)}
+              <Field label="Size">{seg("px", String(o.px), [["16", "16"], ["20", "20"], ["24", "24"], ["28", "28"]])}</Field>
+              {n("gap", "Space between (px)", 0, 24, 8)}
+              <Field label="Layout">{seg("direction", o.vertical ? "column" : "row", [["row", "In a row"], ["column", "Stacked"]])}</Field>
+              <Field label="Align">{seg("align", o.align, [["left", "Left"], ["center", "Centre"], ["right", "Right"]])}</Field>
+              <label className="check"><input type="checkbox" checked={o.labels} disabled={disabled} onChange={(e) => onChange({ labels: e.target.checked || undefined })} /> Show the platform's name beside each icon</label>
+              {info(<>The platforms' own icon files from the <Link to="/settings/brand">Brand kit</Link>, unaltered, drawn sharp for high-resolution screens. Platforms without an uploaded file show SignGuard's letter mark until you add one. Order: untick and tick networks below to move them to the end.</>)}
+            </>;
+          })() : <>
           <Field label="Colour">{seg("colors", colors, [["accent", "Brand"], ["network", "Each network's"], ["grey", "Grey"], ["custom", "Custom"]])}</Field>
           {colors === "custom" && c("color", "Custom colour", "#2878d0")}
           <Field label="Size">{seg("size", (p.size as string) ?? "small", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]])}</Field>
+          </>}
           {style === "icons" && <Field label="Icon shape">{seg("icon_shape", (p.icon_shape as string) ?? "circle", [["circle", "Round"], ["rounded", "Rounded"], ["square", "Square"]])}</Field>}
           {style === "icons" && info(<>Uploaded icons from the <Link to="/settings/brand">Brand kit</Link> are used where you have them; otherwise SignGuard's own.</>)}
           {chosen.includes("linkedin") && <Field label="LinkedIn opens">{seg("linkedin_from", p.linkedin_from === "person" ? "person" : "company", [["company", "Company page"], ["person", "Each person's profile"]])}</Field>}

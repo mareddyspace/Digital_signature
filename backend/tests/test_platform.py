@@ -657,7 +657,7 @@ def test_official_design_uses_contact_icons_and_a_brand_band(client):
     html = client.post("/api/designer/compile", headers=ADMIN, json={"design": starters["official"]["design"]}).json()["html"]
     assert not check_template(html)
     assert "/icons/glyph/phone/" in html and "/icons/glyph/email/" in html and "/icons/glyph/address/" in html
-    assert "ink=" in html  # white social icons on the band keep a visible mark
+    assert "/icons/o/linkedin/white/none/" in html  # the official white version on the brand band
     out = render(html, {"name": "A", "email": "a@x.example", "website": "https://x.example", "website_label": "x.example",
                         "linkedin_url": "https://linkedin.com/company/x", "address": "Somewhere"})
     assert ">x.example<" in out and "linkedin.com/company/x" in out
@@ -675,7 +675,7 @@ def test_band_icons_keep_a_visible_mark_and_white_text_on_a_band_is_fine(client)
     design = starters["official"]["design"]
     accent = design["settings"]["accent"].lstrip("#").lower()
     html = designer.compile_design(designer.normalize(design))
-    assert f"ink={accent}" in html and "ink=ffffff" not in html  # found live: white marks on white icons
+    assert "/icons/o/linkedin/white/" in html and "ink=ffffff" not in html  # official white icons on the band
     assert f"/icons/glyph/phone/{accent}/" in html
     report = compliance.check(html)
     assert not any("Low-contrast" in i["message"] for i in report["issues"]), report["issues"]
@@ -751,3 +751,55 @@ def test_logo_versions_fall_back_to_the_main_logo_and_never_stretch(client):
         assert ok.status_code == 200 and ok.json()["logo_variants"] == {"dark": "https://cdn.example/dark.png"}
     finally:
         client.put("/api/brand", headers=ADMIN, json={**body, "logo_variants": {}})
+
+
+def test_official_icons_use_the_uploaded_file_unaltered_in_a_frame(client):
+    """Official icons: uploaded per network (colour/black/white), shown in a frame at 3x, linked, with alt text."""
+    import base64, io, re
+    from PIL import Image, ImageDraw
+    src = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+    ImageDraw.Draw(src).rectangle((20, 20, 100, 100), fill=(10, 102, 194, 255))
+    buf = io.BytesIO(); src.save(buf, "PNG")
+    up = client.post("/api/assets", headers=ADMIN, json={"filename": "official.png", "data_base64": base64.b64encode(buf.getvalue()).decode()})
+    assert up.status_code == 200, up.text
+    brand = client.get("/api/brand", headers=ADMIN).json()
+    body = {k: v for k, v in brand.items() if k not in ("updated_by", "updated_at", "fonts")}
+    body["icon_images"] = {"linkedin": up.json()["url"]}
+    assert client.put("/api/brand", headers=ADMIN, json=body).status_code == 200
+    bad = {**body, "icon_images": {"linkedin_purple": up.json()["url"]}}
+    assert client.put("/api/brand", headers=ADMIN, json=bad).status_code == 422
+    try:
+        # The uploaded file, in a circle tile, drawn at 3x.
+        r = client.get("/icons/o/linkedin/colour/circle/eef1f5/24.png")
+        img = Image.open(io.BytesIO(r.content)).convert("RGBA")
+        assert r.status_code == 200 and img.size == (72, 72)
+        assert img.getpixel((36, 36))[:3] == (10, 102, 194)  # the icon's own colour, unchanged
+        assert img.getpixel((10, 36))[:3] == (0xee, 0xf1, 0xf5)  # the tile
+        # No black version uploaded: SignGuard's letter mark instead (still a valid image).
+        assert client.get("/icons/o/linkedin/black/none/eef1f5/24.png").status_code == 200
+        assert client.get("/icons/o/linkedin/purple/none/eef1f5/24.png").status_code == 404
+        design = {"mode": "blocks", "blocks": [{"type": "social", "props": {
+            "style": "official", "networks": ["linkedin", "youtube"], "frame": "square", "tile": "#1f2933", "px": 24}}]}
+        html = client.post("/api/designer/compile", headers=ADMIN, json={"design": design}).json()["html"]
+        assert "/icons/o/linkedin/white/square/1f2933/24.png" in html  # dark tile: the white version
+        assert 'width="24" height="24"' in html and 'alt="{{company}} on LinkedIn"' in html
+        from app import rendering
+        rendered = rendering.render(html, {"linkedin_url": "https://www.linkedin.com/company/example/", "youtube_url": "",
+                                           "company": "Contoso", "icon_v": "abc12345"})
+        assert re.search(r'href="https://www\.linkedin\.com/company/example/"[^>]*><img src="[^"]+/icons/o/linkedin/white/square/1f2933/24\.png\?v=abc12345"', rendered)
+        assert 'alt="Contoso on LinkedIn"' in rendered and "youtube" not in rendered  # no YouTube link: no icon
+    finally:
+        client.put("/api/brand", headers=ADMIN, json={**body, "icon_images": brand.get("icon_images", {})})
+
+
+def test_gallery_designs_have_categories_and_premium_designs_use_official_icons(client):
+    starters = client.get("/api/designer/starters", headers=ADMIN).json()
+    assert all(s.get("category") for s in starters)
+    premium = [s for s in starters if s["group"] == "Premium"]
+    assert len(premium) == 24 and {"Executive", "Corporate", "Minimal", "Creative", "Technology"} <= {s["category"] for s in premium}
+    for s in premium:
+        socials = [n for n in s["design"]["nodes"] if n["type"] == "social"]
+        assert all(n["props"]["style"] == "official" for n in socials), s["id"]
+        if socials:
+            html = client.post("/api/designer/compile", headers=ADMIN, json={"design": s["design"]}).json()["html"]
+            assert "/icons/o/" in html and 'alt="{{company}} on ' in html, s["id"]

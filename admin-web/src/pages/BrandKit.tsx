@@ -14,8 +14,11 @@ const SOCIAL: [keyof Brand, string][] = [
 const ICONS: [string, string, string][] = [
   ["linkedin", "LinkedIn", "https://brand.linkedin.com/"], ["youtube", "YouTube", "https://www.youtube.com/howyoutubeworks/resources/brand-resources/"],
   ["instagram", "Instagram", "https://about.meta.com/brand/resources/instagram/"], ["facebook", "Facebook", "https://about.meta.com/brand/resources/facebook/"],
-  ["twitter", "X", "https://about.x.com/en/who-we-are/brand-toolkit"], ["website", "Website", ""],
+  ["twitter", "X", "https://about.x.com/en/who-we-are/brand-toolkit"], ["whatsapp", "WhatsApp", "https://about.meta.com/brand/resources/whatsapp/"],
+  ["website", "Website", ""],
 ];
+/** Each platform's official files: the colour icon and its one-colour versions (used on light and dark backgrounds). */
+const ICON_VERSIONS: [string, string][] = [["", "Colour"], ["_black", "Black"], ["_white", "White"]];
 
 export default function BrandKit({ me }: { me: Employee }) {
   const brand = useLoad(() => api<Brand>("/brand"));
@@ -117,20 +120,27 @@ export default function BrandKit({ me }: { me: Employee }) {
           <div className="card">
             <h2>Social links</h2>
             <div className="form-grid">{SOCIAL.map(([k, label]) => <div key={k}>{text(k, label, "https://")}</div>)}</div>
-            <h3 style={{ marginTop: 18 }}>Icons</h3>
-            <p className="sub">Signatures show SignGuard's own round icons. For the networks' official icons, download them from each network's brand page and upload them here (a square PNG, 64 px or more): they're then used in every signature with the "Icons" style.</p>
+            <h3 style={{ marginTop: 18 }}>Official icons</h3>
+            <p className="sub">Download each platform's official icon files from its brand page (the link beside it) and upload them here as PNG, 96 px or larger: the colour icon, and the black and white versions if the pack has them. Signatures with the "Official" icon style then use them, unaltered. Platforms ask that their logos aren't recoloured or redrawn, so SignGuard only frames them. Until a file is uploaded, SignGuard's own letter mark is shown.</p>
             <div className="icon-uploads">
-              {ICONS.map(([n, label, page]) => {
-                const url = form.icon_images?.[n];
-                return (
-                  <div key={n} className="icon-upload">
-                    {url ? <img src={url} alt={`${label} icon`} width={28} height={28} /> : <img src={`/icons/${n}/5b6b7c/28.png`} alt="" width={28} height={28} style={{ opacity: 0.5 }} />}
-                    <span><b>{label}</b><br /><small className="sub">{url ? "Your uploaded icon" : "SignGuard's icon"}{page && <> · <a href={page} target="_blank" rel="noreferrer">brand page</a></>}</small></span>
-                    {isAdmin && <ImageUpload label={url ? "Replace" : "Upload"} onUploaded={(u) => setForm({ ...form, icon_images: { ...(form.icon_images ?? {}), [n]: u } })} />}
-                    {isAdmin && url && <button type="button" className="link-button" onClick={() => { const next = { ...(form.icon_images ?? {}) }; delete next[n]; setForm({ ...form, icon_images: next }); }}>Remove</button>}
-                  </div>
-                );
-              })}
+              {ICONS.map(([n, label, page]) => (
+                <div key={n} className="icon-upload official">
+                  <span className="icon-net"><b>{label}</b>{page && <><br /><small><a href={page} target="_blank" rel="noreferrer">Brand page</a></small></>}</span>
+                  {ICON_VERSIONS.map(([suffix, version]) => {
+                    const key = `${n}${suffix}`;
+                    const url = form.icon_images?.[key];
+                    return (
+                      <div key={key} className={`icon-slot${suffix === "_white" ? " dark" : ""}`}>
+                        {url ? <img src={url} alt={`${label} ${version.toLowerCase()} icon`} width={28} height={28} style={{ objectFit: "contain" }} />
+                          : <span className="icon-empty" aria-hidden="true">–</span>}
+                        <small>{version}</small>
+                        {isAdmin && <ImageUpload label={url ? "Replace" : "Upload"} onUploaded={(u) => setForm({ ...form, icon_images: { ...(form.icon_images ?? {}), [key]: u } })} />}
+                        {isAdmin && url && <button type="button" className="link-button" onClick={() => { const next = { ...(form.icon_images ?? {}) }; delete next[key]; setForm({ ...form, icon_images: next }); }}>Remove</button>}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
             <p className="sub">Social blocks hide networks without a link.</p>
           </div>

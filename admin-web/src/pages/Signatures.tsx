@@ -205,8 +205,10 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
 }) {
   const [mode, setMode] = useState<Start>(start);
   const [name, setName] = useState("");
-  const [starters, setStarters] = useState<{ id: string; name: string; description?: string; group?: string; design: Design; html?: string; preview?: string }[]>([]);
+  const [starters, setStarters] = useState<{ id: string; name: string; description?: string; group?: string; category?: string; design: Design; html?: string; preview?: string }[]>([]);
   const [picked, setPicked] = useState<string>("modern-corporate");
+  const [category, setCategory] = useState("All");
+  const [large, setLarge] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [variants, setVariants] = useState<(AiVariant & { preview?: string })[]>([]);
   const [pickedAi, setPickedAi] = useState(0);
@@ -222,7 +224,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
 
   useEffect(() => {
     (async () => {
-      const list = await api<{ id: string; name: string; description?: string; group?: string; design: Design }[]>("/designer/starters");
+      const list = await api<{ id: string; name: string; description?: string; group?: string; category?: string; design: Design }[]>("/designer/starters");
       const full = await Promise.all(list.map(async (s) => {
         const c = await api<{ html: string }>("/designer/compile", { body: { design: s.design } });
         return { ...s, html: c.html, preview: await render(c.html) };
@@ -246,14 +248,18 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     }
   };
 
-  const create = async () => {
+  const create = async (starterId?: string) => {
     setBusy(true);
     setError(null);
     try {
       let body: { name: string; html: string; design?: Design; description?: string };
       if (mode === "layout") {
-        const s = starters.find((x) => x.id === picked)!;
-        body = { name, html: s.html!, design: s.design };
+        const s = starters.find((x) => x.id === (starterId ?? picked))!;
+        // Your own copy: the gallery design itself never changes.
+        const taken = new Set(templates.map((t) => t.name));
+        let own = name.trim() || s.name;
+        for (let i = 2; taken.has(own); i++) own = `${name.trim() || s.name} ${i}`;
+        body = { name: own, html: s.html!, design: s.design, description: `From the ${s.name} design` };
       } else if (mode === "ai") {
         const v = variants[pickedAi];
         body = { name, html: v.html, design: v.design, description: `Created from: ${prompt.slice(0, 200)}` };
@@ -269,7 +275,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     }
   };
 
-  const ready = name.trim() && (mode === "layout" ? starters.length > 0 : mode === "ai" ? variants.length > 0 : !!copyFrom);
+  const ready = (mode === "layout" || name.trim()) && (mode === "layout" ? starters.length > 0 : mode === "ai" ? variants.length > 0 : !!copyFrom);
 
   return (
     <>
@@ -286,16 +292,29 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
           <ErrorNote error={error} />
           {mode === "layout" && (
             <>
-              {[...new Set(starters.map((s) => s.group ?? "Layouts"))].map((g) => (
+              <p className="sub" style={{ margin: "12px 0 6px" }}>Pick a design, then edit your own copy: the gallery designs themselves never change.</p>
+              <div className="chips" role="group" aria-label="Category">
+                {["All", ...new Set(starters.map((s) => s.category ?? "Other"))].map((c) => (
+                  <button key={c} type="button" className={category === c ? "on" : ""} aria-pressed={category === c} onClick={() => setCategory(c)}>{c}</button>
+                ))}
+              </div>
+              {[...new Set(starters.map((s) => s.group ?? "Layouts"))].filter((g) => starters.some((s) => (s.group ?? "Layouts") === g && (category === "All" || s.category === category))).map((g) => (
                 <div key={g}>
                   <h3 className="pick-group">{g === "Premium" ? "Premium designs" : g === "Gallery" ? "More designs" : g === "Classic" ? "Classic layouts" : g}</h3>
                   <div className="pick-grid">
-                    {starters.filter((s) => (s.group ?? "Layouts") === g).map((s) => (
-                      <button key={s.id} className={`pick ${picked === s.id ? "on" : ""}`} onClick={() => setPicked(s.id)} aria-pressed={picked === s.id}>
-                        <SignatureThumb html={s.preview ?? ""} height={120} />
-                        <span>{s.name}</span>
-                        {s.description && <small className="pick-desc">{s.description}</small>}
-                      </button>
+                    {starters.filter((s) => (s.group ?? "Layouts") === g && (category === "All" || s.category === category)).map((s) => (
+                      <div key={s.id} className={`pick-card ${picked === s.id ? "on" : ""}`}>
+                        <button className={`pick ${picked === s.id ? "on" : ""}`} onClick={() => setPicked(s.id)} aria-pressed={picked === s.id}>
+                          <SignatureThumb html={s.preview ?? ""} height={120} />
+                          <span>{s.name}</span>
+                          {s.category && <small className="pick-cat">{s.category}</small>}
+                          {s.description && <small className="pick-desc">{s.description}</small>}
+                        </button>
+                        <div className="pick-actions">
+                          <button type="button" className="link-button" onClick={() => setLarge(s.id)}>Preview</button>
+                          <button type="button" className="link-button" disabled={busy} onClick={() => create(s.id)}>Edit a copy</button>
+                        </div>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -328,9 +347,22 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
             </label>
           )}
         </div>
+        {large && (() => {
+          const s = starters.find((x) => x.id === large);
+          return s ? (
+            <div className="pick-large" role="dialog" aria-label={`${s.name} preview`}>
+              <div className="drawer-head"><h3 style={{ margin: 0 }}>{s.name} <small className="sub">· {s.category}</small></h3><button className="icon" aria-label="Close preview" onClick={() => setLarge(null)}>✕</button></div>
+              <SignaturePreview html={s.preview ?? ""} height={320} />
+              <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+                <button className="secondary" onClick={() => { setPicked(s.id); setLarge(null); }}>Select</button>
+                <button disabled={busy} onClick={() => create(s.id)}>Edit a copy</button>
+              </div>
+            </div>
+          ) : null;
+        })()}
         <div className="drawer-foot">
           <button className="secondary" onClick={onClose}>Cancel</button>
-          <button onClick={create} disabled={busy || !ready}>Create and open</button>
+          <button onClick={() => create()} disabled={busy || !ready}>{mode === "layout" ? "Edit a copy" : "Create and open"}</button>
         </div>
       </div>
     </>

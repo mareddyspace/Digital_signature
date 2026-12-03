@@ -217,3 +217,9 @@ body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-selec
 .cv-wrap.measuring .cv-tag, .cv-wrap.measuring .cv-when { display: none !important; }
 /* A logo file too small for its shown size: soft on high-resolution screens */
 .cv-soft { outline: 2px dashed #f79009; outline-offset: 2px; }
+
+/* Official icon looks */
+.icon-presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 8px; }
+.icon-presets button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 8px; background: #fff; border: 1px solid var(--line, #e1e6ec); color: inherit; }
+.icon-presets button.on { border-color: var(--accent, #2878d0); box-shadow: 0 0 0 1px var(--accent, #2878d0); }
+.icon-preset-row { display: inline-flex; gap: 5px; padding: 3px 5px; border-radius: 4px; }
