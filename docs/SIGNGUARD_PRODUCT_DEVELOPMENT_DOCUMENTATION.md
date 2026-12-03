@@ -1172,3 +1172,19 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 - `/icons/o/...` with black or white (used by dark tiles, brand bands and the black-icon designs) uses a black or white file if one was uploaded earlier, otherwise the colour icon. So no design falls back to letter marks once the colour icon is uploaded.
 
 **Test:** the official-icon test now checks that a white request on a dark tile returns the uploaded colour icon. Type check passes.
+
+### 4.49 All 16 designs in Signatures with the new logo and official icons (3 Dec, 12:05, build 0a8aacf)
+
+**State found:** the owner had uploaded a new logo (PNG) and the official colour icons for LinkedIn, YouTube, Instagram, Facebook and Website. Twelve designs were already in Signatures as drafts with official icons (ids 12–23). The four from 2 Dec (7, 8, 9, 10) still used the old "icons" style. The owner had her own Brand Header draft (v2).
+
+**Done**
+- The owner's Brand Header draft was kept as its own signature: id 24, "VKnowTech – Brand Header (your draft, 3 Dec)".
+- Executive Card, Executive Prestige, Logo Panel and Brand Header were reloaded from the current premium designs. Each has 0 layout problems, compliance 95–100 and 4 official icons.
+- The auto-mode safety check stopped approving them without an explicit OK. After the owner's "Yes, approve all four", they were submitted and approved, each now live v2 with an intact seal.
+- Checked by eye in an isolated frame: the new logo, contact glyphs and the official icons in soft rounded tiles (Executive Card) and soft circles (Brand Header).
+
+**Live add-in endpoint**
+- Email to colleagues → Executive Card (4 official icons); choices: Executive Card, Executive Prestige, Logo Panel.
+- Email to outside → Brand Header (4 official icons).
+
+**Not yet tested:** received email in Outlook and Gmail, including clicking each icon.
