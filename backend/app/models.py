@@ -1,7 +1,7 @@
 """Database tables. All timestamps are naive UTC (see utcnow)."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false as sa_false
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false as sa_false, true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -51,6 +51,14 @@ class Employee(Base):
     credentials: Mapped[str] = mapped_column(String(100), default="", server_default="")
     personal_linkedin: Mapped[str] = mapped_column(String(300), default="", server_default="")
     booking_url: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    # Occasions. Birthday and wedding anniversary are "MM-DD" only (no birth year is kept).
+    # HR enters birthday and joining date; the wedding anniversary only by the person, shared if they choose.
+    birthday: Mapped[str] = mapped_column(String(5), default="", server_default="")
+    joined_on: Mapped[date | None] = mapped_column(Date)
+    wedding_anniversary: Mapped[str] = mapped_column(String(5), default="", server_default="")
+    wedding_shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    # False: the person asked not to appear in the occasion calendar at all.
+    celebrate: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
 
 
 class Template(Base):
@@ -378,3 +386,79 @@ class FeedbackResponse(Base):
     # Keyed hash of the responder's network address, only to ignore repeats; not reversible.
     source_hash: Mapped[str] = mapped_column(String(64), default="")
 
+
+
+class OccasionTemplate(Base):
+    """A reusable occasion message: subject and message (with {{placeholders}}), plus the signature,
+    greeting image and button that go with it. Used only once approved, by the people it's shared with."""
+
+    __tablename__ = "occasion_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # One of occasions.OCCASIONS (birthday, work_anniversary, festival, ...).
+    occasion: Mapped[str] = mapped_column(String(40), index=True)
+    tone: Mapped[str] = mapped_column(String(20), default="warm")
+    language: Mapped[str] = mapped_column(String(40), default="English")
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    # Other wordings to choose from: JSON list of {"subject": ..., "message": ...}.
+    variants: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    # A signature (Templates) to use under this message instead of the usual one; must be live.
+    signature_template_id: Mapped[int | None] = mapped_column(ForeignKey("templates.id"))
+    image_url: Mapped[str] = mapped_column(String(500), default="")
+    image_alt: Mapped[str] = mapped_column(String(200), default="")
+    cta_text: Mapped[str] = mapped_column(String(60), default="")
+    cta_url: Mapped[str] = mapped_column(String(500), default="")
+    # Who may use it: comma-separated departments and/or people; both empty = everyone.
+    departments: Mapped[str] = mapped_column(String(1000), default="")
+    people: Mapped[str] = mapped_column(Text, default="")
+    # draft | pending | approved | rejected
+    status: Mapped[str] = mapped_column(String(10), default="draft")
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[str] = mapped_column(String(320))
+    updated_by: Mapped[str] = mapped_column(String(320), default="")
+    submitted_by: Mapped[str] = mapped_column(String(320), default="")
+    decided_by: Mapped[str] = mapped_column(String(320), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class OccasionDay(Base):
+    """A festival or company day in the occasion calendar, entered by HR."""
+
+    __tablename__ = "occasion_days"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # festival | announcement | any other occasion key
+    occasion: Mapped[str] = mapped_column(String(40), default="festival")
+    day: Mapped[date] = mapped_column(Date, index=True)
+    # Every year on the same date (e.g. New Year), or only on `day` (festivals that move).
+    yearly: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Comma-separated countries; empty = everyone.
+    countries: Mapped[str] = mapped_column(String(500), default="")
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("occasion_templates.id"))
+    created_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class OccasionSchedule(Base):
+    """HR asks someone to send an occasion message on a day. Nothing is sent by SignGuard: on the day the
+    prepared message waits in that person's Outlook panel for them to review, edit and send themselves."""
+
+    __tablename__ = "occasion_schedules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("occasion_templates.id"))
+    sender_email: Mapped[str] = mapped_column(String(320), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    # The person the message is about (birthday, promotion...), if they're in the directory.
+    honoree_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"))
+    # Otherwise (a customer, a team) just a name.
+    honoree_name: Mapped[str] = mapped_column(String(200), default="")
+    recipients: Mapped[str] = mapped_column(String(2000), default="")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    # scheduled | used | dismissed
+    status: Mapped[str] = mapped_column(String(10), default="scheduled")
+    created_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime)

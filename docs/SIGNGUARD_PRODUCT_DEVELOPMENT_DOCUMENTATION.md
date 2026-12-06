@@ -1279,3 +1279,74 @@ Not yet tested: real Outlook (insertion, panel buttons) and the received email's
 **Limit:** classic Outlook for Windows (Word editor) ignores these attributes. There, anything moved or changed is undone by the check at Send (4.50).
 
 **Not yet tested:** in real Outlook on the web, the new Outlook, and classic Outlook.
+
+### 4.55 Independent review against Exclaimer, WiseStamp and Newoldstamp (4 Dec)
+
+Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest architecture and quality review").
+
+**Evidence gathered (no received-email test yet: the browser needs the owner to sign in again)**
+- **Outlook on the web (3 Dec):** a new email carried Outlook's own saved signature, not SignGuard's. No `/icons/o/` images and no SignGuard notification appeared within 30 s. Root cause not yet proven.
+- **Generated HTML (28 premium designs, long sample data)**
+  - 21–49 tables each, nesting up to 14 deep. Executive Card has 41 fixed heights and 15 spacer cells.
+  - 7 designs are over Gmail's 10,000-character limit, including live Executive Card (10,257) and Brand Header (10,750).
+  - 18 designs use `border-radius`. Photos are rounded with CSS. Buttons are padded `<a>` tags.
+- **Live logo:** 602×230 PNG, 122 KB, 0% transparent pixels (white box in dark mode).
+- **Official icons:** 60×60 for 20 px display, 1.4–5.9 KB.
+- **QR codes:** quiet zone of 2 modules. The vCard N field takes everything after the first word as the family name.
+- **Brand kit:** the LinkedIn URL is an `/admin/` page.
+
+**Prioritised plan (from the review)**
+1. Fix add-in insertion; switch off roaming signatures (tenant approval); fix the logo and LinkedIn URL; real self-addressed tests.
+2. Lighter Freeform output (padding, not fixed heights; under 6,000 characters); a 9,500-character Submit guard; bulletproof buttons; server-cropped round photos; image heights; QR quiet zone 4.
+3. Server-side signatures (connector); a row/column builder; fewer, more distinct designs.
+
+### 4.56 Occasion messages (6 Dec)
+
+**What it does:** birthday, work and wedding anniversary, festival, onboarding, promotion, achievement, farewell, retirement, congratulations, customer appreciation and announcement emails. The wording is generated for the occasion and the details are filled in. The message goes at the top of the email and a matching signature below it. People review and edit it, then send it themselves. **SignGuard never sends email.**
+
+**Who can do what**
+- **Everyone:** use approved templates shared with them, generate wording, preview, and copy the result for other mail apps. They also add their own wedding anniversary (shared with HR only if they choose) and can opt out of the calendar.
+- **Occasion managers:** admins, plus the emails an admin lists (Occasions → Settings). They run the template library, people's birthdays and joining dates (by hand or CSV), festival and company days, the calendar and scheduling. No new Entra role, so no tenant change.
+- **Admins:** approve or reject templates. A rejection needs a reason. In two-admin mode nobody approves a template they wrote, last changed or submitted (this also closes the "submitter approves" gap from the 1 Dec review for occasions).
+
+**Pieces**
+- **Database:** migration `0014_occasions`.
+  - New columns on `employees`: `birthday` (MM-DD, no year kept), `joined_on`, `wedding_anniversary`, `wedding_shared`, `celebrate`.
+  - New tables: `occasion_templates`, `occasion_days`, `occasion_schedules`.
+- **`app/occasions.py`:** occasions, tones, placeholders, wording and the automatic tidy, the message block and calendar maths.
+  - Wording comes from Claude when `ANTHROPIC_API_KEY` is set. Otherwise it's ready-made English wording, labelled as such; other languages need the key.
+  - The automatic tidy removes HTML and unknown placeholders, tidies spacing, caps subject and message length, cuts repeated "!" and fixes all-capitals subjects.
+  - The message block is HTML that SignGuard builds itself, with every value escaped. Only https links (or SignGuard's own images) are allowed.
+- **`app/routers/occasions.py`:** `/api/occasions/*` for the catalogue, templates (create, edit, duplicate, submit, withdraw, decide, delete), generate, compose, preview, used, people, dates and the CSV import, `me/dates`, days, calendar, schedules, `mine`, signatures, images and settings.
+- **`signature.build(occasion_template_id=…)`:** an approved occasion's signature replaces the rule's signature. This only happens when it is live and its seal is intact. Recipients, verification codes, banners and disclaimers work as usual.
+- **Add-in.** The occasion goes into the email's sessionData (`sgOccasion`) and is sent with every signature request, so the check at Send keeps the occasion signature instead of restoring the usual one. The API only honours it when the template is approved and shared with the sender.
+  - The **Occasion message** tab in the SignGuard panel lists messages HR prepared for this person. The person picks an occasion and design, chooses a colleague, can ask for suggested wording, edits it and previews it.
+  - **Put into this email:** sets the subject, fills in To from HR's schedule (only when the email has no recipients), adds the message at the top (`body.prependAsync`) and inserts the occasion signature with its Send-time lock.
+- **Admin web:** an **Occasions** page in the menu, for everyone. Its tabs:
+  - **Write a message:** a studio with occasion tiles, designs, details, AI wording, and a live preview in desktop, phone and dark mode.
+  - **Template library:** cards, plus an editor with AI wording, alternatives, signature, image upload, button, audience and a live preview.
+  - **Calendar:** upcoming occasions, scheduling, and festival or company days.
+  - **People's dates:** per-person editing and CSV import.
+  - **My occasions:** what HR prepared for you, and your own dates.
+  - **Settings:** the occasion managers.
+
+**Privacy**
+- **Birth year:** never stored.
+- **Wedding anniversaries:** visible to HR only when shared.
+- **Opt-out:** people who opted out never appear in the calendar.
+- **Audit log:** records which date fields changed, never the dates.
+
+**Tests**
+- **Run here:**
+  - The migration was checked on SQLite and PostgreSQL 16: upgrade, downgrade, upgrade, no difference from the models, and existing rows kept on a copy of the local database.
+  - The wording, tidy, escaping and calendar functions were tested.
+  - The generated email was rendered in Chrome at desktop and phone widths, with no sideways scrolling on a phone.
+  - The add-in's insert flow was run in a simulated Office host.
+  - The admin web passed `tsc`.
+- **Owner runs:** `pytest`, which includes 14 new tests in `tests/test_occasions.py`.
+
+**Not yet tested / needs configuration**
+- **Real Outlook:** the Occasion panel and the insertion haven't been tried. **The add-in's own signature insertion was not working in Outlook on the web on 3 Dec (4.55) and must be fixed first.**
+- **AI wording:** needs `ANTHROPIC_API_KEY` in Render's environment. Without it, ready-made English wording is used.
+- **Other mail apps:** Gmail and Apple Mail users copy and paste from the web page. There is no automatic insertion there without server-side signatures.
+- **Drafts in mailboxes:** HR scheduling only prepares a message in the sender's panel. Drafts in mailboxes (`Mail.ReadWrite`) were deliberately not built.

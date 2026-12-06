@@ -15,6 +15,7 @@ from . import automation, migrate
 from .routers import addin, admin, assets, integrations, outlook_files, platform, trust_routes, verify
 from .routers import feedback as feedback_routes
 from .routers import media
+from .routers import occasions as occasions_routes
 from .seed import seed, seed_platform
 
 log = logging.getLogger("signguard")
@@ -94,6 +95,7 @@ app.include_router(outlook_files.router)
 app.include_router(assets.router)
 app.include_router(feedback_routes.router)
 app.include_router(media.router)
+app.include_router(occasions_routes.router)
 
 
 @app.get("/api/health")

@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from .. import audit, signature, verification
 from ..auth import current_user
 from ..db import get_db
-from ..models import Employee, TemplateVersion, VerificationCode, utcnow
+from ..models import Employee, OccasionTemplate, TemplateVersion, VerificationCode, utcnow
+from .occasions import usable
 
 router = APIRouter(prefix="/api/addin", tags=["add-in"])
 
@@ -23,6 +24,9 @@ class SignatureRequest(BaseModel):
     client: Literal["outlook", "simulator"] = "outlook"
     # A signature the person picked in the SignGuard panel (must be one of the admin's choices).
     choice: int | None = None
+    # An occasion message inserted from the SignGuard panel: its signature is used if the template is
+    # approved and shared with this person (checked here), so the check at Send keeps it.
+    occasion: int | None = None
 
 
 class SignatureResponse(BaseModel):
@@ -51,9 +55,11 @@ def get_signature(
     db: Session = Depends(get_db),
     user: Employee = Depends(current_user),
 ):
+    occasion = db.get(OccasionTemplate, body.occasion) if body.occasion else None
     result = signature.build(
         db, user, body.recipients, body.message_type, body.from_email, body.previous_code, source=body.client,
         choice=body.choice,
+        occasion_template_id=occasion.signature_template_id if occasion and usable(occasion, user) else None,
     )
     out = {k: getattr(result, k) for k in SignatureResponse.model_fields if k not in ("build", "template_id", "lock")}
     if result.template_version_id:

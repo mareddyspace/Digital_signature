@@ -249,6 +249,7 @@ def build(
     static: bool = False,
     source: str = "outlook",
     choice: int | None = None,
+    occasion_template_id: int | None = None,
 ) -> SignatureResult:
     """dry_run=True (policy tester, previews) never issues codes or writes audit events.
 
@@ -326,6 +327,16 @@ def build(
             if alt and integrity.version_intact(db, alt) is not False:
                 version = alt
                 reason_bits.append(f"chosen in Outlook: {chosen.name}")
+    # An approved occasion message names its own signature (checked by the caller): used in place of
+    # the rule's, but only a live version whose seal is intact. Recipients, codes and banners stay as usual.
+    if occasion_template_id:
+        chosen = db.get(Template, occasion_template_id)
+        alt = db.get(TemplateVersion, chosen.live_version_id) if chosen and chosen.live_version_id else None
+        if alt and integrity.version_intact(db, alt) is not False:
+            version = alt
+            reason_bits.append(f"occasion signature: {chosen.name}")
+        else:
+            warnings.append("The occasion's signature isn't live, so your usual signature is used.")
     template = db.get(Template, version.template_id)
 
     code_row = None

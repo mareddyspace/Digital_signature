@@ -123,6 +123,16 @@ function sgPost(path, body, interactive, retries, onRetry) {
   });
 }
 
+/** GET from the SignGuard API (the task pane's lists). No retries: the pane shows the error and a Refresh button. */
+function sgGet(path, interactive) {
+  return sgHeaders(interactive).then(function (headers) {
+    return fetch(SIGNGUARD_API + path, { headers: headers }).then(function (res) {
+      if (!res.ok) throw new Error("SignGuard API " + res.status);
+      return res.json();
+    });
+  });
+}
+
 // ---------------------------------------------------------------- reading the message
 
 function sgRecipients(item) {
@@ -191,7 +201,8 @@ function sgClearNotice(item) {
 
 /** Everything the API needs about the open message. */
 function sgRequest(item) {
-  return Promise.all([sgRecipients(item), sgFromAddress(item), sgSessionGet(item, "sgCode"), sgComposeType(item), sgSessionGet(item, "sgChoice")])
+  return Promise.all([sgRecipients(item), sgFromAddress(item), sgSessionGet(item, "sgCode"), sgComposeType(item), sgSessionGet(item, "sgChoice"),
+    sgSessionGet(item, "sgOccasion")])
     .then(function (parts) {
       return {
         recipients: parts[0],
@@ -201,6 +212,9 @@ function sgRequest(item) {
         client: "outlook",
         // A signature picked in the SignGuard panel for this email (SignGuard checks it's allowed).
         choice: parts[4] ? Number(parts[4]) : null,
+        // An occasion message put in from the panel: its signature is used (SignGuard checks it's allowed),
+        // here and in the check when Send is pressed.
+        occasion: parts[5] ? Number(parts[5]) : null,
       };
     });
 }

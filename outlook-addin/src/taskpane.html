@@ -18,10 +18,47 @@
       .code { font-family: Consolas, monospace; font-size: 15px; }
       button { width: 100%; padding: 10px; border: 0; border-radius: 6px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; margin-top: 12px; }
       .preview { border: 1px solid #d9e2ec; border-radius: 8px; padding: 10px; margin-top: 12px; overflow: auto; }
+      .tabs { display: flex; gap: 4px; border-bottom: 1px solid #d9e2ec; margin: 0 0 12px; }
+      .tabs button { width: auto; margin: 0; background: none; color: #486581; border-radius: 0; padding: 8px 10px; border-bottom: 2px solid transparent; }
+      .tabs button.on { color: #1d4ed8; border-bottom-color: #1d4ed8; }
+      .hidden { display: none; }
+      label.f { display: block; margin: 10px 0 0; font-size: 12px; color: #486581; font-weight: 600; }
+      label.f input, label.f select, label.f textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; color: #102a43; padding: 6px 8px; border: 1px solid #bcccdc; border-radius: 6px; }
+      .secondary { background: #fff; color: #1d4ed8; border: 1px solid #9fb3c8; }
+      .pick { display: block; width: 100%; text-align: left; background: #f0f4f8; color: #102a43; font-weight: 400; margin: 6px 0 0; padding: 8px 10px; border: 1px solid #d9e2ec; }
+      .pick b { display: block; }
+      .pick.on { border-color: #1d4ed8; background: #e6f0ff; }
+      .muted { font-size: 12px; color: #627d98; }
+      .people { list-style: none; margin: 4px 0 0; padding: 0; }
+      .people button { margin: 2px 0; padding: 6px 8px; background: #f0f4f8; color: #102a43; font-weight: 400; text-align: left; }
     </style>
   </head>
   <body>
     <h1>SignGuard</h1>
+    <div class="tabs" role="tablist">
+      <button id="tabSig" class="on" role="tab" aria-selected="true">Signature</button>
+      <button id="tabOcc" role="tab" aria-selected="false">Occasion message</button>
+    </div>
+    <div id="paneOcc" class="hidden">
+      <div id="occStatus" class="muted"></div>
+      <div id="occMine"></div>
+      <label class="f">Occasion<select id="occKind"></select></label>
+      <label class="f">Design<select id="occTemplate"></select></label>
+      <label class="f">Who it's about<input id="occPerson" placeholder="Search a colleague, or type a name" autocomplete="off" /></label>
+      <ul class="people" id="occPeople"></ul>
+      <label class="f" id="occFestivalRow">Festival or day<input id="occFestival" placeholder="Diwali" /></label>
+      <button id="occSuggest" class="secondary" type="button">Suggest wording</button>
+      <div id="occOptions"></div>
+      <label class="f">Subject<input id="occSubject" /></label>
+      <label class="f">Message<textarea id="occMessage" rows="8"></textarea></label>
+      <button id="occPreview" class="secondary" type="button">Preview</button>
+      <div id="occNotes"></div>
+      <iframe class="preview" id="occFrame" sandbox="" title="Occasion message preview" style="width:100%;height:320px"></iframe>
+      <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="occReplaceSubject" checked /> Replace the email's subject</label>
+      <button id="occInsert" type="button">Put into this email</button>
+      <p class="muted">Adds the message at the top of your email and the matching signature below it. Nothing is sent: check the email, then press Send yourself.</p>
+    </div>
+    <div id="paneSig">
     <div id="status">Loading…</div>
     <div class="row"><div class="label">Signature</div><div class="value" id="template">–</div></div>
     <div class="row"><div class="label">Why this one</div><div id="reason">–</div></div>
@@ -32,6 +69,7 @@
     <div id="warnings"></div>
     <button id="refresh">Refresh signature</button>
     <iframe class="preview" id="preview" sandbox="" title="Signature preview" style="width:100%;height:220px"></iframe>
+    </div>
     <div id="build" style="font-size:11px;color:#6b7785;margin-top:6px"></div>
     <script src="taskpane.js"></script>
   </body>
