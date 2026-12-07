@@ -462,3 +462,33 @@ class OccasionSchedule(Base):
     created_by: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     done_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class PromptRun(Base):
+    """One prompt someone ran in the prompt library: what they asked for and the wordings that came back.
+    Their history to reuse, and their favourites (starred runs)."""
+
+    __tablename__ = "prompt_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_email: Mapped[str] = mapped_column(String(320), index=True)
+    # One of occasions.OCCASIONS; "custom" when the person wrote the prompt themselves.
+    occasion: Mapped[str] = mapped_column(String(40))
+    tone: Mapped[str] = mapped_column(String(20), default="warm")
+    language: Mapped[str] = mapped_column(String(40), default="English")
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(String(500), default="")
+    # "claude" or "built-in"
+    engine: Mapped[str] = mapped_column(String(20), default="built-in")
+    # JSON list of {"subject": ..., "message": ...}
+    variants: Mapped[str] = mapped_column(Text, default="[]")
+    favourite: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class OccasionFavourite(Base):
+    """An occasion template someone starred, so it's listed first for them."""
+
+    __tablename__ = "occasion_favourites"
+    employee_email: Mapped[str] = mapped_column(String(320), primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("occasion_templates.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

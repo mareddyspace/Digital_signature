@@ -76,7 +76,7 @@ Office.onReady(function () {
 
 // Everything shown here is set with textContent or in a sandboxed frame: names and wording are data.
 
-var occ = { loaded: false, templates: [], person: null, schedule: null, inserted: false, timer: null };
+var occ = { loaded: false, templates: [], person: null, schedule: null, inserted: false, timer: null, cat: null, runId: null };
 
 function el(id) { return document.getElementById(id); }
 
@@ -109,10 +109,20 @@ function occLoad() {
   occSay("Loading…");
   Promise.all([sgGet("/occasions/catalogue", true), sgGet("/occasions/mine", true)]).then(function (parts) {
     occ.loaded = true;
+    var cat = occ.cat = parts[0];
     var kinds = el("occKind");
     kinds.innerHTML = "";
-    Object.keys(parts[0].occasions).forEach(function (k) { occOption(kinds, k, parts[0].occasions[k]); });
-    el("occSuggest").textContent = parts[0].engine === "claude" ? "Write wording with AI" : "Suggest wording";
+    var groups = cat.categories || { "": Object.keys(cat.occasions) };
+    Object.keys(groups).forEach(function (g) {
+      var parent = kinds;
+      if (g) { parent = document.createElement("optgroup"); parent.label = g; kinds.appendChild(parent); }
+      groups[g].forEach(function (k) { if (cat.occasions[k]) occOption(parent, k, cat.occasions[k]); });
+    });
+    el("occTone").innerHTML = "";
+    Object.keys(cat.tones).forEach(function (k) { occOption(el("occTone"), k, cat.tones[k]); });
+    el("occLanguage").innerHTML = "";
+    cat.languages.forEach(function (l) { occOption(el("occLanguage"), l, l); });
+    el("occSuggest").textContent = cat.engine === "claude" ? "Write wording with AI" : "Suggest wording";
     occShowMine(parts[1]);
     occSay("");
     return occLoadTemplates();
@@ -159,6 +169,9 @@ function occCurrent() {
 function occLoadTemplates(preferId) {
   var kind = el("occKind").value;
   el("occFestivalRow").style.display = kind === "festival" ? "" : "none";
+  el("occPromptRow").style.display = kind === "custom" ? "" : "none";
+  var toSomeone = occ.cat && (occ.cat.to_someone || []).indexOf(kind) >= 0;
+  el("occPersonLabel").textContent = toSomeone ? "Who it's to" : "Who it's about";
   return sgGet("/occasions/templates?occasion=" + encodeURIComponent(kind), true).then(function (list) {
     occ.templates = list.filter(function (t) { return t.status === "approved"; });
     var sel = el("occTemplate");
@@ -176,6 +189,7 @@ function occFillWording() {
   el("occMessage").value = t ? t.message : "";
   el("occOptions").innerHTML = "";
   el("occFrame").srcdoc = "";
+  occ.runId = null;
 }
 
 function occFindPeople() {
@@ -207,8 +221,12 @@ function occFindPeople() {
 }
 
 function occSuggest() {
+  var kind = el("occKind").value;
+  var prompt = el("occPrompt").value.trim();
+  if (kind === "custom" && !prompt) { occSay("Describe what the email should say first.", "warn"); return; }
   occSay("Writing…");
-  sgPost("/occasions/generate", { occasion: el("occKind").value, tone: "warm", count: 3 }, true).then(function (r) {
+  sgPost("/occasions/generate", { occasion: kind, tone: el("occTone").value || "warm", language: el("occLanguage").value || "English",
+    prompt: kind === "custom" ? prompt : "", count: 3 }, true).then(function (r) {
     var box = el("occOptions");
     box.innerHTML = "";
     r.variants.forEach(function (v, i) {
@@ -222,6 +240,7 @@ function occSuggest() {
       b.addEventListener("click", function () {
         el("occSubject").value = v.subject;
         el("occMessage").value = v.message;
+        occ.runId = r.run_id || null;
         box.innerHTML = "";
         occPreview();
       });
@@ -247,18 +266,43 @@ function occBody(req) {
     message_type: req.message_type,
     from_email: req.from_email,
     schedule_id: occ.schedule ? occ.schedule.id : null,
+    choice: el("occSig").value ? Number(el("occSig").value) : null,
   };
 }
 
 function occNotes(r) {
   var box = el("occNotes");
   box.innerHTML = "";
+  occSignatures(r);
+  if (r.blocking && r.blocking.length) {
+    var stop = document.createElement("div");
+    stop.className = "warn";
+    stop.textContent = "Fix before sending: " + r.blocking.join("; ") + ".";
+    box.appendChild(stop);
+  } else if (r.ready) {
+    var ok = document.createElement("div");
+    ok.className = "ok";
+    ok.textContent = "Ready: the subject, message and signature passed SignGuard's checks.";
+    box.appendChild(ok);
+  }
   (r.fixes && r.fixes.length ? ["Fixed automatically: " + r.fixes.join("; ")] : []).concat(r.warnings || []).forEach(function (n) {
     var d = document.createElement("div");
     d.className = "warn";
     d.textContent = n;
     box.appendChild(d);
   });
+}
+
+/** Other signatures allowed for this email (the admin's Outlook choices); keeps the current pick. */
+function occSignatures(r) {
+  var sel = el("occSig");
+  var keep = sel.value;
+  sel.innerHTML = "";
+  occOption(sel, "", "Usual: " + (r.signature_template || "none"));
+  (r.choices || []).forEach(function (c) { occOption(sel, String(c.id), c.name); });
+  sel.value = (r.choices || []).some(function (c) { return String(c.id) === keep; }) ? keep : "";
+  if (keep && sel.value === keep) sel.options[0].textContent = "The usual one";
+  el("occSigRow").style.display = (r.choices || []).length ? "" : "none";
 }
 
 function occCompose() {
@@ -285,6 +329,12 @@ function occInsert() {
   var t = occCurrent();
   occSay(occ.inserted ? "Adding it again…" : "Adding to your email…");
   occCompose().then(function (r) {
+    occNotes(r);
+    if (!r.ready) {
+      occSay("Not added yet: fix what's listed below, then try again.", "warn");
+      return null;
+    }
+    var choice = el("occSig").value;
     var steps = Promise.resolve();
     if (el("occReplaceSubject").checked && r.subject) {
       steps = steps.then(function () { return sgAsync(function (cb) { item.subject.setAsync(r.subject, cb); }); });
@@ -300,7 +350,9 @@ function occInsert() {
     return steps
       .then(function () { return sgAsync(function (cb) { item.body.prependAsync(r.message_html + "<br>", { coercionType: Office.CoercionType.Html }, cb); }); })
       // Remember the occasion for this email: its signature now, and again when Send is pressed.
-      .then(function () { return sgSessionSet(item, "sgOccasion", t ? String(t.id) : ""); })
+      // A signature picked here wins over the occasion's own, and is kept at Send.
+      .then(function () { return sgSessionSet(item, "sgOccasion", t && !choice ? String(t.id) : ""); })
+      .then(function () { return choice ? sgSessionSet(item, "sgChoice", choice) : null; })
       .then(function () { return sgRequest(item); })
       .then(function (req) {
         return sgPost("/addin/signature", req, true).then(function (sig) {
@@ -308,7 +360,7 @@ function occInsert() {
         });
       })
       .then(function () {
-        return t ? sgPost("/occasions/used", { template_id: t.id, schedule_id: occ.schedule ? occ.schedule.id : null }, true) : null;
+        return sgPost("/occasions/used", t ? { template_id: t.id, schedule_id: occ.schedule ? occ.schedule.id : null } : { run_id: occ.runId }, true);
       })
       .then(function () {
         occ.inserted = true;
@@ -326,5 +378,6 @@ Office.onReady(function () {
   el("occPerson").addEventListener("input", occFindPeople);
   el("occSuggest").addEventListener("click", occSuggest);
   el("occPreview").addEventListener("click", occPreview);
+  el("occSig").addEventListener("change", occPreview);
   el("occInsert").addEventListener("click", occInsert);
 });

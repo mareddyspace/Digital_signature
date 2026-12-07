@@ -42,21 +42,25 @@
     <div id="paneOcc" class="hidden">
       <div id="occStatus" class="muted"></div>
       <div id="occMine"></div>
-      <label class="f">Occasion<select id="occKind"></select></label>
-      <label class="f">Design<select id="occTemplate"></select></label>
-      <label class="f">Who it's about<input id="occPerson" placeholder="Search a colleague, or type a name" autocomplete="off" /></label>
+      <label class="f">Purpose<select id="occKind"></select></label>
+      <label class="f" id="occPromptRow">What should the email say?<textarea id="occPrompt" rows="3" maxlength="1000" placeholder="e.g. Thank our logistics partner for the early delivery and ask for a call"></textarea></label>
+      <label class="f">Template<select id="occTemplate"></select></label>
+      <label class="f"><span id="occPersonLabel">Who it's about</span><input id="occPerson" placeholder="Search a colleague, or type a name" autocomplete="off" /></label>
       <ul class="people" id="occPeople"></ul>
       <label class="f" id="occFestivalRow">Festival or day<input id="occFestival" placeholder="Diwali" /></label>
+      <label class="f">Tone<select id="occTone"></select></label>
+      <label class="f">Language<select id="occLanguage"></select></label>
       <button id="occSuggest" class="secondary" type="button">Suggest wording</button>
       <div id="occOptions"></div>
       <label class="f">Subject<input id="occSubject" /></label>
       <label class="f">Message<textarea id="occMessage" rows="8"></textarea></label>
       <button id="occPreview" class="secondary" type="button">Preview</button>
+      <label class="f" id="occSigRow" style="display:none">Signature<select id="occSig"></select></label>
       <div id="occNotes"></div>
       <iframe class="preview" id="occFrame" sandbox="" title="Occasion message preview" style="width:100%;height:320px"></iframe>
       <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="occReplaceSubject" checked /> Replace the email's subject</label>
-      <button id="occInsert" type="button">Put into this email</button>
-      <p class="muted">Adds the message at the top of your email and the matching signature below it. Nothing is sent: check the email, then press Send yourself.</p>
+      <button id="occInsert" type="button">Approve and put into this email</button>
+      <p class="muted">SignGuard checks the message first (no missing names, no [add …] gaps left). Then it adds the message at the top of your email and the signature below it. Nothing is sent: check the email, then press Send yourself.</p>
     </div>
     <div id="paneSig">
     <div id="status">Loading…</div>

@@ -305,7 +305,10 @@ def test_starter_library_adds_one_draft_per_occasion_once(client, hr):
     added = r.json()["added"]
     try:
         cat = client.get(f"{BASE}/catalogue", headers=hr).json()
-        assert {t["occasion"] for t in added} == set(cat["occasions"]) and len(added) == 12
+        # One per occasion that has a greeting banner; business purposes and custom prompts have no starter.
+        occasions = [t["occasion"] for t in added]
+        assert len(added) == 12 and len(set(occasions)) == 12 and set(occasions) <= set(cat["occasions"])
+        assert not set(occasions) & {"meeting_follow_up", "business_introduction", "marketing", "professional", "custom"}
         for t in added:
             assert t["status"] == "draft" and t["subject"] and t["message"]
             assert t["occasion"] == "announcement" or "{{honoree_first_name}}" in t["message"] + t["subject"]

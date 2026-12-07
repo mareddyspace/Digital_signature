@@ -1397,3 +1397,32 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 - py_compile and `tsc` pass.
 
 **Test:** `test_starter_library_adds_one_draft_per_occasion_once`. Not yet run (owner runs pytest).
+
+### 4.58 Prompt library: phase 1 of the manager's AI prompt-to-signature brief (7 Dec)
+
+**Brief:** subject → AI message → digital signature, from selectable prompts, with preview, edit, regenerate, tone/language, another signature, and approval before sending. Built on Occasions rather than a second module, because Occasions already had the template library with approval, AI wording, tones, languages, placeholders and the Outlook panel.
+
+**Built**
+- Purposes grouped into categories (`occasions.CATEGORIES`): Celebrations, Team moments, Business, Your own.
+  - New business purposes: meeting follow-up, business introduction, marketing campaign, professional communication. Built-in wording leaves `[add …]` gaps for facts SignGuard can't know.
+  - Custom prompt (`occasion: "custom"`, up to 1,000 characters). It needs the AI. Without a key, a blank starting point comes back with a notice naming `ANTHROPIC_API_KEY`.
+  - The AI is told to write unknown facts as `[add …]` gaps, never invent them.
+- Prompt history (`prompt_runs`, migration 0015): every generation is saved per person.
+  - Private to that person; star or delete runs.
+  - The last 50 are kept, plus all starred ones.
+  - `GET /api/occasions/history`, `PUT /history/{id}/favourite`, `DELETE /history/{id}`.
+- Starred templates (`occasion_favourites`): `PUT /templates/{id}/favourite`. Starred ones are listed first. Removed when the template is deleted.
+- Another signature: `compose` takes `choice`, limited to the admin's Outlook choices for that kind of email. A choice wins over the template's own signature; anything else is ignored with a warning.
+- Content check before delivery (`occasions.blocking`): an empty subject or message, a detail with no value, a `[add …]` gap left, or an unapproved template sets `ready: false`.
+  - The Outlook panel refuses to insert until `ready`.
+  - The admin site's "Approve and copy" stays disabled until `ready`.
+- Use is audited: `occasion.used` for templates, `prompt.used` for own words or a history prompt.
+- Admin site (Occasions → Write a message): grouped purposes, custom prompt box, Regenerate, Recent prompts / ★ Starred (Use again), template stars, signature picker, "6. Approve and send" with the checklist.
+- Outlook panel: purposes in groups, custom prompt, tone and language, signature picker. "Approve and put into this email" checks first; a picked signature is kept at Send (`sgChoice`).
+- Starter library: one starter per occasion with a greeting banner (still 12). Business purposes and custom have none.
+
+**Sending:** by decision, through the Outlook add-in (the person presses Send). No server-side sending; that would need Microsoft Graph `Mail.Send` and admin consent.
+
+**Checked locally:** py_compile on all changed Python; built-in wording for every purpose × tone; `blocking()` cases; `tsc` on the admin site; `node --check` on the add-in.
+
+**Tests:** `tests/test_prompt_library.py` (9 tests); the starter test was updated for purposes without a banner. Not yet run (owner runs pytest).

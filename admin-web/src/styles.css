@@ -925,3 +925,17 @@ th[aria-sort="ascending"] .th-arrow, th[aria-sort="descending"] .th-arrow { colo
 .sched-row.done { opacity: .75; }
 .sched-row.big { padding: 12px 0; }
 .sched-row.due strong::after { content: "Due"; margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
+
+/* Prompt library: purpose groups, starred templates, prompt history. */
+.occ-group { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--quiet); margin: 4px 0 6px; }
+.tpl-row { display: flex; gap: 4px; align-items: center; }
+.tpl-row > .tpl-option { flex: 1; min-width: 0; }
+button.icon.star { color: #b08900; font-size: 18px; }
+button.icon.star[aria-pressed="false"] { color: var(--quiet); }
+.link-button.on { text-decoration: underline; font-weight: 600; }
+.prompt-history { display: grid; gap: 6px; margin: 4px 0 12px; max-height: 280px; overflow: auto; }
+.prompt-run { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.prompt-run-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.prompt-run-text .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field.inline { display: flex; gap: 8px; align-items: center; margin: 0; }
+.field.inline select { width: auto; }

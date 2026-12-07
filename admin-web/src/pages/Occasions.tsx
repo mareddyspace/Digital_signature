@@ -12,6 +12,7 @@ interface Catalogue {
   occasions: Record<string, string>; tones: Record<string, string>; languages: string[];
   placeholders: Record<string, string>; engine: "claude" | "built-in";
   can_manage: boolean; can_approve: boolean; approval_mode: string;
+  categories: Record<string, string[]>; to_someone: string[]; favourite_templates: number[];
 }
 interface Wording { subject: string; message: string; fixes?: string[] }
 interface OTemplate {
@@ -25,6 +26,11 @@ interface Person { id: number; name: string; email: string; job_title: string; d
 interface Composed {
   subject: string; message: string; message_html: string; signature_html: string; html: string;
   signature_template?: string | null; fixes: string[]; warnings: string[]; usable?: boolean;
+  blocking?: string[]; ready?: boolean; choices?: { id: number; name: string }[]; recipient_type?: string;
+}
+interface Run {
+  id: number; occasion: string; occasion_label: string; tone: string; language: string; prompt: string; notes: string;
+  engine: string; variants: Wording[]; favourite: boolean; created_at: string;
 }
 interface CalItem {
   key: string; date: string; occasion: string; label: string; years: number | null; title: string;
@@ -44,6 +50,8 @@ const LOOK: Record<string, [string, string]> = {
   festival: ["🪔", "#d9480f"], onboarding: ["👋", "#0c8599"], promotion: ["🚀", "#5f3dc4"], achievement: ["🏆", "#b08900"],
   farewell: ["🌅", "#e67700"], retirement: ["🌿", "#2b8a3e"], congratulations: ["🎉", "#d6336c"],
   customer_appreciation: ["🤝", "#1971c2"], announcement: ["📣", "#364fc7"],
+  meeting_follow_up: ["📝", "#0b7285"], business_introduction: ["💼", "#495057"], marketing: ["📈", "#c92a2a"],
+  professional: ["✉️", "#1864ab"], custom: ["✍️", "#7048e8"],
 };
 const mark = (o: string) => LOOK[o]?.[0] ?? "✉️";
 const hue = (o: string) => LOOK[o]?.[1] ?? "#1f62c9";
@@ -101,15 +109,23 @@ export default function Occasions({ me }: { me: Employee }) {
 // ---------------------------------------------------------------- shared pieces
 
 function OccasionTiles({ cat, value, onPick, counts }: { cat: Catalogue; value: string; onPick: (o: string) => void; counts?: Record<string, number> }) {
+  const groups = Object.entries(cat.categories ?? { "": Object.keys(cat.occasions) });
   return (
-    <div className="occ-tiles" role="radiogroup" aria-label="Occasion">
-      {Object.entries(cat.occasions).map(([k, label]) => (
-        <button key={k} type="button" role="radio" aria-checked={value === k} className={`occ-tile ${value === k ? "on" : ""}`}
-          style={{ ["--occ" as string]: hue(k) }} onClick={() => onPick(k)}>
-          <span className="occ-mark" aria-hidden="true">{mark(k)}</span>
-          <span className="occ-label">{label}</span>
-          {counts && <span className="occ-count">{counts[k] ? `${counts[k]} template${counts[k] > 1 ? "s" : ""}` : "No templates"}</span>}
-        </button>
+    <div role="radiogroup" aria-label="Purpose">
+      {groups.map(([group, keys]) => (
+        <div key={group}>
+          {group && <div className="occ-group">{group}</div>}
+          <div className="occ-tiles">
+            {keys.filter((k) => cat.occasions[k]).map((k) => (
+              <button key={k} type="button" role="radio" aria-checked={value === k} className={`occ-tile ${value === k ? "on" : ""}`}
+                style={{ ["--occ" as string]: hue(k) }} onClick={() => onPick(k)}>
+                <span className="occ-mark" aria-hidden="true">{mark(k)}</span>
+                <span className="occ-label">{cat.occasions[k]}</span>
+                {counts && <span className="occ-count">{counts[k] ? `${counts[k]} template${counts[k] > 1 ? "s" : ""}` : "No templates"}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -188,17 +204,42 @@ function Placeholders({ cat, onInsert }: { cat: Catalogue; onInsert: (p: string)
   );
 }
 
-/** AI (or ready-made) wording: three variations to pick from. */
-function WordingGenerator({ cat, occasion, onPick, compact }: { cat: Catalogue; occasion: string; onPick: (w: Wording, all: Wording[]) => void; compact?: boolean }) {
+/** AI (or ready-made) wording: three variations to pick from. Every run goes into the person's prompt history. */
+function WordingGenerator({ cat, occasion, onPick, compact, onOccasion }: {
+  cat: Catalogue; occasion: string; onPick: (w: Wording, all: Wording[], runId: number | null) => void; compact?: boolean;
+  onOccasion?: (o: string) => void;
+}) {
   const [tone, setTone] = useState("warm");
   const [language, setLanguage] = useState("English");
   const [notes, setNotes] = useState("");
-  const [result, setResult] = useState<{ engine: string; variants: Wording[]; notice: string } | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [result, setResult] = useState<{ engine: string; variants: Wording[]; notice: string; run_id: number | null } | null>(null);
+  const [showHistory, setShowHistory] = useState<"" | "recent" | "starred">("");
+  const [historyTick, setHistoryTick] = useState(0);
+  const history = useLoad(() => (showHistory ? api<Run[]>(`/occasions/history${showHistory === "starred" ? "?favourites=true" : ""}`) : Promise.resolve([])), [showHistory, historyTick]);
   const { run, busy, Notes } = useAction();
-  const generate = () => run(async () => setResult(await api("/occasions/generate", { body: { occasion, tone, language, notes, count: 3 } })));
-  useEffect(() => setResult(null), [occasion]);
+  const custom = occasion === "custom";
+  const generate = () => run(async () => {
+    setResult(await api("/occasions/generate", { body: { occasion, tone, language, notes, prompt: custom ? prompt : "", count: 3 } }));
+    setHistoryTick((n) => n + 1);
+  });
+  const star = (r: Run) => run(async () => { await api(`/occasions/history/${r.id}/favourite`, { method: "PUT", body: { favourite: !r.favourite } }); setHistoryTick((n) => n + 1); });
+  const forget = (r: Run) => run(async () => { await api(`/occasions/history/${r.id}`, { method: "DELETE" }); setHistoryTick((n) => n + 1); });
+  const reuse = (r: Run) => {
+    onOccasion?.(r.occasion);
+    setTone(r.tone); setLanguage(r.language); setNotes(r.notes); setPrompt(r.prompt);
+    setResult({ engine: r.engine, variants: r.variants, notice: "", run_id: r.id });
+    setShowHistory("");
+  };
+  useEffect(() => setResult((r) => (r && r.run_id ? r : null)), [occasion]);
   return (
     <div className={`wording ${compact ? "compact" : ""}`}>
+      {custom && (
+        <label className="field">What should the email say?
+          <textarea rows={3} value={prompt} maxLength={1000} placeholder="e.g. Thank our logistics partner for delivering the server racks two days early, and ask for a call about next quarter"
+            onChange={(e) => setPrompt(e.target.value)} />
+        </label>
+      )}
       <div className="form-grid">
         <label className="field">Tone<select value={tone} onChange={(e) => setTone(e.target.value)}>
           {Object.entries(cat.tones).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
@@ -208,15 +249,36 @@ function WordingGenerator({ cat, occasion, onPick, compact }: { cat: Catalogue; 
           onChange={(e) => setNotes(e.target.value)} /></label>
       </div>
       <div className="row">
-        <button type="button" onClick={generate} disabled={busy}>{busy ? "Writing…" : cat.engine === "claude" ? "✨ Write with AI" : "Suggest wording"}</button>
-        <span className="sub">{cat.engine === "claude" ? "Written by Claude, then checked and tidied by SignGuard." : "Ready-made wording (English). Add an AI key to have Claude write it in any language."}</span>
+        <button type="button" onClick={generate} disabled={busy || (custom && !prompt.trim())}>
+          {busy ? "Writing…" : result ? "↻ Regenerate" : cat.engine === "claude" ? "✨ Write with AI" : "Suggest wording"}</button>
+        <span className="sub">{cat.engine === "claude" ? "Written by Claude, then checked and tidied by SignGuard." : "AI isn't set up (no ANTHROPIC_API_KEY): ready-made English wording is used, and custom prompts give a blank starting point."}</span>
       </div>
+      <div className="row">
+        <button type="button" className={`link-button ${showHistory === "recent" ? "on" : ""}`} onClick={() => setShowHistory(showHistory === "recent" ? "" : "recent")}>Recent prompts</button>
+        <button type="button" className={`link-button ${showHistory === "starred" ? "on" : ""}`} onClick={() => setShowHistory(showHistory === "starred" ? "" : "starred")}>★ Starred</button>
+      </div>
+      {showHistory && (
+        <div className="prompt-history">
+          {history.data === null ? <Skeleton lines={2} /> : history.data.length === 0 ? (
+            <div className="sub">{showHistory === "starred" ? "Nothing starred yet. Star a prompt in Recent to keep it." : "No prompts yet. What you generate shows here."}</div>
+          ) : history.data.map((r) => (
+            <div key={r.id} className="prompt-run">
+              <button type="button" className="icon star" aria-pressed={r.favourite} aria-label={r.favourite ? "Unstar" : "Star"} onClick={() => star(r)}>{r.favourite ? "★" : "☆"}</button>
+              <span className="prompt-run-text"><strong>{r.occasion_label}</strong>{" · "}{cat.tones[r.tone] ?? r.tone}{r.language !== "English" ? ` · ${r.language}` : ""}
+                {(r.prompt || r.notes) && <span className="sub">{r.prompt || r.notes}</span>}
+                <span className="sub">{fmtDate(r.created_at)}{r.engine === "claude" ? " · AI" : " · ready-made"}</span></span>
+              <button type="button" className="small secondary" onClick={() => reuse(r)}>Use again</button>
+              <button type="button" className="icon" aria-label="Remove from history" onClick={() => forget(r)}>✕</button>
+            </div>
+          ))}
+        </div>
+      )}
       <Notes />
       {result?.notice && <div className="note warn">{result.notice}</div>}
       {result && (
         <div className="variations">
           {result.variants.map((v, i) => (
-            <button key={i} type="button" className="variation" onClick={() => onPick(v, result.variants)}>
+            <button key={i} type="button" className="variation" onClick={() => onPick(v, result.variants, result.run_id ?? null)}>
               <span className="variation-n">Option {i + 1}</span>
               <strong>{v.subject}</strong>
               <span className="variation-body">{v.message}</span>
@@ -251,6 +313,10 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
   const [message, setMessage] = useState<string | null>(null);
   const [look, setLook] = useState<PreviewLook>("desktop");
   const [copied, setCopied] = useState("");
+  const [choice, setChoice] = useState<number | null>(null);
+  const [runId, setRunId] = useState<number | null>(null);
+  const [favs, setFavs] = useState<number[]>(cat.favourite_templates ?? []);
+  const toSomeone = (cat.to_someone ?? ["customer_appreciation"]).includes(occasion);
 
   // Opened from "My occasions": the prepared message.
   useEffect(() => {
@@ -265,26 +331,34 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
   }, [templates.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const t = usableList.find((x) => x.id === templateId) ?? null;
+  const sorted = [...usableList].sort((a, b) => Number(favs.includes(b.id)) - Number(favs.includes(a.id)));
+  const toggleFav = async (id: number) => {
+    const on = !favs.includes(id);
+    setFavs((f) => (on ? [...f, id] : f.filter((x) => x !== id)));
+    try { await api(`/occasions/templates/${id}/favourite`, { method: "PUT", body: { favourite: on } }); }
+    catch { setFavs((f) => (on ? f.filter((x) => x !== id) : [...f, id])); }
+  };
   const request = useDebounced(JSON.stringify({
     template_id: templateId, occasion, subject, message, honoree_id: person?.id ?? null, honoree_name: person ? "" : name,
     honoree_title: person ? "" : title, festival_name: festival, occasion_date: when || null, years: years ? Number(years) : null,
-    recipients: to.split(/[;,\s]+/).filter(Boolean), schedule_id: scheduleId,
+    recipients: to.split(/[;,\s]+/).filter(Boolean), schedule_id: scheduleId, choice,
   }));
   const preview = useLoad(() => api<Composed>("/occasions/compose", { body: JSON.parse(request) }), [request]);
 
-  const pickTemplate = (id: number | null) => { setTemplateId(id); setSubject(null); setMessage(null); };
+  const pickTemplate = (id: number | null) => { setTemplateId(id); setSubject(null); setMessage(null); setRunId(null); };
   const shownSubject = subject ?? t?.subject ?? "";
   const shownMessage = message ?? t?.message ?? "";
 
   const copy = async () => {
     const p = preview.data;
-    if (!p) return;
+    if (!p || !p.ready) return;
     try {
       const text = `${p.message}\n\n`;
       await navigator.clipboard.write([new ClipboardItem({
         "text/html": new Blob([p.html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }),
       })]);
-      setCopied("Copied. Paste it into a new email, then add the subject.");
+      setCopied("Approved and copied. Paste it into a new email, then add the subject.");
+      api("/occasions/used", { body: t ? { template_id: t.id, schedule_id: scheduleId } : { run_id: runId } }).catch(() => undefined);
     } catch {
       setCopied("Your browser didn't allow copying. Select the preview and copy it instead.");
     }
@@ -293,17 +367,21 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
   return (
     <div className="studio">
       <section className="studio-pane">
-        <h2>1. Occasion</h2>
+        <h2>1. Purpose</h2>
         {schedule.data && <div className="note info">Prepared by HR for {fmtDate(schedule.data.day)}{schedule.data.honoree_name ? `: ${schedule.data.honoree_name}` : ""}{schedule.data.note ? `. ${schedule.data.note}` : ""}</div>}
         <OccasionTiles cat={cat} value={occasion} onPick={(o) => { setOccasion(o); pickTemplate(null); }} />
-        <h2>2. Design</h2>
+        <h2>2. Template</h2>
         {templates.data === null ? <Skeleton lines={2} /> : usableList.length ? (
           <div className="tpl-pick">
-            {usableList.map((x) => (
-              <button key={x.id} type="button" className={`tpl-option ${x.id === templateId ? "on" : ""}`} onClick={() => pickTemplate(x.id)}>
-                {x.image_url ? <img src={x.image_url} alt="" /> : <span className="tpl-mark" style={{ background: hue(x.occasion) }}>{mark(x.occasion)}</span>}
-                <span><strong>{x.name}</strong><span className="sub">{x.signature_name ? `Signature: ${x.signature_name}` : "Your usual signature"}{x.cta_text ? ` · Button: ${x.cta_text}` : ""}</span></span>
-              </button>
+            {sorted.map((x) => (
+              <div key={x.id} className="tpl-row">
+                <button type="button" className={`tpl-option ${x.id === templateId ? "on" : ""}`} onClick={() => pickTemplate(x.id)}>
+                  {x.image_url ? <img src={x.image_url} alt="" /> : <span className="tpl-mark" style={{ background: hue(x.occasion) }}>{mark(x.occasion)}</span>}
+                  <span><strong>{x.name}</strong><span className="sub">{x.signature_name ? `Signature: ${x.signature_name}` : "Your usual signature"}{x.cta_text ? ` · Button: ${x.cta_text}` : ""}</span></span>
+                </button>
+                <button type="button" className="icon star" aria-pressed={favs.includes(x.id)} aria-label={favs.includes(x.id) ? `Unstar ${x.name}` : `Star ${x.name}`}
+                  onClick={() => toggleFav(x.id)}>{favs.includes(x.id) ? "★" : "☆"}</button>
+              </div>
             ))}
             <button type="button" className={`tpl-option ${templateId === null ? "on" : ""}`} onClick={() => pickTemplate(null)}>
               <span className="tpl-mark plain">✎</span><span><strong>My own words</strong><span className="sub">Your usual signature, no image</span></span>
@@ -314,12 +392,12 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
 
       <section className="studio-pane">
         <h2>3. Details</h2>
-        {occasion === "customer_appreciation" || occasion === "announcement" ? null : (
+        {toSomeone || occasion === "announcement" ? null : (
           <PersonPicker value={person} onChange={setPerson} />
         )}
         {!person && (
           <div className="form-grid">
-            <label className="field">{occasion === "customer_appreciation" ? "Customer's name" : "Or type a name"}<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <label className="field">{toSomeone ? "Who it's to" : "Or type a name"}<input value={name} placeholder={toSomeone ? "Their full name" : ""} onChange={(e) => setName(e.target.value)} /></label>
             {occasion !== "announcement" && <label className="field">Their title (optional)<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>}
           </div>
         )}
@@ -330,9 +408,10 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
           <label className="field span">To (optional, for the preview)<input value={to} placeholder="name@company.com" onChange={(e) => setTo(e.target.value)} /></label>
         </div>
         <h2>4. Wording</h2>
-        <details className="gen-box">
+        <details className="gen-box" open={occasion === "custom" || !usableList.length || undefined}>
           <summary>{cat.engine === "claude" ? "✨ Write new wording with AI" : "Suggest other wording"}</summary>
-          <WordingGenerator cat={cat} occasion={occasion} compact onPick={(w) => { setSubject(w.subject); setMessage(w.message); }} />
+          <WordingGenerator cat={cat} occasion={occasion} compact onOccasion={(o) => { if (o !== occasion) { setOccasion(o); setTemplateId(null); } }}
+            onPick={(w, _all, id) => { setSubject(w.subject); setMessage(w.message); setRunId(id); }} />
         </details>
         <label className="field">Subject<input value={shownSubject} onChange={(e) => setSubject(e.target.value)} /></label>
         <label className="field">Message<textarea rows={9} value={shownMessage} onChange={(e) => setMessage(e.target.value)} /></label>
@@ -350,11 +429,29 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
         <ErrorNote error={preview.error} />
         <MailWindow from={`${me.name} <${me.email}>`} to={to} subject={preview.data?.subject ?? ""} html={preview.data?.html ?? ""} look={look} />
         {preview.data && <Notices fixes={preview.data.fixes} warnings={preview.data.warnings} />}
-        <div className="send-box">
-          <strong>Send it from Outlook</strong>
-          <p>Open a new email, choose <b>SignGuard</b> on the ribbon, then <b>Occasions</b>. The panel puts this subject, message and signature into the email. You review it and press Send yourself.</p>
+        {preview.data && (
           <div className="row">
-            <button type="button" className="secondary" onClick={copy} disabled={!preview.data}>Copy message and signature</button>
+            <span className="sub">Signature: <strong>{preview.data.signature_template ?? "none"}</strong></span>
+            {!!preview.data.choices?.length && (
+              <label className="field inline">Use another
+                <select value={choice ?? ""} onChange={(e) => setChoice(e.target.value ? Number(e.target.value) : null)}>
+                  <option value="">{t?.signature_name ? `Template's (${t.signature_name})` : "The usual one"}</option>
+                  {preview.data.choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select></label>
+            )}
+          </div>
+        )}
+        <div className="send-box">
+          <strong>6. Approve and send</strong>
+          {preview.data && (preview.data.ready ? (
+            <div className="note good" role="status">Ready: subject, message and signature passed SignGuard's checks.</div>
+          ) : (
+            <div className="note bad" role="alert"><strong>Fix before sending:</strong>
+              <ul>{(preview.data.blocking ?? []).map((b) => <li key={b}>{b}</li>)}{!preview.data.signature_html && <li>No signature applies to this email</li>}</ul></div>
+          ))}
+          <p>In Outlook: open a new email, choose <b>SignGuard</b> on the ribbon, then <b>Occasions</b>. The panel checks the message again, puts the subject, message and signature into the email, and you press Send yourself.</p>
+          <div className="row">
+            <button type="button" className="secondary" onClick={copy} disabled={!preview.data?.ready}>Approve and copy</button>
             {copied && <span className="sub" role="status">{copied}</span>}
           </div>
           <p className="sub">For Gmail or other apps: copy, paste into a new email and add the subject. SignGuard doesn't send email for you.</p>

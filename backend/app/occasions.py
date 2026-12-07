@@ -34,7 +34,23 @@ OCCASIONS: dict[str, str] = {
     "congratulations": "Congratulations",
     "customer_appreciation": "Customer appreciation",
     "announcement": "Company announcement",
+    "meeting_follow_up": "Meeting follow-up",
+    "business_introduction": "Business introduction",
+    "marketing": "Marketing campaign",
+    "professional": "Professional communication",
+    "custom": "Custom prompt",
 }
+# How the prompt library groups the purposes.
+CATEGORIES: dict[str, list[str]] = {
+    "Celebrations": ["birthday", "work_anniversary", "wedding_anniversary", "festival"],
+    "Team moments": ["onboarding", "promotion", "achievement", "congratulations", "farewell", "retirement"],
+    "Business": ["customer_appreciation", "meeting_follow_up", "business_introduction", "marketing",
+                 "announcement", "professional"],
+    "Your own": ["custom"],
+}
+# Written to someone (a customer, a contact), not about a colleague.
+TO_SOMEONE = {"customer_appreciation", "meeting_follow_up", "business_introduction", "marketing", "professional"}
+MAX_PROMPT = 1000
 TONES: dict[str, str] = {
     "warm": "Warm", "formal": "Formal", "celebratory": "Celebratory", "heartfelt": "Heartfelt", "concise": "Short and simple",
 }
@@ -54,6 +70,8 @@ PLACEHOLDERS: dict[str, str] = {
 }
 MAX_SUBJECT = 120
 MAX_MESSAGE = 3000
+# "[add the details here]": text left for the sender to fill in; blocks inserting until replaced.
+_GAP = re.compile(r"\[(?:add|insert|your)\b[^\]]*\]", re.I)
 _VAR = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 _TAGS = re.compile(r"<[^>]+>")
 
@@ -104,6 +122,22 @@ def problems(subject: str, message: str) -> list[str]:
     unknown = sorted({k for k in _VAR.findall(subject + " " + message) if k not in PLACEHOLDERS})
     if unknown:
         out.append("Unknown placeholders: " + ", ".join(unknown))
+    return out
+
+
+def blocking(subject: str, message: str, values: dict[str, str]) -> list[str]:
+    """What must be fixed before the filled-in message goes into an email (checked again at insert)."""
+    out = []
+    if not subject.strip():
+        out.append("Add a subject")
+    if not message.strip():
+        out.append("Add a message")
+    missing = sorted({k for k in _VAR.findall(subject + " " + message) if not values.get(k)})
+    if missing:
+        out.append("No value for: " + ", ".join(k.replace("_", " ") for k in missing) + ". Fill it in or edit the text")
+    gaps = sorted(set(_GAP.findall(subject + " " + message)))
+    if gaps:
+        out.append("Replace the text in brackets: " + ", ".join(gaps[:3]))
     return out
 
 
@@ -213,6 +247,29 @@ _PHRASES: dict[str, list[tuple[str, str]]] = {
         ("Important news from {{company}}", "I wanted to let you know about an important update. [Add the details of the announcement here.]"),
         ("Announcing: [add the headline]", "We're excited to announce [add the details here]. Please reach out if you have any questions."),
     ],
+    "meeting_follow_up": [
+        ("Following up on our meeting", "Thank you for your time today. As discussed, [add the agreed next steps]. Please let me know if I've missed anything."),
+        ("Next steps from today's meeting", "It was good to speak with you. Here is a short summary of what we agreed: [add the summary]. I'll follow up by [add the date]."),
+        ("Thank you for meeting with {{company}}", "Thank you for meeting with us. I've noted your questions and will come back to you on [add the open points] shortly."),
+    ],
+    "business_introduction": [
+        ("Introducing {{company}}", "I'm {{sender_name}}, {{sender_title}} at {{company}}. I'm reaching out because [add why you're contacting them]. Would you be open to a short call?"),
+        ("A quick introduction from {{company}}", "I'd like to introduce myself and {{company}}. We help organisations like yours with [add what you offer]. I'd welcome the chance to learn about your priorities."),
+        ("Could we help with [add the topic]?", "I'm {{sender_name}} from {{company}}. Based on [add the reason], I think we could help with [add the topic]. Are you free for a 20-minute conversation next week?"),
+    ],
+    "marketing": [
+        ("[add the headline] from {{company}}", "We're pleased to share [add the offer or news]. [Add one line on why it matters to them.] Take a look and let me know if you'd like to know more."),
+        ("Something new from {{company}}", "I wanted you to be among the first to hear about [add the product, event or offer]. It's designed to [add the benefit]."),
+        ("You're invited: [add the event]", "We'd love you to join us for [add the event] on {{occasion_date}}. [Add what they'll get from it.] Reply to this email to reserve your place."),
+    ],
+    "professional": [
+        ("[add the subject]", "I hope you're well. I'm writing about [add the topic]. [Add the details or your request.] Thank you for your help."),
+        ("Quick update: [add the topic]", "A short update on [add the topic]: [add the update]. Please let me know if you have any questions."),
+        ("Request: [add what you need]", "Could you please help with [add what you need] by [add the date]? Let me know if you need anything from me."),
+    ],
+    "custom": [
+        ("[add the subject]", "[Add your message here.]"),
+    ],
 }
 
 
@@ -225,6 +282,8 @@ def builtin(occasion: str, tone: str, count: int = 3) -> list[dict[str, str]]:
         greeting = _OPEN[tone]
         if occasion == "customer_appreciation" and tone != "celebratory":
             greeting = "Dear {{honoree_first_name}},"
+        elif occasion in TO_SOMEONE - {"customer_appreciation"}:
+            greeting = "Dear {{honoree_first_name}}," if tone in ("formal", "heartfelt") else "Hi {{honoree_first_name}},"
         elif occasion == "announcement":  # to a group, not one person
             greeting = {"formal": "Dear colleagues,", "concise": "Hi all,"}.get(tone, "Hi everyone,")
         out.append({"subject": subject, "message": f"{greeting}\n\n{middle}\n\n{_CLOSE[tone]}"})
@@ -233,18 +292,22 @@ def builtin(occasion: str, tone: str, count: int = 3) -> list[dict[str, str]]:
 
 # ---------------------------------------------------------------- wording: Claude
 
-SYSTEM = """You write short, professional workplace email messages for occasions (birthdays, anniversaries,
-festivals, farewells and so on). Reply with JSON only: {"variants": [{"subject": "...", "message": "..."}]}.
+SYSTEM = """You write short, professional workplace email messages: occasions (birthdays, anniversaries,
+festivals, farewells), and business emails (follow-ups, introductions, campaigns, updates). Reply with JSON only: {"variants": [{"subject": "...", "message": "..."}]}.
 Rules: plain text only, no HTML or markdown. Use these placeholders exactly where the real values belong,
-never invent names or numbers: %s. Begin the message with a greeting line, then one or two short paragraphs,
+never invent names or numbers: %s. Where the email needs a fact you don't know (a date, a product, next steps),
+write a short gap in square brackets starting with "add", e.g. [add the agreed next steps]. Begin the message with a greeting line, then one or two short paragraphs,
 then a closing line such as "Warm wishes," (no name after it; the email signature follows). Paragraphs are
 separated by a blank line. Keep each message under 120 words and each subject under 80 characters. Be inclusive
 and respectful; never mention age, religion beyond the festival itself, health, or anything private."""
 
 
-def _claude(occasion: str, tone: str, language: str, count: int, notes: str) -> list[dict[str, str]]:
-    ask = (f"Occasion: {OCCASIONS.get(occasion, occasion)}. Tone: {TONES.get(tone, tone)}. Language: {language}. "
-           f"Write {count} clearly different variations.")
+def _claude(occasion: str, tone: str, language: str, count: int, notes: str, prompt: str = "") -> list[dict[str, str]]:
+    purpose = f"What to write (the sender's own instructions): {prompt[:MAX_PROMPT]}" if occasion == "custom" \
+        else f"Purpose: {OCCASIONS.get(occasion, occasion)}"
+    ask = f"{purpose}. Tone: {TONES.get(tone, tone)}. Language: {language}. Write {count} clearly different variations."
+    if occasion in TO_SOMEONE:
+        ask += " The email is written to {{honoree_name}} (address them by {{honoree_first_name}})."
     if notes:
         ask += f"\nExtra context from the sender (use it, but keep placeholders for names and dates): {notes[:500]}"
     resp = httpx.post(
@@ -265,8 +328,10 @@ def _claude(occasion: str, tone: str, language: str, count: int, notes: str) -> 
     return out
 
 
-def generate(occasion: str, tone: str = "warm", language: str = "English", count: int = 3, notes: str = "") -> dict[str, Any]:
-    """Wordings with placeholders, each tidied. engine says who wrote them: "claude" or "built-in"."""
+def generate(occasion: str, tone: str = "warm", language: str = "English", count: int = 3, notes: str = "",
+             prompt: str = "") -> dict[str, Any]:
+    """Wordings with placeholders, each tidied. engine says who wrote them: "claude" or "built-in".
+    A custom prompt (occasion "custom") needs the AI; without it a blank starting point comes back, clearly marked."""
     occasion = occasion if occasion in OCCASIONS else "congratulations"
     tone = tone if tone in TONES else "warm"
     count = max(1, min(int(count or 3), 3))
@@ -275,13 +340,15 @@ def generate(occasion: str, tone: str = "warm", language: str = "English", count
     engine = "built-in"
     if settings.anthropic_api_key:
         try:
-            variants, engine = _claude(occasion, tone, language or "English", count, notes or ""), "claude"
+            variants, engine = _claude(occasion, tone, language or "English", count, notes or "", prompt or ""), "claude"
         except Exception as exc:  # never leave the person without wording
             log.warning("Occasion AI failed, using built-in wording: %s", exc)
             notice = "The AI service didn't answer, so ready-made wording is shown."
     if not variants:
         variants = builtin(occasion, tone, count)
-        if (language or "English") != "English":
+        if occasion == "custom":
+            notice = notice or "Custom prompts are written by the AI service, which isn't set up (ANTHROPIC_API_KEY). Here's a blank starting point."
+        elif (language or "English") != "English":
             notice = notice or f"Ready-made wording is in English only; {language} needs the AI service (ANTHROPIC_API_KEY)."
     out = []
     for v in variants:
@@ -370,6 +437,8 @@ def starters(image_base: str, brand_hex: str, website: str) -> list[dict[str, An
     from . import greetings
     out = []
     for occasion, label in OCCASIONS.items():
+        if occasion not in greetings.WORDS:  # business purposes and custom prompts have no starter
+            continue
         tone = STARTER_TONES.get(occasion, "warm")
         wordings = builtin(occasion, tone, 3)
         head, *rest = wordings

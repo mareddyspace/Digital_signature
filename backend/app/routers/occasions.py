@@ -6,6 +6,7 @@ Who can do what:
 - Occasion managers (admins, plus the people an admin lists, e.g. HR): the library, people's birthdays and
   joining dates, festival/company days, the calendar and scheduling.
 - Admins: approve or reject templates, choose the managers.
+Prompt library: everyone's own prompt history (each generation is kept, and can be starred) and starred templates.
 Nothing here sends email. Scheduled messages wait in the sender's Outlook panel for them to review and send.
 """
 import csv
@@ -16,14 +17,15 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import audit, automation, extras, occasions, signature
 from ..auth import current_user, require_role
 from ..config import settings
 from ..db import get_db
-from ..models import AuditEvent, Employee, OccasionDay, OccasionSchedule, OccasionTemplate, Setting, Template, utcnow
+from ..models import (AuditEvent, Employee, OccasionDay, OccasionFavourite, OccasionSchedule, OccasionTemplate, PromptRun,
+                      Setting, Template, utcnow)
 
 router = APIRouter(prefix="/api/occasions", tags=["occasions"])
 MANAGERS_KEY = "occasions.managers"
@@ -72,7 +74,10 @@ def _404(what: str = "Not found"):
 def catalogue(db: Session = Depends(get_db), user: Employee = Depends(current_user)):
     return {
         "occasions": occasions.OCCASIONS, "tones": occasions.TONES, "languages": occasions.LANGUAGES,
-        "placeholders": occasions.PLACEHOLDERS,
+        "placeholders": occasions.PLACEHOLDERS, "categories": occasions.CATEGORIES,
+        "to_someone": sorted(occasions.TO_SOMEONE),
+        "favourite_templates": sorted(db.scalars(select(OccasionFavourite.template_id)
+                                                 .where(OccasionFavourite.employee_email == user.email))),
         "engine": "claude" if settings.anthropic_api_key else "built-in",
         "can_manage": is_manager(db, user), "can_approve": user.role == "admin",
         "approval_mode": automation.approval_mode(db),
@@ -286,7 +291,8 @@ def add_starters(db: Session = Depends(get_db), user: Employee = Depends(manager
         audit.record(db, user.email, "occasion.starters_added", "occasion_template", "", count=len(added),
                      names=[t.name for t in added])
     db.commit()
-    return {"added": [template_out(db, t) for t in added], "skipped": len(occasions.OCCASIONS) - len(added)}
+    return {"added": [template_out(db, t) for t in added],
+            "skipped": len(occasions.starters(settings.base_url, colour, brand.website or "")) - len(added)}
 
 
 @router.post("/templates/{template_id}/duplicate")
@@ -320,6 +326,7 @@ def delete_template(template_id: int, db: Session = Depends(get_db), user: Emplo
             db.scalar(select(func.count()).select_from(OccasionDay).where(OccasionDay.template_id == t.id)):
         raise HTTPException(409, "This template has history (calendar days or past messages). Edit it instead of deleting.")
     audit.record(db, user.email, "occasion.template_deleted", "occasion_template", t.id, name=t.name)
+    db.execute(delete(OccasionFavourite).where(OccasionFavourite.template_id == t.id))
     db.delete(t)
     db.commit()
     return {"ok": True}
@@ -423,11 +430,104 @@ class GenerateIn(BaseModel):
     language: str = Field(default="English", max_length=40)
     count: int = Field(default=3, ge=1, le=3)
     notes: str = Field(default="", max_length=500)
+    # The person's own instructions, for occasion "custom".
+    prompt: str = Field(default="", max_length=occasions.MAX_PROMPT)
+
+    @field_validator("occasion")
+    @classmethod
+    def _occasion(cls, v: str) -> str:
+        if v not in occasions.OCCASIONS:
+            raise ValueError("Unknown purpose")
+        return v
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, v: str) -> str:
+        if v not in occasions.LANGUAGES:
+            raise ValueError("Unsupported language")
+        return v
+
+
+def run_out(r: PromptRun) -> dict:
+    try:
+        variants = [v for v in json.loads(r.variants or "[]") if isinstance(v, dict)]
+    except ValueError:
+        variants = []
+    return {"id": r.id, "occasion": r.occasion, "occasion_label": occasions.OCCASIONS.get(r.occasion, r.occasion),
+            "tone": r.tone, "language": r.language, "prompt": r.prompt, "notes": r.notes, "engine": r.engine,
+            "variants": variants, "favourite": r.favourite, "created_at": r.created_at}
+
+
+HISTORY_KEEP = 50  # per person; starred runs are always kept
 
 
 @router.post("/generate")
 def generate(body: GenerateIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
-    return occasions.generate(body.occasion, body.tone, body.language, body.count, body.notes)
+    """Wording for a purpose (or the person's own prompt). Every run goes into their prompt history."""
+    if body.occasion == "custom" and not body.prompt.strip():
+        raise HTTPException(422, {"problems": ["Describe what to write"]})
+    out = occasions.generate(body.occasion, body.tone, body.language, body.count, body.notes, body.prompt.strip())
+    run = PromptRun(employee_email=user.email, occasion=body.occasion, tone=body.tone if body.tone in occasions.TONES else "warm",
+                    language=body.language, prompt=body.prompt.strip(), notes=body.notes.strip(), engine=out["engine"],
+                    variants=json.dumps([{"subject": v["subject"], "message": v["message"]} for v in out["variants"]]))
+    db.add(run)
+    db.flush()
+    old = db.scalars(select(PromptRun.id).where(PromptRun.employee_email == user.email, PromptRun.favourite.is_(False))
+                     .order_by(PromptRun.id.desc()).offset(HISTORY_KEEP)).all()
+    if old:
+        db.execute(delete(PromptRun).where(PromptRun.id.in_(old)))
+    db.commit()
+    return {**out, "run_id": run.id}
+
+
+@router.get("/history")
+def history(favourites: bool = False, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Your own prompt history: starred first, then newest (only yours: nobody else sees what you asked for)."""
+    q = select(PromptRun).where(PromptRun.employee_email == user.email)
+    if favourites:
+        q = q.where(PromptRun.favourite.is_(True))
+    return [run_out(r) for r in db.scalars(q.order_by(PromptRun.favourite.desc(), PromptRun.id.desc()).limit(HISTORY_KEEP))]
+
+
+class FavouriteIn(BaseModel):
+    favourite: bool
+
+
+def _own_run(db: Session, run_id: int, user: Employee) -> PromptRun:
+    r = db.get(PromptRun, run_id)
+    if r is None or r.employee_email != user.email:
+        _404()
+    return r
+
+
+@router.put("/history/{run_id}/favourite")
+def favourite_run(run_id: int, body: FavouriteIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    r = _own_run(db, run_id, user)
+    r.favourite = body.favourite
+    db.commit()
+    return run_out(r)
+
+
+@router.delete("/history/{run_id}")
+def delete_run(run_id: int, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    db.delete(_own_run(db, run_id, user))
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/templates/{template_id}/favourite")
+def favourite_template(template_id: int, body: FavouriteIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Star a template you can use (or, for managers, any template) so it's listed first."""
+    t = db.get(OccasionTemplate, template_id)
+    if t is None or not (usable(t, user) or is_manager(db, user)):
+        _404("Template not found")
+    row = db.get(OccasionFavourite, (user.email, t.id))
+    if body.favourite and row is None:
+        db.add(OccasionFavourite(employee_email=user.email, template_id=t.id))
+    elif not body.favourite and row is not None:
+        db.delete(row)
+    db.commit()
+    return {"template_id": t.id, "favourite": body.favourite}
 
 
 class ComposeIn(BaseModel):
@@ -448,6 +548,8 @@ class ComposeIn(BaseModel):
     message_type: Literal["new", "reply", "forward"] = "new"
     from_email: str | None = None
     schedule_id: int | None = None
+    # Another signature the person picked: only one of the admin's Outlook choices for this kind of email.
+    choice: int | None = None
 
 
 def _values(db: Session, user: Employee, body: ComposeIn, occasion: str, schedule: OccasionSchedule | None) -> dict[str, str]:
@@ -508,20 +610,25 @@ def compose(body: ComposeIn, db: Session = Depends(get_db), user: Employee = Dep
         message, values, image_url=t.image_url if t else "", image_alt=t.image_alt if t else "",
         cta_text=t.cta_text if t else "", cta_url=t.cta_url if t else "",
         font=brand.font_family, color=brand.primary_color)
+    # A signature the person picked wins over the template's own (build allows only the admin's choices).
     sig = signature.build(db, user, body.recipients, body.message_type, body.from_email, dry_run=True,
-                          source="simulator", occasion_template_id=t.signature_template_id if t else None)
-    missing = sorted({k for k in occasions._VAR.findall(subject + " " + message) if not values.get(k)})
+                          source="simulator", choice=body.choice,
+                          occasion_template_id=t.signature_template_id if t and not body.choice else None)
     warnings = list(sig.warnings)
-    if missing:
-        warnings.append("No value for: " + ", ".join(missing) + ". Fill them in or edit the text.")
+    blocking = occasions.blocking(subject, message, values)
     if t and t.status != "approved":
-        warnings.append(f"This template is {t.status}; it can't be inserted into email until it's approved.")
+        blocking.append(f"This template is {t.status}; it can't go into an email until it's approved")
+    if body.choice and sig.template_name and body.choice not in [c["id"] for c in sig.choices]:
+        warnings.append("That signature isn't one of your choices for this email, so the usual one is used.")
     return {
         "template_id": t.id if t else None, "occasion": occasion, "usable": usable(t, user) if t else False,
         "subject": occasions.fill(subject, values), "message": occasions.fill(message, values),
         "raw_subject": subject, "raw_message": message, "values": values,
         "message_html": block, "signature_html": sig.html, "signature_template": sig.template_name,
         "html": f"{block}<br>{sig.html}", "fixes": fixes, "warnings": warnings,
+        # Checked before it goes into an email: the panel won't insert while anything is listed here.
+        "blocking": blocking, "ready": not blocking and bool(sig.html),
+        "recipient_type": sig.recipient_type, "choices": sig.choices,
     }
 
 
@@ -552,13 +659,20 @@ def preview(body: PreviewIn, db: Session = Depends(get_db), user: Employee = Dep
 
 
 class UsedIn(BaseModel):
-    template_id: int
+    template_id: int | None = None
     schedule_id: int | None = None
+    run_id: int | None = None
 
 
 @router.post("/used")
 def mark_used(body: UsedIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
-    """The Outlook panel put an occasion message into an email (the person still decides to send it)."""
+    """The Outlook panel put an occasion message into an email (the person still decides to send it).
+    Without a template (their own words or a prompt from their history) it's recorded against the prompt."""
+    if body.template_id is None:
+        run = _own_run(db, body.run_id, user) if body.run_id else None
+        audit.record(db, user.email, "prompt.used", "prompt_run", run.id if run else "", occasion=run.occasion if run else "")
+        db.commit()
+        return {"ok": True}
     t = db.get(OccasionTemplate, body.template_id)
     if not usable(t, user):
         _404("Template not found")
