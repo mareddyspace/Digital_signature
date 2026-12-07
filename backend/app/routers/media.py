@@ -53,6 +53,16 @@ def contact_icon(kind: str, color: str, size: int):
                     headers={**CACHE, "Cache-Control": "public, max-age=604800, immutable"})
 
 
+@router.get("/greetings/{occasion}/{color}.png", include_in_schema=False)
+def greeting_banner(occasion: str, color: str):
+    """Occasion greeting banner in a brand colour (greetings.py). Public: email apps fetch it."""
+    from .. import greetings
+    if occasion not in greetings.WORDS or not HEX6.match(color):
+        raise HTTPException(404, "Not found")
+    return Response(greetings.banner(occasion, color.lower()), media_type="image/png",
+                    headers={**CACHE, "Cache-Control": "public, max-age=604800"})
+
+
 @router.get("/icons/o/{network}/{variant}/{frame}/{tile}/{size}.png", include_in_schema=False)
 def official_icon(network: str, variant: str, frame: str, tile: str, size: int, db: Session = Depends(get_db)):
     """The Brand kit's official icon for a network (colour, black or white version) in a frame.

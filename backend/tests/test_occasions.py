@@ -292,3 +292,33 @@ def test_manager_tools_preview_signatures_and_images(client, hr):
     assert "/img/" in img["url"]
     t = _template(client, KIRAN, name="With image", image_url=img["url"], image_alt="A dot")  # SignGuard's own image is accepted
     _drop(client, t)
+
+
+def test_starter_library_adds_one_draft_per_occasion_once(client, hr):
+    """The starter library: 12 drafts (one per occasion) with wording, 3 variations, a SignGuard banner;
+    only managers may add it; running it again adds nothing; drafts aren't shared until approved."""
+    import io
+    from PIL import Image
+    assert client.post(f"{BASE}/templates/starters", headers=SARA).status_code == 403
+    r = client.post(f"{BASE}/templates/starters", headers=hr)
+    assert r.status_code == 200, r.text
+    added = r.json()["added"]
+    try:
+        cat = client.get(f"{BASE}/catalogue", headers=hr).json()
+        assert {t["occasion"] for t in added} == set(cat["occasions"]) and len(added) == 12
+        for t in added:
+            assert t["status"] == "draft" and t["subject"] and t["message"]
+            assert t["occasion"] == "announcement" or "{{honoree_first_name}}" in t["message"] + t["subject"]
+            assert len(t["variants"]) == 2 and "/greetings/" in t["image_url"] and t["image_alt"]
+        again = client.post(f"{BASE}/templates/starters", headers=hr).json()
+        assert again["added"] == [] and again["skipped"] == 12
+        # Not shared with employees until approved.
+        assert not [x for x in client.get(f"{BASE}/templates", headers=SARA).json() if x["id"] in {t["id"] for t in added}]
+        # The banners are real PNGs at 2x, and unknown occasions or colours are refused.
+        b = client.get("/" + added[0]["image_url"].split("/", 3)[3])
+        assert b.status_code == 200 and Image.open(io.BytesIO(b.content)).size == (1200, 300)
+        assert client.get("/greetings/birthday/zzzzzz.png").status_code == 404
+        assert client.get("/greetings/party/1d72d2.png").status_code == 404
+    finally:
+        for t in added:
+            client.delete(f"{BASE}/templates/{t['id']}", headers=hr)

@@ -385,6 +385,12 @@ function Library({ cat, me }: { cat: Catalogue; me: Employee }) {
   const pending = (list.data ?? []).filter((t) => t.status === "pending").length;
   const ownWork = (t: OTemplate) => [t.created_by, t.updated_by, t.submitted_by].includes(me.email);
   const canApprove = (t: OTemplate) => cat.can_approve && t.status === "pending" && !(cat.approval_mode === "two_admins" && ownWork(t));
+  // The starter library: one draft per occasion that isn't in the library yet.
+  const missing = Object.keys(cat.occasions).filter((k) => !counts[k]).length;
+  const addStarters = () => run(async () => {
+    const r = await api<{ added: OTemplate[] }>("/occasions/templates/starters", { method: "POST" });
+    return r;
+  }, "Starter templates added as drafts. Review each one, then submit it for approval.");
 
   return (
     <>
@@ -398,12 +404,18 @@ function Library({ cat, me }: { cat: Catalogue; me: Employee }) {
             <button key={k} className={`chip ${filter === k ? "selected" : ""}`} onClick={() => setFilter(k)}>{mark(k)} {label}</button>
           ))}
         </div>
-        {cat.can_manage && <button onClick={() => setEdit({ ...BLANK })}>New template</button>}
+        {cat.can_manage && <span className="row tight">
+          {missing > 0 && <button className="secondary" disabled={busy} onClick={addStarters}>Add starter templates ({missing})</button>}
+          <button onClick={() => setEdit({ ...BLANK })}>New template</button>
+        </span>}
       </div>
       {list.data === null ? <Skeleton lines={4} /> : rows.length === 0 ? (
         <EmptyState title={cat.can_manage ? "No templates here yet" : "No occasion templates are shared with you yet"}
-          detail={cat.can_manage ? "Create one: pick the occasion, let AI suggest the wording, choose a signature and image, then submit it for approval." : "HR adds templates here once they're approved. You can still write your own message."}
-          action={cat.can_manage ? <button onClick={() => setEdit({ ...BLANK })}>New template</button> : undefined} />
+          detail={cat.can_manage ? "Start with the starter library (one ready-made template per occasion, with a greeting banner in your brand colour), or create your own." : "HR adds templates here once they're approved. You can still write your own message."}
+          action={cat.can_manage ? <span className="row tight">
+            <button disabled={busy} onClick={addStarters}>Add the starter library</button>
+            <button className="secondary" onClick={() => setEdit({ ...BLANK })}>New template</button>
+          </span> : undefined} />
       ) : (
         <div className="occ-grid">
           {rows.map((t) => (

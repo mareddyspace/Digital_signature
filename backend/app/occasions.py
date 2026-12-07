@@ -351,3 +351,35 @@ def date_label(d: date) -> str:
 
 def window(today: date, days: int) -> date:
     return today + timedelta(days=max(0, min(days, 366)))
+
+
+# ---------------------------------------------------------------- the starter library
+
+# One ready-made template per occasion: the tone it reads best in, and a button where one makes sense.
+STARTER_TONES: dict[str, str] = {
+    "birthday": "celebratory", "work_anniversary": "warm", "wedding_anniversary": "heartfelt", "festival": "warm",
+    "onboarding": "warm", "promotion": "celebratory", "achievement": "celebratory", "farewell": "heartfelt",
+    "retirement": "heartfelt", "congratulations": "warm", "customer_appreciation": "formal", "announcement": "formal",
+}
+STARTER_BUTTONS: dict[str, str] = {"customer_appreciation": "Visit our website", "announcement": "Read more"}
+
+
+def starters(image_base: str, brand_hex: str, website: str) -> list[dict[str, Any]]:
+    """The starter templates, ready to save as drafts. Wording from the built-in set (three variations each),
+    a greeting banner SignGuard draws in the brand colour, and a button to the company website where it fits."""
+    from . import greetings
+    out = []
+    for occasion, label in OCCASIONS.items():
+        tone = STARTER_TONES.get(occasion, "warm")
+        wordings = builtin(occasion, tone, 3)
+        head, *rest = wordings
+        button = STARTER_BUTTONS.get(occasion, "") if website.lower().startswith("https://") else ""
+        out.append({
+            "name": f"{label} \u2013 starter",
+            "occasion": occasion, "tone": tone, "language": "English",
+            "subject": head["subject"], "message": head["message"], "variants": rest,
+            "image_url": f"{image_base}/greetings/{occasion}/{brand_hex}.png",
+            "image_alt": f"{greetings.WORDS[occasion][0]} banner",
+            "cta_text": button, "cta_url": website if button else "",
+        })
+    return out

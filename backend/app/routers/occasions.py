@@ -154,7 +154,7 @@ class TemplateIn(BaseModel):
     def _url(cls, v: str) -> str:
         v = v.strip()
         # https, or an image uploaded to SignGuard (http://localhost while running on a PC).
-        if v and not (v.lower().startswith("https://") or v.startswith(f"{settings.base_url}/img/")):
+        if v and not (v.lower().startswith("https://") or v.startswith((f"{settings.base_url}/img/", f"{settings.base_url}/greetings/"))):
             raise ValueError("Use an https:// address")
         return v
 
@@ -263,6 +263,30 @@ def update_template(template_id: int, body: TemplateIn, db: Session = Depends(ge
     audit.record(db, user.email, "occasion.template_changed", "occasion_template", t.id, was=was)
     db.commit()
     return {**template_out(db, t), "fixes": fixes}
+
+
+@router.post("/templates/starters")
+def add_starters(db: Session = Depends(get_db), user: Employee = Depends(manager)):
+    """Add the starter library: one draft template per occasion, with wording, a greeting banner in the brand
+    colour and a button where it fits. Drafts only: each still needs approval. Skips any already added."""
+    brand = extras.get_brand(db)
+    colour = (brand.primary_color or "#2878d0").lstrip("#").lower()
+    colour = colour if len(colour) == 6 and all(c in "0123456789abcdef" for c in colour) else "2878d0"
+    have = set(db.scalars(select(OccasionTemplate.name)))
+    added = []
+    for item in occasions.starters(settings.base_url, colour, brand.website or ""):
+        if item["name"] in have:
+            continue
+        t = OccasionTemplate(created_by=user.email, updated_by=user.email, status="draft")
+        _apply(db, t, TemplateIn(**item))
+        db.add(t)
+        db.flush()
+        added.append(t)
+    if added:
+        audit.record(db, user.email, "occasion.starters_added", "occasion_template", "", count=len(added),
+                     names=[t.name for t in added])
+    db.commit()
+    return {"added": [template_out(db, t) for t in added], "skipped": len(occasions.OCCASIONS) - len(added)}
 
 
 @router.post("/templates/{template_id}/duplicate")

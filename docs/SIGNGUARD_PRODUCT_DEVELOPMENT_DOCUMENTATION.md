@@ -1374,3 +1374,26 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 **Open items**
 - nexusai-db also holds NexusAI's database: don't delete it until NexusAI has moved.
 - Its password was pasted into a chat on 7 Dec. Treat it as exposed until the database is deleted.
+
+### 4.57 Occasion starter library and greeting banners (7 Dec)
+
+**Problem found on live:** the occasion template library had 0 templates, so employees had nothing to pick.
+
+**Built**
+- `greetings.py` + `GET /greetings/{occasion}/{hex}.png` (public, cached 7 days):
+  - a 600×150 banner drawn at 2× (1200×300 PNG, 16–21 KB) in the Brand kit colour with a warm gold accent;
+  - a headline ("Happy Birthday", "Welcome Aboard", "Company Update", …), a short line under it, and abstract shapes per occasion (confetti, rings, rays, bars);
+  - no photos, people or logos, so nothing to license; PNG, so it shows in Outlook.
+- `occasions.starters()` + `POST /api/occasions/templates/starters` (occasion managers only):
+  - adds one **draft** per occasion: "<Occasion> – starter";
+  - the tone suited to it, the built-in wording plus 2 variations, the banner, and "Visit our website" / "Read more" buttons for customer appreciation and announcements;
+  - skips templates already added; drafts still need approval before anyone can use them; audited.
+- Template images may now be SignGuard banners (`{base_url}/greetings/…`) as well as uploads and https addresses.
+- Occasions → Library: an "Add starter templates (n)" button, and "Add the starter library" when the library is empty.
+
+**Checked locally:**
+- All 12 banners rendered and inspected by eye. A first version had a muddy khaki accent and clipped circles; both fixed.
+- `starters()` returns 12 complete templates.
+- py_compile and `tsc` pass.
+
+**Test:** `test_starter_library_adds_one_draft_per_occasion_once`. Not yet run (owner runs pytest).
