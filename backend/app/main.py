@@ -12,10 +12,13 @@ from . import trust
 from .config import settings
 from .db import SessionLocal, engine
 from . import automation, migrate
-from .routers import addin, admin, assets, integrations, outlook_files, platform, trust_routes, verify
+from .routers import addin, admin, assets, blocks, integrations, outlook_files, platform, trust_routes, verify
 from .routers import feedback as feedback_routes
 from .routers import media
 from .routers import occasions as occasions_routes
+from .routers import quality as quality_routes
+from .routers import mail as mail_routes
+from .routers import autosend as autosend_routes
 from .seed import seed, seed_platform
 
 log = logging.getLogger("signguard")
@@ -30,6 +33,17 @@ async def _expiry_loop() -> None:
                 automation.run_scheduled(db)
         except Exception:  # keep the loop alive; the next tick retries
             log.exception("Delegation expiry check failed")
+        try:
+            # Automatic emails talk to Microsoft, so they run off the event loop.
+            await asyncio.to_thread(_autosend_once)
+        except Exception:
+            log.exception("Automatic emails failed")
+
+
+def _autosend_once() -> None:
+    from . import autosend
+    with SessionLocal() as db:
+        autosend.run_due(db)
 
 
 @asynccontextmanager
@@ -96,6 +110,10 @@ app.include_router(assets.router)
 app.include_router(feedback_routes.router)
 app.include_router(media.router)
 app.include_router(occasions_routes.router)
+app.include_router(blocks.router)
+app.include_router(quality_routes.router)
+app.include_router(mail_routes.router)
+app.include_router(autosend_routes.router)
 
 
 @app.get("/api/health")

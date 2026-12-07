@@ -939,3 +939,15 @@ button.icon.star[aria-pressed="false"] { color: var(--quiet); }
 .prompt-run-text .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field.inline { display: flex; gap: 8px; align-items: center; margin: 0; }
 .field.inline select { width: auto; }
+
+/* Recommendations, version comparison */
+.recs { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.compare { margin-top: 12px; display: grid; gap: 10px; }
+.change-list { list-style: none; margin: 0; padding: 0; font-size: 13px; display: grid; gap: 2px; }
+.chg.added { color: var(--good); } .chg.removed { color: var(--bad); } .chg.moved, .chg.same { color: var(--quiet); }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sent-list ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.sent-list summary, .other-ways summary { cursor: pointer; font-weight: 600; margin-top: 10px; }
+.auto-rules { display: grid; gap: 12px; }
+.auto-rule p { margin: 6px 0; }
+.sent-list-plain { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }

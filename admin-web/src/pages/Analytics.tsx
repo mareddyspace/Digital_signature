@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react";
-import { api, fmtDate } from "../api";
-import { Badge, ErrorNote, Page, StatTile, useLoad } from "../ui";
+import { api, download, fmtDate } from "../api";
+import { Badge, ErrorNote, Page, ScoreBadge, StatTile, useLoad } from "../ui";
 
 interface Data {
   days: number;
@@ -125,6 +125,7 @@ export default function Analytics() {
           </div>
         </>
       )}
+      <HealthReport />
     </Page>
   );
 }
@@ -213,5 +214,53 @@ function Bars({ rows }: { rows: { label: string; value: number }[] }) {
         </div>
       ))}
     </div>
+  );
+}
+
+interface HealthRow {
+  template_id: number; name: string; live_version: number | null; score: number; grade: string; critical: number; error: number; warning: number;
+  top_issue: string; fix: string; sealed: boolean | null; rules: number; sends_30d: number; health: "healthy" | "attention" | "broken"; problems: string[];
+}
+interface Health { generated_at: string; summary: { signatures: number; live: number; average_score: number | null; healthy: number; attention: number; broken: number; sends_30d: number }; rows: HealthRow[] }
+const HEALTH_TONE = { healthy: "good", attention: "warn", broken: "bad" } as const;
+
+/** Brand compliance and signature health, worked out live from every signature (also as a CSV report). */
+function HealthReport() {
+  const { data, error } = useLoad(() => api<Health>("/compliance/report"));
+  const [dlError, setDlError] = useState<string | null>(null);
+  return (
+    <section className="card" style={{ marginTop: 20 }}>
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>Signature health and brand compliance</h2>
+        <button className="secondary small" onClick={() => download("/compliance/report.csv", "signguard-compliance.csv").catch((e: Error) => setDlError(e.message))}>Download report (CSV)</button>
+      </div>
+      <ErrorNote error={error ?? dlError} />
+      {data && (
+        <>
+          <div className="stats">
+            <StatTile label="Healthy" value={data.summary.healthy} tone="good" />
+            <StatTile label="Need attention" value={data.summary.attention} tone={data.summary.attention ? "warn" : undefined} />
+            <StatTile label="Broken" value={data.summary.broken} tone={data.summary.broken ? "bad" : undefined} />
+            <StatTile label="Average score (live)" value={data.summary.average_score ?? "–"} />
+          </div>
+          <table className="table compact">
+            <thead><tr><th>Signature</th><th>Health</th><th>Score</th><th>Seal</th><th>Rules</th><th>Outlook sends, 30 days</th><th>Top issue and fix</th></tr></thead>
+            <tbody>{data.rows.map((r) => (
+              <tr key={r.template_id}>
+                <td>{r.name}<div className="sub">{r.live_version ? `Live v${r.live_version}` : "Not live"}</div></td>
+                <td><Badge tone={HEALTH_TONE[r.health]}>{r.health === "attention" ? "Needs attention" : r.health[0].toUpperCase() + r.health.slice(1)}</Badge>
+                  {r.problems.length > 0 && <div className="sub">{r.problems.join("; ")}</div>}</td>
+                <td><ScoreBadge score={r.score} grade={r.grade} /></td>
+                <td>{r.sealed === true ? "Intact" : r.sealed === false ? <Badge tone="bad">Broken</Badge> : <span className="sub">Not sealed</span>}</td>
+                <td>{r.rules}</td>
+                <td>{r.sends_30d}</td>
+                <td>{r.top_issue || <span className="sub">None</span>}{r.fix && <div className="sub">{r.fix}</div>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          <p className="sub">Worked out live from each signature's latest approved version, as of {fmtDate(data.generated_at)}.</p>
+        </>
+      )}
+    </section>
   );
 }

@@ -1,0 +1,26 @@
+# Wakes SignGuard on Render's free plan every 30 minutes and sends the automatic emails that are due
+# (birthdays, work anniversaries, meeting reminders). SignGuard never sends anything twice, so a late or
+# repeated run is harmless. Needs the repository secret SIGNGUARD_TICK_SECRET, the same value as
+# AUTOSEND_TICK_SECRET in Render. About 1,500 Actions minutes a month (the free private-repo allowance is 2,000).
+name: Automatic emails
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake SignGuard and send what's due
+        env:
+          TICK: ${{ secrets.SIGNGUARD_TICK_SECRET }}
+        run: |
+          if [ -z "$TICK" ]; then echo "SIGNGUARD_TICK_SECRET isn't set; nothing to do."; exit 0; fi
+          # The first request may wait while the free server wakes up (about a minute).
+          curl -fsS --retry 4 --retry-delay 20 --retry-all-errors --max-time 120 \
+            -X POST -H "X-SignGuard-Tick: $TICK" https://signguard-7qwx.onrender.com/api/autosend/tick

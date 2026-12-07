@@ -1,7 +1,7 @@
 """Database tables. All timestamps are naive UTC (see utcnow)."""
 from datetime import UTC, date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false as sa_false, true as sa_true
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, false as sa_false, true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -491,4 +491,96 @@ class OccasionFavourite(Base):
     __tablename__ = "occasion_favourites"
     employee_email: Mapped[str] = mapped_column(String(320), primary_key=True)
     template_id: Mapped[int] = mapped_column(ForeignKey("occasion_templates.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SavedBlock(Base):
+    """A reusable part of a freeform signature (a contact card, a logo with a line, a social row), saved
+    once and dropped into any signature. Inserting copies it: later changes to the block don't touch
+    signatures that already use it, so nothing changes without that signature's own approval."""
+
+    __tablename__ = "saved_blocks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    # JSON list of freeform nodes, positioned from the block's top-left corner.
+    nodes: Mapped[str] = mapped_column(Text)
+    w: Mapped[int] = mapped_column(Integer)
+    h: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SentEmail(Base):
+    """An email SignGuard sent itself (through Microsoft Graph, from the sender's own mailbox).
+    sent = Microsoft accepted it for delivery; failed = refused, with Microsoft's reason, and can be retried.
+    The body is kept only while it may need a retry, then cleared."""
+
+    __tablename__ = "sent_emails"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sender_email: Mapped[str] = mapped_column(String(320), index=True)
+    recipients: Mapped[str] = mapped_column(String(4000))
+    cc: Mapped[str] = mapped_column(String(4000), default="")
+    subject: Mapped[str] = mapped_column(String(300))
+    body_html: Mapped[str] = mapped_column(Text, default="")
+    # occasion (from the prompt library) | campaign | test
+    source: Mapped[str] = mapped_column(String(20), default="occasion")
+    template_id: Mapped[int | None] = mapped_column(Integer)
+    run_id: Mapped[int | None] = mapped_column(Integer)
+    signature_name: Mapped[str] = mapped_column(String(200), default="")
+    verification_code: Mapped[str] = mapped_column(String(20), default="")
+    # sending | sent | failed
+    status: Mapped[str] = mapped_column(String(10), default="sending", index=True)
+    error: Mapped[str] = mapped_column(String(1000), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    request_id: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class AutoSendRule(Base):
+    """An automatic email: birthdays or work anniversaries (sent on the day from one company mailbox to the
+    person), or meeting reminders (read from Outlook calendars, sent from the organiser to each attendee a set
+    number of hours before). An admin approves a rule once; after that SignGuard sends on its own. Changing an
+    approved rule makes it a draft again, so nothing new goes out without approval."""
+
+    __tablename__ = "auto_send_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # birthday | work_anniversary | meeting_reminder
+    kind: Mapped[str] = mapped_column(String(30))
+    # An approved occasion template: its wording, greeting image, button and signature.
+    template_id: Mapped[int] = mapped_column(ForeignKey("occasion_templates.id"))
+    # Birthdays and anniversaries: the company mailbox they come from (must be a person in SignGuard).
+    sender_email: Mapped[str] = mapped_column(String(320), default="")
+    # Birthdays and anniversaries: local time of day to send, and the offset from UTC (India: +330 minutes).
+    send_time: Mapped[str] = mapped_column(String(5), default="09:00")
+    utc_offset_minutes: Mapped[int] = mapped_column(Integer, default=330)
+    # Meeting reminders: hours before the start; only to attendees outside the company, or to everyone.
+    hours_before: Mapped[int] = mapped_column(Integer, default=24)
+    external_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Whose birthdays / whose meetings: comma-separated departments; empty = everyone.
+    departments: Mapped[str] = mapped_column(String(1000), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # draft | pending | approved | rejected
+    status: Mapped[str] = mapped_column(String(10), default="draft")
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[str] = mapped_column(String(320))
+    updated_by: Mapped[str] = mapped_column(String(320), default="")
+    decided_by: Mapped[str] = mapped_column(String(320), default="")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str] = mapped_column(String(1000), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AutoSend(Base):
+    """One automatic email per rule and occasion (a birthday in a year, one reminder per meeting and attendee).
+    The unique key is written before sending, so no email is ever sent twice, even by two servers at once."""
+
+    __tablename__ = "auto_sends"
+    __table_args__ = (UniqueConstraint("rule_id", "key", name="uq_auto_sends_rule_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_id: Mapped[int] = mapped_column(ForeignKey("auto_send_rules.id"), index=True)
+    key: Mapped[str] = mapped_column(String(300))
+    sent_email_id: Mapped[int | None] = mapped_column(ForeignKey("sent_emails.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

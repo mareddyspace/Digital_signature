@@ -78,6 +78,9 @@ function innerWidth(d: FreeformDesign, path: string[]): number {
 // clipboard shared across signatures in this browser tab
 let clipboard: FreeNode[] = [];
 
+/** A reusable block saved in SignGuard: nodes placed from its own top-left corner. */
+interface SavedBlock { id: number; name: string; nodes: FreeNode[]; w: number; h: number; created_by: string }
+
 interface Props {
   design: FreeformDesign; brand: Brand | null; person?: Employee; readOnly: boolean; canUpload: boolean;
   onChange: (d: FreeformDesign, key?: string) => void;
@@ -104,6 +107,13 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
   const moveableRef = useRef<Moveable>(null);
   const [targets, setTargets] = useState<HTMLElement[]>([]);
 
+  // ---- reusable blocks (shared by everyone who edits signatures)
+  const [blocks, setBlocks] = useState<SavedBlock[]>([]);
+  const [blockTick, setBlockTick] = useState(0);
+  const [blockName, setBlockName] = useState<string | null>(null);
+  const [blockNote, setBlockNote] = useState("");
+  useEffect(() => { api<SavedBlock[]>("/blocks").then(setBlocks).catch(() => setBlocks([])); }, [blockTick]);
+
   const scope = listAt(design.nodes, path);
   const scopeW = innerWidth(design, path);
   const sel = scope.filter((n) => selected.includes(n.id));
@@ -129,6 +139,40 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
     setScope([...scope, node]);
     setSelected([node.id]);
   };
+  // A block goes in as one group (Ctrl+Shift+G takes it apart); it's a copy, so editing it here
+  // never changes the saved block or other signatures.
+  const insertBlock = (b: SavedBlock) => {
+    if (readOnly) return;
+    if (b.w > scopeW) { setBlockNote(`"${b.name}" is ${b.w} px wide; only ${scopeW} px fit here.`); return; }
+    const g: FreeNode = { id: nid(), type: "group", x: 0, y: nextFreeY(), w: b.w, h: b.h, rot: 0, z: scope.length, props: {},
+      children: b.nodes.map((n) => cloneFresh(n)) };
+    setScope([...scope, g]);
+    setSelected([g.id]);
+    setBlockNote("");
+  };
+  const saveBlock = async () => {
+    const name = (blockName ?? "").trim();
+    if (!name || !sel.length) return;
+    try {
+      await api("/blocks", { body: { name, nodes: sel.map((n) => structuredClone(n)) } });
+      setBlockName(null); setBlockNote(`Saved "${name}". It's under Saved blocks for every signature.`); setBlockTick((t) => t + 1);
+    } catch (e) { setBlockNote(`Couldn't save the block: ${(e as Error).message}`); }
+  };
+  const deleteBlock = async (b: SavedBlock) => {
+    try { await api(`/blocks/${b.id}`, { method: "DELETE" }); setBlockTick((t) => t + 1); setBlockNote(`Deleted "${b.name}". Signatures that use it keep their copy.`); }
+    catch (e) { setBlockNote((e as Error).message); }
+  };
+  const blockSaver = !readOnly && (blockName === null ? (
+    <button className="secondary small" onClick={() => setBlockName("")}>Save as block</button>
+  ) : (
+    <span className="row tight ff-save-block">
+      <input autoFocus value={blockName} maxLength={100} placeholder="Block name" aria-label="Block name"
+        onChange={(e) => setBlockName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") saveBlock(); if (e.key === "Escape") setBlockName(null); }} />
+      <button className="small" disabled={!blockName.trim()} onClick={saveBlock}>Save</button>
+      <button className="link-button" onClick={() => setBlockName(null)}>Cancel</button>
+    </span>
+  ));
+
   const remove = () => { if (sel.length && !readOnly) { setScope(scope.filter((n) => !selected.includes(n.id))); setSelected([]); } };
   const duplicate = () => {
     if (!sel.length || readOnly) return;
@@ -466,6 +510,22 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
             </div>
           </div>
         ))}
+        {(blocks.length > 0 || !readOnly) && (
+          <div className="tb-group">
+            <div className="tb-title">Saved blocks</div>
+            {blocks.length === 0 ? <p className="ff-note">Select elements, then "Save as block" to reuse them in any signature.</p> : (
+              <div className="ff-blocks">
+                {blocks.map((b) => (
+                  <span key={b.id} className="ff-block">
+                    <button className="ff-tile" disabled={readOnly} title={`Insert ${b.name} (${b.w}×${b.h} px)`} onClick={() => insertBlock(b)}>{b.name}</button>
+                    {!readOnly && <button className="icon" aria-label={`Delete block ${b.name}`} title="Delete block (signatures keep their copy)" onClick={() => deleteBlock(b)}>✕</button>}
+                  </span>
+                ))}
+              </div>
+            )}
+            {blockNote && <p className="ff-note" role="status">{blockNote}</p>}
+          </div>
+        )}
       </aside>
 
       <section className="se-center">
@@ -542,6 +602,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
               <button className="secondary small" onClick={group}>Group (Ctrl+G)</button>
               <button className="secondary small" onClick={duplicate}>Duplicate</button>
               <button className="danger small" onClick={remove}>Delete</button>
+              {blockSaver}
             </div>}
           </div>
         ) : one ? (
@@ -567,6 +628,7 @@ export default function FreeformStudio({ design, brand, person, readOnly, canUpl
                 <button className="secondary small" onClick={() => reorder("front")} title="Ctrl+Shift+]">Bring to front</button>
                 <button className="secondary small" onClick={() => reorder("back")} title="Ctrl+Shift+[">Send to back</button>
                 {(one.type === "shape" || BOXES.has(one.type)) && <button className="danger small" onClick={remove}>Delete</button>}
+                {blockSaver}
               </div>
             )}
           </div>

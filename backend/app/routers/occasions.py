@@ -7,7 +7,8 @@ Who can do what:
   joining dates, festival/company days, the calendar and scheduling.
 - Admins: approve or reject templates, choose the managers.
 Prompt library: everyone's own prompt history (each generation is kept, and can be starred) and starred templates.
-Nothing here sends email. Scheduled messages wait in the sender's Outlook panel for them to review and send.
+Sending: POST /send sends the approved message from the person's own mailbox through Microsoft Graph (mailer.py);
+the Outlook panel and copying remain as other ways. Scheduled messages wait for the sender to review and send.
 """
 import csv
 import io
@@ -20,12 +21,12 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import audit, automation, extras, occasions, signature
+from .. import audit, automation, extras, mailer, occasions, signature, verification
 from ..auth import current_user, require_role
 from ..config import settings
 from ..db import get_db
 from ..models import (AuditEvent, Employee, OccasionDay, OccasionFavourite, OccasionSchedule, OccasionTemplate, PromptRun,
-                      Setting, Template, utcnow)
+                      SentEmail, Setting, Template, VerificationCode, utcnow)
 
 router = APIRouter(prefix="/api/occasions", tags=["occasions"])
 MANAGERS_KEY = "occasions.managers"
@@ -630,6 +631,69 @@ def compose(body: ComposeIn, db: Session = Depends(get_db), user: Employee = Dep
         "blocking": blocking, "ready": not blocking and bool(sig.html),
         "recipient_type": sig.recipient_type, "choices": sig.choices,
     }
+
+
+class SendIn(ComposeIn):
+    cc: list[str] = Field(default_factory=list, max_length=100)
+    # The prompt-library run the wording came from (your own), for the record.
+    run_id: int | None = None
+
+
+def _emails(values: list[str], what: str) -> list[str]:
+    out = list(dict.fromkeys(v.strip().lower() for v in values if v.strip()))
+    bad = [v for v in out if not occasions_email(v)]
+    if bad:
+        raise HTTPException(422, {"problems": [f"Not email addresses in {what}: " + ", ".join(bad[:5])]})
+    return out
+
+
+def occasions_email(v: str) -> bool:
+    import re
+    return bool(re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[a-z]{2,}", v))
+
+
+@router.post("/send")
+def send(body: SendIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Send the message from your own mailbox: subject, message, then your signature (with a verification code
+    for outside recipients). The same checks as the preview must pass first. Microsoft's answer is recorded:
+    "sent" only when Microsoft accepted it; otherwise "failed" with the reason, and it can be retried."""
+    ms = mailer.status()
+    if not ms["configured"]:
+        raise HTTPException(409, {"problems": [ms["help"]]})
+    to = _emails(body.recipients, "To")
+    cc = _emails(body.cc, "Cc")
+    if not to:
+        raise HTTPException(422, {"problems": ["Add at least one recipient"]})
+    body.recipients, body.from_email = to + cc, None  # only ever from your own mailbox
+    ready = compose(body, db, user)
+    if not ready["ready"]:
+        raise HTTPException(422, {"problems": ready["blocking"] or ["No signature applies to this email"]})
+    t = db.get(OccasionTemplate, ready["template_id"]) if ready["template_id"] else None
+    sig = signature.build(db, user, to + cc, body.message_type, None, dry_run=False, source="signguard", choice=body.choice,
+                          occasion_template_id=t.signature_template_id if t and not body.choice else None)
+    run = db.get(PromptRun, body.run_id) if body.run_id else None
+    row = SentEmail(sender_email=user.email, recipients=",".join(to), cc=",".join(cc), subject=ready["subject"][:300],
+                    body_html=f'{ready["message_html"]}<br>{sig.html}', source="occasion", template_id=t.id if t else None,
+                    run_id=run.id if run and run.employee_email == user.email else None,
+                    signature_name=sig.template_name or "", verification_code=sig.verification_code or "")
+    db.add(row)
+    db.flush()
+    mailer.deliver(row, user.entra_object_id)
+    if row.status == "sent":
+        code = db.get(VerificationCode, row.verification_code) if row.verification_code else None
+        if code and code.sent_at is None:
+            code.sent_at, code.subject_hash = utcnow(), verification.subject_hash(row.subject)
+        if body.schedule_id:
+            s = db.get(OccasionSchedule, body.schedule_id)
+            if s and s.sender_email == user.email and s.status == "scheduled":
+                s.status, s.done_at = "used", utcnow()
+        audit.record(db, user.email, "occasion.used" if t else "prompt.used", "occasion_template" if t else "prompt_run",
+                     t.id if t else (row.run_id or ""), sent_email=row.id)
+    audit.record(db, user.email, "email.sent" if row.status == "sent" else "email.send_failed", "sent_email", row.id,
+                 recipients=len(to) + len(cc), error=row.error[:200])
+    db.commit()
+    from .mail import sent_out
+    return sent_out(row)
 
 
 class PreviewIn(BaseModel):

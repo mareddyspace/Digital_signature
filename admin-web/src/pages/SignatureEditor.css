@@ -223,3 +223,15 @@ body.sg-resizing, body.sg-resizing * { cursor: col-resize !important; user-selec
 .icon-presets button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 8px; background: #fff; border: 1px solid var(--line, #e1e6ec); color: inherit; }
 .icon-presets button.on { border-color: var(--accent, #2878d0); box-shadow: 0 0 0 1px var(--accent, #2878d0); }
 .icon-preset-row { display: inline-flex; flex-wrap: wrap; gap: 5px; padding: 3px 5px; border-radius: 4px; }
+
+/* Email-app preview: what this app changes */
+.pv-notes { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--quiet); }
+.pv-notes li { margin: 2px 0; }
+
+/* Quality: how to fix, and automatic fixes */
+.pp-fix { display: block; font-size: 12px; color: var(--quiet); margin-top: 2px; }
+.fix-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fix-list .check { align-items: flex-start; gap: 8px; }
+.fix-list .sub { display: block; }
+.swatch-text { display: inline-flex; align-items: center; gap: 4px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); }

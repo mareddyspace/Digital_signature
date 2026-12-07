@@ -1426,3 +1426,84 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 **Checked locally:** py_compile on all changed Python; built-in wording for every purpose × tone; `blocking()` cases; `tsc` on the admin site; `node --check` on the add-in.
 
 **Tests:** `tests/test_prompt_library.py` (9 tests); the starter test was updated for purposes without a banner. Not yet run (owner runs pytest).
+
+### 4.59 Editor depth: reusable blocks and email-app previews (phase 2, 7 Dec)
+
+**Already there (checked, not rebuilt):** in the freeform canvas, independent selection, resize, snapping to a grid and to other elements with alignment guides and distance labels, layers with lock, group/ungroup (Ctrl+G / Ctrl+Shift+G), undo/redo, copy/paste across signatures, align, distribute, stack with a gap, and tidy up.
+
+**Built**
+- Reusable blocks (`saved_blocks`, migration 0016; `GET/POST /api/blocks`, `DELETE /api/blocks/{id}`):
+  - "Save as block" on any selection; the toolbox has a Saved blocks list.
+  - Inserting puts in a copy as one group (Ctrl+Shift+G takes it apart). Editing or deleting the block never changes signatures that already use it, so every signature keeps its own approval.
+  - Checked like a signature (`freeform.normalize`): known element types only, at most 40 elements, moved to start at 0,0.
+  - Admins and department admins save; whoever saved it, or an admin, deletes; auditors can see the list. Audited (`block.created`, `block.deleted`).
+- Email-app previews (`admin-web/src/emailClients.ts`): signature editor → Preview as sent → Email app.
+  - Outlook for Windows: rounded corners, max-width, background pictures, shadows, transforms and positioning removed; SVG shown as alt text.
+  - New Outlook / web: SVG not shown.
+  - Gmail web and app: `<style>` blocks and classes removed, SVG not shown; warns over 102 KB (clipping) and over 10,000 characters (Gmail signature limit).
+  - Apple Mail (iPhone).
+  - Dark mode per app: Outlook and Apple Mail darken light backgrounds and lighten dark text (approximate shades); the Gmail app inverts everything; Gmail web stays white.
+  - "Pictures off" shows each picture as a box with its alt text, and flags pictures without alt text.
+  - Every change is listed under the preview with a count, or "No differences".
+
+**Checked locally:** 8 unit tests for `emailClients` (run through a small shim here, since vitest can't start on this machine); `tsc` clean; py_compile.
+
+**Tests:** `backend/tests/test_blocks.py` (2), `admin-web/src/emailClients.test.ts` (8). Owner runs pytest and `npm test`.
+
+### 4.60 Quality intelligence (phase 3, 7 Dec)
+
+**Built**
+- Every compliance issue now carries "fix": how to fix it, in plain words (`compliance.HOW_TO_FIX`).
+- Specific fixes (`quality.py`, `POST /api/quality/fixes`): off-brand colours → the closest brand colour; text below 4.5:1 contrast → the closest brand colour that passes (else dark grey or white); text under 9 px → 9 px; pictures without alt text → sensible alt; http:// → https://; signature colours and font → brand.
+  - Each fix shows element, setting, before → after and why, plus the score before and after.
+  - The editor's **Quality** button lists every check with its fix, and "Apply n fixes" for the chosen ones.
+  - Applied fixes go in as an unsaved change (Undo works); the signature still needs approval. Nothing is saved by the server.
+- Recommendations (`recommend.py`, `GET /api/recommendations`): gallery designs ranked by similarity to the live, approved signatures (elements, layout, width, tone).
+  - Signatures the rules use weigh more; those for the asker's department and kind of email weigh most. The brand-check score accounts for 30%.
+  - Each suggestion gives its reasons ("Like your approved X: a photo, the logo…", "Brand checks A (95)").
+  - Read-only; shown as "Recommended" in New signature → Start from a layout.
+- Version comparison (`GET /api/templates/{id}/compare?a=&b=`): element-by-element changes (added, removed, setting before → after, moved or resized), both versions rendered with your details, and their scores. Under Signatures → a signature → Versions → Compare.
+- Compliance and health report (`GET /api/compliance/report`, `.csv`): per signature, health (healthy / needs attention / broken), problems (not live, seal broken, critical issues, no rule uses it, below the minimum score), score, seal, rules, real Outlook sends in 30 days, top issue and its fix. Shown in Insights → Analytics, with "Download report (CSV)".
+
+**Tests:** `tests/test_quality.py` (5).
+
+### 4.61 Sending from SignGuard (7 Dec)
+
+**Decision (owner, 7 Dec):** the approved email goes out from SignGuard itself; no pasting, no Outlook step.
+
+**Built**
+- `mailer.py`: Microsoft Graph `POST /users/{sender}/sendMail`, from the signed-in person's own mailbox only (their Entra object id when known), saved to their Sent Items. Uses the existing app registration (client credentials).
+- `sent_emails` (migration 0017): every send with status `sent` (Microsoft accepted it, HTTP 202) or `failed` (Microsoft's reason in plain words: missing Mail.Send permission, no mailbox, throttled, service error). The body is kept only while a retry may be needed.
+- `POST /api/occasions/send`: the same checks as the preview must pass; then the real signature is built (verification code for outside recipients, recorded as a signature event with source "signguard") and sent. Audited (`email.sent`, `email.send_failed`).
+- `/api/mail/status`, `/api/mail/sent` (yours; admins and auditors can see everyone's), `POST /api/mail/sent/{id}/retry`.
+- Occasions → Write a message: To and Cc, **Approve and send**, the result, and a "Sent from SignGuard" list with Try again. Outlook panel and copy stay under "Other ways to send".
+
+**Needs an admin (once):** Entra admin center → App registrations → the SignGuard API app → API permissions → Add a permission → Microsoft Graph → Application permissions → **Mail.Send** → Add → **Grant admin consent for VKnowTech**. Until then a send fails with that instruction; nothing is reported as sent.
+
+**Tests:** `tests/test_send.py` (4), with Microsoft replaced by a fake.
+
+### 4.62 Automatic emails: birthdays, work anniversaries, meeting reminders (7 Dec)
+
+**Decisions (owner, 7 Dec):** celebrations come from one company mailbox to the person; meeting reminders are read from Outlook calendars automatically; an admin approves each rule once, then it runs on its own.
+
+**Built**
+- `auto_send_rules` + `auto_sends` (migration 0018). A rule is a kind (birthday, work anniversary, meeting reminder) + an approved occasion template + scope (departments).
+  - Celebrations: sender mailbox, local time and UTC offset (default India +5:30).
+  - Meeting reminders: hours before the meeting, and outside attendees only or everyone.
+  - Draft → submit → admin approves (follows the approval setting) → switch on. Editing an approved rule makes it a draft and switches it off. A rule that has sent emails can't be deleted, only switched off.
+- `autosend.py`:
+  - Celebrations go out on the day at or after the set time (late if the server was asleep), from the company mailbox to the person, with that mailbox's signature. People who opted out of the calendar are skipped, as in the Calendar tab.
+  - Meeting reminders: every 15 minutes, `calendarView` for each person in scope; for meetings they organise starting within the window, one email per attendee from the organiser's mailbox, with their signature. New placeholders: `{{meeting_subject}}`, `{{meeting_time}}`, `{{meeting_place}}` (Teams link or room). New purpose "Meeting reminder" with built-in wording.
+  - Every email is filled in and checked like a manual one; an incomplete one is recorded as failed, not sent.
+  - Never twice: a key per rule and occasion (person + year, or meeting + start + attendee) is committed before sending (unique constraint).
+  - Failures keep Microsoft's reason; a missing Calendars.Read permission shows on the rule.
+- Runs every minute while the server is awake (off the event loop), on **Run now** (admins), and on `POST /api/autosend/tick` with the `X-SignGuard-Tick` secret.
+- `.github/workflows/autosend-tick.yml`: every 30 minutes, wakes the free Render server and calls the tick (about 1,500 Actions minutes a month; the free private-repo allowance is 2,000).
+- Occasions → **Automatic** tab (occasion managers): rules with status, on/off, submit/approve/reject, next 30 days (who gets what), last emails with status, warnings when sending or the wake-up call isn't set up.
+
+**Setup (once)**
+1. Microsoft (an admin): the SignGuard API app registration → API permissions → Microsoft Graph → Application permissions → **Mail.Send** and **Calendars.Read** → Grant admin consent. Calendars.Read lets the app read every calendar in the tenant; Exchange "RBAC for Applications" can limit it to chosen mailboxes.
+2. Render: environment variable `AUTOSEND_TICK_SECRET` = a long random value.
+3. GitHub: repository secret `SIGNGUARD_TICK_SECRET` = the same value.
+
+**Tests:** `tests/test_autosend.py` (4): birthday once on the day, rules checked, meeting reminders only to outside attendees from the organiser and never twice, the wake-up call needs the secret.

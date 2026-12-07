@@ -1,8 +1,9 @@
 import "./SignatureEditor.css";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, isFreeform, type AnyDesign, type Brand, type ComplianceReport, type Design, type DesignBlock, type DesignColumn, type DesignRow, type BlockType, type Employee, type FreeNode, type FreeformDesign } from "../api";
 import FreeformStudio from "./FreeformStudio";
+import { CLIENTS, simulate, type EmailClient } from "../emailClients";
 import { AdjustPhoto, Badge, Drawer, EmailPreview, ImageUpload, type PreviewLook, ScoreBadge, SeverityBadge, SignatureThumb, StateBadge, useConfirm, useLoad, LINKS_ONLY, NEW_TAB } from "../ui";
 import type { TemplateRow } from "./Signatures";
 
@@ -135,6 +136,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [conversation, setConversation] = useState<"new" | "reply">("new");
   const [rendered, setRendered] = useState("");
   const [report, setReport] = useState<ComplianceReport | null>(null);
+  const [fixing, setFixing] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [showPreview, setShowPreview] = useState(true);
   const [sidePanel, setSidePanel] = useState<"props" | "checks">("props");
@@ -577,6 +579,10 @@ export default function SignatureEditor({ me }: { me: Employee }) {
             <button className="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!hist.canRedo} onClick={hist.redo}>↷</button>
           </span>
         )}
+        {mode === "design" && anyDesign && report && (
+          <button className="ghost" onClick={() => setFixing(true)} title="See each check with how to fix it, and fix what can be fixed automatically">
+            Quality <ScoreBadge score={report.score} grade={report.grade} /></button>
+        )}
         {canEdit && !pending && (
           <>
             <button className="ghost" disabled={busy} onClick={() => setPicking(true)} title="Start this signature again from one of the gallery designs (a new draft; the live one changes only after approval)">Change design</button>
@@ -712,6 +718,8 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         </div>
       )}
       {confirmDialog}
+      {fixing && anyDesign && <QualityDrawer design={anyDesign} report={report} readOnly={readOnly || !canEdit || !!pending}
+        onApply={(d) => { update(d, ""); setFixing(false); }} onClose={() => setFixing(false)} />}
     </div>
   );
 }
@@ -1556,11 +1564,72 @@ function Checks({ report }: { report: ComplianceReport | null }) {
       <div className="pp-head"><strong>Brand and email checks</strong><ScoreBadge score={report.score} grade={report.grade} /></div>
       {report.issues.length === 0 && <p className="sub">No problems found.</p>}
       <ul className="pp-issues">
-        {report.issues.map((i, k) => <li key={k}><SeverityBadge severity={i.severity} /><span>{i.message}</span></li>)}
+        {report.issues.map((i, k) => <li key={k}><SeverityBadge severity={i.severity} /><span>{i.message}{i.fix && <span className="pp-fix">How to fix: {i.fix}</span>}</span></li>)}
       </ul>
       {report.passed.length > 0 && <ul className="pp-passed">{report.passed.map((x) => <li key={x}>✓ {x}</li>)}</ul>}
     </div>
   );
+}
+
+// ---------------------------------------------------------------- quality: specific fixes
+
+interface QualityFix { id: string; element: string; where: string; key: string; before: unknown; after: unknown; rule: string; why: string }
+interface FixResult { fixes: QualityFix[]; design: AnyDesign; before: { score: number; grade: string }; after: { score: number; grade: string } }
+
+/** Every check with how to fix it, and the corrections SignGuard can make itself. Applying puts the corrected
+ * design in the editor as an unsaved change (Undo brings the old one back); it still needs approval as usual. */
+function QualityDrawer({ design, report, readOnly, onApply, onClose }: {
+  design: AnyDesign; report: ComplianceReport | null; readOnly: boolean; onApply: (d: AnyDesign) => void; onClose: () => void;
+}) {
+  const [result, setResult] = useState<FixResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<FixResult>("/quality/fixes", { body: { design } })
+      .then((r) => { setResult(r); setChosen(new Set(r.fixes.map((f) => f.id))); })
+      .catch((e: Error) => setError(e.message));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const apply = async () => {
+    setBusy(true);
+    try { onApply((await api<FixResult>("/quality/fixes", { body: { design, only: [...chosen] } })).design); }
+    catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+  const show = (v: unknown) => (typeof v === "string" && /^#[0-9a-f]{3,6}$/i.test(v)
+    ? <span className="swatch-text"><span className="swatch" style={{ background: v }} />{v}</span> : <code>{String(v === "" ? "empty" : v)}</code>);
+  return (
+    <Drawer title="Signature quality" onClose={onClose} width={640}
+      footer={!readOnly && result && result.fixes.length > 0 ? (
+        <div className="row tight">
+          <button disabled={busy || chosen.size === 0} onClick={apply}>{busy ? "Applying…" : `Apply ${chosen.size} fix${chosen.size === 1 ? "" : "es"}`}</button>
+          <span className="sub">Goes in as an unsaved change: Undo takes it back, and it still needs approval.</span>
+        </div>) : undefined}>
+      <ErrorNoteInline error={error} />
+      {report && <Checks report={report} />}
+      <div className="pp">
+        <div className="pp-head"><strong>Fix automatically</strong>
+          {result && result.fixes.length > 0 && <span className="sub">Score {result.before.score} → {result.after.score} if all are applied</span>}</div>
+        {!result && !error && <p className="sub">Looking for fixes…</p>}
+        {result && result.fixes.length === 0 && <p className="sub">Nothing SignGuard can fix by itself. Anything left above needs a decision from you.</p>}
+        {result && result.fixes.length > 0 && (
+          <ul className="fix-list">
+            {result.fixes.map((f) => (
+              <li key={f.id}><label className="check">
+                <input type="checkbox" disabled={readOnly} checked={chosen.has(f.id)}
+                  onChange={(e) => setChosen((c) => { const n = new Set(c); if (e.target.checked) n.add(f.id); else n.delete(f.id); return n; })} />
+                <span><strong>{f.where}</strong> · {f.key.replace(/_/g, " ")}: {show(f.before)} → {show(f.after)}<span className="sub">{f.why}</span></span>
+              </label></li>
+            ))}
+          </ul>
+        )}
+        {readOnly && result && result.fixes.length > 0 && <p className="sub">This signature can't be changed right now (waiting for approval, or you can't edit it).</p>}
+      </div>
+    </Drawer>
+  );
+}
+
+function ErrorNoteInline({ error }: { error: string | null }) {
+  return error ? <div className="note bad">{error}</div> : null;
 }
 
 // ---------------------------------------------------------------- preview
@@ -1594,6 +1663,11 @@ function PreviewPane({ open, onToggle, html, device, setDevice, conversation, se
   open: boolean; onToggle: () => void; html: string; device: "desktop" | "mobile"; setDevice: (d: "desktop" | "mobile") => void;
   conversation: "new" | "reply"; setConversation: (v: "new" | "reply") => void;
 }) {
+  const [client, setClient] = useState<EmailClient>("designed");
+  const [dark, setDark] = useState(false);
+  const [picsOff, setPicsOff] = useState(false);
+  const sim = useMemo(() => simulate(html, client, { dark, picturesOff: picsOff }), [html, client, dark, picsOff]);
+  const narrow = device === "mobile" || sim.phone;
   const quoted = conversation === "reply"
     ? `<div style="margin-top:18px;padding-top:10px;border-top:1px solid #e1e6ec;color:#5b6b7c;font-size:13px"><b>From:</b> Alex Morgan &lt;alex@customer.example&gt;<br><b>Sent:</b> Monday 10:14<br><b>Subject:</b> Proposal<br><br>Hi, could you send the proposal over?<br>Thanks, Alex</div>`
     : "";
@@ -1611,15 +1685,27 @@ function PreviewPane({ open, onToggle, html, device, setDevice, conversation, se
               <button className={device === "desktop" ? "on" : ""} onClick={() => setDevice("desktop")}>Desktop</button>
               <button className={device === "mobile" ? "on" : ""} onClick={() => setDevice("mobile")}>Mobile</button>
             </div>
+            <select value={client} onChange={(e) => setClient(e.target.value as EmailClient)} aria-label="Email app">
+              {CLIENTS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+            {client !== "designed" && <>
+              <label className="check"><input type="checkbox" checked={dark} onChange={(e) => setDark(e.target.checked)} /> Dark mode</label>
+              <label className="check"><input type="checkbox" checked={picsOff} onChange={(e) => setPicsOff(e.target.checked)} /> Pictures off</label>
+            </>}
           </PreviewControlsBar>
         )}
       </div>
       {open && (
         <div className="pv-body">
-          <div className={`pv-mail ${device}`}>
+          <div className={`pv-mail ${narrow ? "mobile" : "desktop"}`}>
             <iframe sandbox={LINKS_ONLY} title="Signature as sent"
-              srcDoc={`<!doctype html><html><head>${NEW_TAB}</head><body style="margin:16px;background:#fff;font:14px/1.5 Arial,sans-serif;color:#1d2733"><p style="margin:0 0 14px">${conversation === "reply" ? "Hi Alex,<br>Here it is, attached.<br>Best," : "Hi Alex,<br>Thanks for your time today. The proposal is attached.<br>Best regards,"}</p>${html}${quoted}</body></html>`} />
+              srcDoc={`<!doctype html><html><head>${NEW_TAB}${sim.invertAll ? "<style>body{filter:invert(1) hue-rotate(180deg)}img{filter:invert(1) hue-rotate(180deg)}</style>" : ""}</head><body style="margin:16px;background:${sim.page.background};font:14px/1.5 Arial,sans-serif;color:${client === "designed" ? "#1d2733" : sim.page.color}"><p style="margin:0 0 14px">${conversation === "reply" ? "Hi Alex,<br>Here it is, attached.<br>Best," : "Hi Alex,<br>Thanks for your time today. The proposal is attached.<br>Best regards,"}</p>${sim.html}${quoted}</body></html>`} />
           </div>
+          {client !== "designed" && (
+            <ul className="pv-notes" aria-label={`How ${CLIENTS.find((c) => c.id === client)?.label} shows it`}>
+              {sim.notes.map((n) => <li key={n}>{n}</li>)}
+            </ul>
+          )}
         </div>
       )}
     </div>

@@ -171,6 +171,8 @@ export interface ComplianceIssue {
   severity: "critical" | "error" | "warning" | "info";
   rule: string;
   message: string;
+  /** How to fix it, in plain words. */
+  fix?: string;
 }
 
 export interface ComplianceReport {

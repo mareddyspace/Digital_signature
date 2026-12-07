@@ -218,6 +218,9 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
   const [copyFrom, setCopyFrom] = useState<number>(copyable[0]?.id ?? 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Suggestions learned from the signatures you've approved (read-only: picking one still makes a draft copy).
+  const recs = useLoad(() => api<{ basis: string; items: { id: string; name: string; score: number; reasons: string[]; preview?: string }[] }>(
+    `/recommendations?department=${encodeURIComponent(me.department ?? "")}&limit=4`).catch(() => ({ basis: "", items: [] })));
 
   const render = (html: string) =>
     api<{ html: string }>("/templates/preview", { body: { html, employee_email: me.email, with_extras: false } }).then((r) => r.html);
@@ -298,6 +301,25 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
           {mode === "layout" && (
             <>
               <p className="sub" style={{ margin: "12px 0 6px" }}>Pick a design, then edit your own copy: the gallery designs themselves never change.</p>
+              {category === "All" && !!recs.data?.items.length && starters.length > 0 && (
+                <div className="recs">
+                  <h3 className="pick-group">Recommended <span className="sub">{recs.data.basis === "approved" ? "from the signatures you've approved" : "by brand checks (nothing approved yet to learn from)"}</span></h3>
+                  <div className="pick-grid">
+                    {recs.data.items.filter((r) => starters.some((s) => s.id === r.id)).map((r) => (
+                      <div key={r.id} className={`pick-card ${picked === r.id ? "on" : ""}`}>
+                        <button className={`pick ${picked === r.id ? "on" : ""}`} onClick={() => setPicked(r.id)} aria-pressed={picked === r.id}>
+                          <SignatureThumb html={r.preview ?? starters.find((s) => s.id === r.id)?.preview ?? ""} height={120} />
+                          <span>{r.name} <Badge tone="info">{r.score}% match</Badge></span>
+                          {r.reasons.map((x) => <small key={x} className="pick-desc">{x}</small>)}
+                        </button>
+                        <div className="pick-actions">
+                          <button type="button" className="link-button" disabled={busy} onClick={() => create(r.id)}>Edit a copy</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="chips" role="group" aria-label="Category">
                 {["All", ...new Set(starters.map((s) => s.category ?? "Other"))].map((c) => (
                   <button key={c} type="button" className={category === c ? "on" : ""} aria-pressed={category === c} onClick={() => setCategory(c)}>{c}</button>
@@ -386,6 +408,7 @@ function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, on
   onClose: () => void; onAssign: () => void; onDuplicate: () => void;
 }) {
   const usage = useLoad(() => api<Usage>(`/templates/${t.id}/usage`), [t.id]);
+  const [cmp, setCmp] = useState<{ a: number; b: number } | null>(null);
   const versions = useLoad(() => api<Version[]>(`/templates/${t.id}/versions`), [t.id]);
   const [live, setLive] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
@@ -452,7 +475,55 @@ function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, on
             ))}
           </ol>
         )}
+        {versions.data && versions.data.length > 1 && (
+          <CompareVersions templateId={t.id} versions={versions.data} value={cmp} onChange={setCmp} />
+        )}
       </div>
     </Drawer>
+  );
+}
+
+interface Comparison {
+  a: { number: number; status: string; score: number; grade: string; preview: string; created_by: string };
+  b: { number: number; status: string; score: number; grade: string; preview: string; created_by: string };
+  changes: { kind: "added" | "removed" | "changed" | "moved" | "same"; text: string }[];
+}
+
+/** Two versions side by side, and what changed between them element by element. */
+function CompareVersions({ templateId, versions, value, onChange }: {
+  templateId: number; versions: Version[]; value: { a: number; b: number } | null; onChange: (v: { a: number; b: number } | null) => void;
+}) {
+  const pick = value ?? { a: versions[1].id, b: versions[0].id };
+  const [open, setOpen] = useState(false);
+  const result = useLoad(() => (open ? api<Comparison>(`/templates/${templateId}/compare?a=${pick.a}&b=${pick.b}`) : Promise.resolve(null)), [open, pick.a, pick.b]);
+  const label = (id: number) => { const v = versions.find((x) => x.id === id); return v ? `v${v.number} (${v.status})` : ""; };
+  const mark = { added: "+", removed: "−", changed: "~", moved: "↔", same: "=" };
+  return (
+    <div className="compare">
+      <div className="row tight">
+        <strong>Compare</strong>
+        <select aria-label="Older version" value={pick.a} onChange={(e) => onChange({ ...pick, a: Number(e.target.value) })}>
+          {versions.map((v) => <option key={v.id} value={v.id}>{label(v.id)}</option>)}</select>
+        <span>with</span>
+        <select aria-label="Newer version" value={pick.b} onChange={(e) => onChange({ ...pick, b: Number(e.target.value) })}>
+          {versions.map((v) => <option key={v.id} value={v.id}>{label(v.id)}</option>)}</select>
+        {!open && <button className="secondary small" onClick={() => setOpen(true)}>Compare</button>}
+      </div>
+      {open && (result.error ? <ErrorNote error={result.error} /> : !result.data ? <p className="sub">Comparing…</p> : (
+        <>
+          <ul className="change-list">
+            {result.data.changes.map((c, i) => <li key={i} className={`chg ${c.kind}`}><span aria-hidden="true">{mark[c.kind]}</span> {c.text}</li>)}
+          </ul>
+          <div className="compare-grid">
+            {([result.data.a, result.data.b]).map((v, i) => (
+              <div key={i}>
+                <div className="row tight"><b>v{v.number}</b> <StateBadge state={v.status} /> <ScoreBadge score={v.score} grade={v.grade} /></div>
+                <SignaturePreview html={v.preview} height={200} />
+              </div>
+            ))}
+          </div>
+        </>
+      ))}
+    </div>
   );
 }

@@ -61,3 +61,10 @@
 .ff-gap input { width: 52px; height: 28px; }
 /* Accidental overlaps, while editing only */
 .ff-canvas .ff-node.ff-overlap { outline: 2px dashed #d92d20 !important; outline-offset: 1px; }
+
+/* Saved (reusable) blocks in the toolbox */
+.ff-blocks { display: grid; gap: 4px; }
+.ff-block { display: flex; align-items: center; gap: 2px; }
+.ff-block .ff-tile { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ff-block .icon { width: 24px; height: 24px; flex: none; }
+.ff-save-block input { width: 140px; }

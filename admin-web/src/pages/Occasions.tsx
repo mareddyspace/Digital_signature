@@ -28,6 +28,11 @@ interface Composed {
   signature_template?: string | null; fixes: string[]; warnings: string[]; usable?: boolean;
   blocking?: string[]; ready?: boolean; choices?: { id: number; name: string }[]; recipient_type?: string;
 }
+interface Sent {
+  id: number; recipients: string; cc: string; subject: string; status: "sending" | "sent" | "failed"; error: string;
+  attempts: number; created_at: string; sent_at: string | null; can_retry: boolean; verification_code: string; signature_name: string;
+}
+interface MailStatus { configured: boolean; help: string; permission: string }
 interface Run {
   id: number; occasion: string; occasion_label: string; tone: string; language: string; prompt: string; notes: string;
   engine: string; variants: Wording[]; favourite: boolean; created_at: string;
@@ -69,14 +74,14 @@ function useDebounced<T>(value: T, ms = 400): T {
 
 // ---------------------------------------------------------------- page
 
-type Tab = "write" | "library" | "calendar" | "dates" | "mine" | "settings";
+type Tab = "write" | "library" | "auto" | "calendar" | "dates" | "mine" | "settings";
 
 export default function Occasions({ me }: { me: Employee }) {
   const cat = useCatalogue();
   const [params, setParams] = useSearchParams();
   const c = cat.data;
   const tabs: [Tab, string, boolean][] = [
-    ["write", "Write a message", true], ["library", "Template library", true],
+    ["write", "Write a message", true], ["library", "Template library", true], ["auto", "Automatic", !!c?.can_manage],
     ["calendar", "Calendar", !!c?.can_manage], ["dates", "People's dates", !!c?.can_manage],
     ["mine", "My occasions", true], ["settings", "Settings", me.role === "admin"],
   ];
@@ -96,6 +101,7 @@ export default function Occasions({ me }: { me: Employee }) {
         <>
           {tab === "write" && <Studio cat={c} me={me} />}
           {tab === "library" && <Library cat={c} me={me} />}
+          {tab === "auto" && c.can_manage && <AutoRules me={me} />}
           {tab === "calendar" && c.can_manage && <Calendar cat={c} />}
           {tab === "dates" && c.can_manage && <PeopleDates />}
           {tab === "mine" && <Mine onOpen={(id) => go("write", { schedule: String(id) })} />}
@@ -316,6 +322,12 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
   const [choice, setChoice] = useState<number | null>(null);
   const [runId, setRunId] = useState<number | null>(null);
   const [favs, setFavs] = useState<number[]>(cat.favourite_templates ?? []);
+  const [cc, setCc] = useState("");
+  const mail = useLoad(() => api<MailStatus>("/mail/status"));
+  const [sentTick, setSentTick] = useState(0);
+  const sentList = useLoad(() => api<Sent[]>("/mail/sent"), [sentTick]);
+  const [sending, setSending] = useState(false);
+  const [sendResult, setSendResult] = useState<{ ok: boolean; text: string } | null>(null);
   const toSomeone = (cat.to_someone ?? ["customer_appreciation"]).includes(occasion);
 
   // Opened from "My occasions": the prepared message.
@@ -348,6 +360,23 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
   const pickTemplate = (id: number | null) => { setTemplateId(id); setSubject(null); setMessage(null); setRunId(null); };
   const shownSubject = subject ?? t?.subject ?? "";
   const shownMessage = message ?? t?.message ?? "";
+
+  const recipients = to.split(/[;,\s]+/).filter(Boolean);
+  const send = async () => {
+    setSending(true); setSendResult(null);
+    try {
+      const r = await api<Sent>("/occasions/send", { body: { ...JSON.parse(request), cc: cc.split(/[;,\s]+/).filter(Boolean), run_id: runId } });
+      setSendResult(r.status === "sent"
+        ? { ok: true, text: `Sent to ${r.recipients}${r.cc ? `, cc ${r.cc}` : ""}. Microsoft accepted it for delivery; it's in your Sent Items.` }
+        : { ok: false, text: `Not sent: ${r.error}` });
+      setSentTick((n) => n + 1);
+    } catch (e) { setSendResult({ ok: false, text: `Not sent: ${(e as Error).message}` }); }
+    finally { setSending(false); }
+  };
+  const retry = async (id: number) => {
+    try { await api(`/mail/sent/${id}/retry`, { method: "POST" }); } catch { /* the list shows the result */ }
+    setSentTick((n) => n + 1);
+  };
 
   const copy = async () => {
     const p = preview.data;
@@ -405,7 +434,8 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
           {occasion === "festival" && <label className="field">Festival or day<input value={festival} placeholder="Diwali" onChange={(e) => setFestival(e.target.value)} /></label>}
           <label className="field">Date<input type="date" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
           {occasion === "work_anniversary" && <label className="field">Years<input type="number" min={1} max={80} value={years} placeholder={person ? "From joining date" : ""} onChange={(e) => setYears(e.target.value)} /></label>}
-          <label className="field span">To (optional, for the preview)<input value={to} placeholder="name@company.com" onChange={(e) => setTo(e.target.value)} /></label>
+          <label className="field span">To<input value={to} placeholder="name@company.com, another@company.com" onChange={(e) => setTo(e.target.value)} /></label>
+          <label className="field span">Cc (optional)<input value={cc} placeholder="name@company.com" onChange={(e) => setCc(e.target.value)} /></label>
         </div>
         <h2>4. Wording</h2>
         <details className="gen-box" open={occasion === "custom" || !usableList.length || undefined}>
@@ -449,12 +479,34 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
             <div className="note bad" role="alert"><strong>Fix before sending:</strong>
               <ul>{(preview.data.blocking ?? []).map((b) => <li key={b}>{b}</li>)}{!preview.data.signature_html && <li>No signature applies to this email</li>}</ul></div>
           ))}
-          <p>In Outlook: open a new email, choose <b>SignGuard</b> on the ribbon, then <b>Occasions</b>. The panel checks the message again, puts the subject, message and signature into the email, and you press Send yourself.</p>
+          {mail.data && !mail.data.configured && <div className="note warn">Sending from SignGuard isn't set up: {mail.data.help}</div>}
           <div className="row">
-            <button type="button" className="secondary" onClick={copy} disabled={!preview.data?.ready}>Approve and copy</button>
-            {copied && <span className="sub" role="status">{copied}</span>}
+            <button type="button" onClick={send} disabled={sending || !preview.data?.ready || !recipients.length || !mail.data?.configured}
+              title={!recipients.length ? "Add who it's to" : !preview.data?.ready ? "Fix what's listed above first" : ""}>
+              {sending ? "Sending…" : "Approve and send"}</button>
+            <span className="sub">From your own mailbox ({me.email}), with your signature{preview.data?.recipient_type === "external" ? " and a verification code" : ""}.</span>
           </div>
-          <p className="sub">For Gmail or other apps: copy, paste into a new email and add the subject. SignGuard doesn't send email for you.</p>
+          {sendResult && <div className={`note ${sendResult.ok ? "good" : "bad"}`} role="status">{sendResult.text}</div>}
+          {!!sentList.data?.length && (
+            <details className="sent-list" open={sentList.data.some((x) => x.status === "failed")}>
+              <summary>Sent from SignGuard ({sentList.data.length})</summary>
+              <ul>{sentList.data.slice(0, 10).map((x) => (
+                <li key={x.id}>
+                  <Badge tone={x.status === "sent" ? "good" : x.status === "failed" ? "bad" : "neutral"}>{x.status === "sent" ? "Sent" : x.status === "failed" ? "Failed" : "Sending"}</Badge>{" "}
+                  <strong>{x.subject}</strong> <span className="sub">to {x.recipients} · {fmtDate(x.sent_at ?? x.created_at)}{x.attempts > 1 ? ` · ${x.attempts} tries` : ""}</span>
+                  {x.status === "failed" && <div className="sub">{x.error} {x.can_retry && <button type="button" className="link-button" onClick={() => retry(x.id)}>Try again</button>}</div>}
+                </li>
+              ))}</ul>
+            </details>
+          )}
+          <details className="other-ways"><summary>Other ways to send</summary>
+            <p>In Outlook: open a new email, choose <b>SignGuard</b> on the ribbon, then <b>Occasions</b>. The panel checks the message again and puts it into the email; you press Send.</p>
+            <div className="row">
+              <button type="button" className="secondary" onClick={copy} disabled={!preview.data?.ready}>Approve and copy</button>
+              {copied && <span className="sub" role="status">{copied}</span>}
+            </div>
+          </details>
+
         </div>
       </section>
     </div>
@@ -910,5 +962,132 @@ function Settings() {
       <label className="field">Emails<textarea rows={3} value={text} placeholder="hr@company.com" onChange={(e) => setValue(e.target.value)} /></label>
       <div className="row"><button disabled={busy} onClick={() => run(() => api("/occasions/settings", { method: "PUT", body: { managers: text.split(/[;,\s]+/).filter(Boolean) } }), "Saved.").then((ok) => ok && setValue(null))}>Save</button></div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- automatic emails
+
+type AutoKind = "birthday" | "work_anniversary" | "meeting_reminder";
+interface AutoRule {
+  id: number; name: string; kind: AutoKind; kind_label: string; template_id: number; template_name: string | null; template_approved: boolean;
+  sender_email: string; send_time: string; utc_offset_minutes: number; hours_before: number; external_only: boolean; departments: string;
+  enabled: boolean; status: string; decision_note: string; created_by: string; updated_by: string; decided_by: string;
+  last_run_at: string | null; last_error: string; recent: Sent[];
+}
+interface AutoList { rules: AutoRule[]; mail: MailStatus; approval_mode: string; wake_up: boolean }
+const KIND_TEXT: Record<AutoKind, string> = { birthday: "Birthdays", work_anniversary: "Work anniversaries", meeting_reminder: "Meeting reminders" };
+const BLANK_RULE = { name: "", kind: "birthday" as AutoKind, template_id: 0, sender_email: "", send_time: "09:00", utc_offset_minutes: 330,
+  hours_before: 24, external_only: true, departments: "" };
+
+/** Rules SignGuard follows on its own: birthday and anniversary emails on the day, reminders before meetings. */
+function AutoRules({ me }: { me: Employee }) {
+  const [tick, setTick] = useState(0);
+  const list = useLoad(() => api<AutoList>("/autosend/rules"), [tick]);
+  const [edit, setEdit] = useState<(typeof BLANK_RULE & { id?: number }) | null>(null);
+  const templates = useLoad(() => (edit ? api<OTemplate[]>(`/occasions/templates?occasion=${edit.kind}`) : Promise.resolve([])), [edit?.kind]);
+  const [runOut, setRunOut] = useState("");
+  const { run, busy, Notes } = useAction(() => setTick((n) => n + 1));
+  const save = () => run(async () => {
+    if (!edit) return;
+    const { id, ...body } = edit;
+    await api(id ? `/autosend/rules/${id}` : "/autosend/rules", { method: id ? "PUT" : "POST", body });
+    setEdit(null);
+  });
+  const act = (r: AutoRule, path: string, body?: unknown, method = "POST") => run(async () => { await api(`/autosend/rules/${r.id}${path}`, { method, body }); });
+  const runNow = () => run(async () => {
+    const o = await api<{ sent: number; failed: number; errors: { rule: string; error: string }[] }>("/autosend/run", { method: "POST" });
+    setRunOut(`Sent ${o.sent}, failed ${o.failed}.${o.errors.length ? " " + o.errors.map((e) => `${e.rule}: ${e.error}`).join(" ") : ""}`);
+  });
+  const d = list.data;
+  return (
+    <div className="auto-rules">
+      <div className="row between">
+        <p className="sub" style={{ margin: 0 }}>Approve a rule once; SignGuard then sends on its own, from the right mailbox, with the signature, and never twice.</p>
+        <span className="row tight">
+          {me.role === "admin" && <button className="secondary" disabled={busy} onClick={runNow}>Run now</button>}
+          <button disabled={busy} onClick={() => setEdit({ ...BLANK_RULE, sender_email: me.email })}>New rule</button>
+        </span>
+      </div>
+      {runOut && <div className="note info" role="status">{runOut}</div>}
+      <Notes />
+      {d && !d.mail.configured && <div className="note warn">Sending isn't set up: {d.mail.help}</div>}
+      {d && !d.wake_up && <div className="note warn">The free server sleeps when nobody uses it, so automatic emails go out only while it's awake. To send on time, set AUTOSEND_TICK_SECRET in Render and the same value as the GitHub secret SIGNGUARD_TICK_SECRET (the "Automatic emails" workflow then wakes it every 30 minutes).</div>}
+      {list.error && <ErrorNote error={list.error} />}
+      {d && d.rules.length === 0 && <EmptyState title="No automatic emails yet" detail="Start with birthdays: pick an approved birthday template and the company mailbox they come from." />}
+      {d?.rules.map((r) => (
+        <div key={r.id} className="card auto-rule">
+          <div className="row between">
+            <span><strong>{r.name}</strong> <span className="sub">{KIND_TEXT[r.kind]}</span></span>
+            <span className="row tight"><StateBadge state={r.status} />
+              <Toggle checked={r.enabled} disabled={busy || r.status !== "approved"} label={r.enabled ? "On" : "Off"} onChange={(v) => act(r, "/enabled", { enabled: v }, "PUT")} /></span>
+          </div>
+          <p className="sub">{r.kind === "meeting_reminder"
+            ? `${r.hours_before} h before each meeting, from the organiser to ${r.external_only ? "attendees outside the company" : "every attendee"}`
+            : `On the day at ${r.send_time} (UTC${r.utc_offset_minutes >= 0 ? "+" : "−"}${Math.floor(Math.abs(r.utc_offset_minutes) / 60)}:${String(Math.abs(r.utc_offset_minutes) % 60).padStart(2, "0")}), from ${r.sender_email} to the person`}
+            {" · "}{r.departments ? `Departments: ${r.departments}` : "Everyone"} · Template: {r.template_name ?? "missing"}{!r.template_approved && " (not approved)"}</p>
+          {r.decision_note && <div className="sub">Note: {r.decision_note}</div>}
+          {r.last_error && <div className="note bad">{r.last_error}</div>}
+          <div className="row tight">
+            {(r.status === "draft" || r.status === "rejected") && <button className="small" disabled={busy} onClick={() => act(r, "/submit")}>Submit for approval</button>}
+            {r.status === "pending" && me.role === "admin" && <>
+              <button className="small" disabled={busy} onClick={() => act(r, "/decide", { decision: "approve" })}>Approve</button>
+              <button className="small danger" disabled={busy} onClick={() => { const note = window.prompt("Why is it rejected?") ?? ""; if (note.trim()) act(r, "/decide", { decision: "reject", note }); }}>Reject</button>
+            </>}
+            <button className="small secondary" disabled={busy || r.status === "pending"} onClick={() => setEdit({ id: r.id, name: r.name, kind: r.kind, template_id: r.template_id, sender_email: r.sender_email,
+              send_time: r.send_time, utc_offset_minutes: r.utc_offset_minutes, hours_before: r.hours_before, external_only: r.external_only, departments: r.departments })}>Edit</button>
+            <button className="small ghost" disabled={busy} onClick={() => act(r, "", undefined, "DELETE")}>Delete</button>
+          </div>
+          {r.kind !== "meeting_reminder" && <Upcoming id={r.id} />}
+          {r.recent.length > 0 && (
+            <details><summary>Last emails ({r.recent.length})</summary>
+              <ul className="sent-list-plain">{r.recent.map((x) => (
+                <li key={x.id}><Badge tone={x.status === "sent" ? "good" : "bad"}>{x.status === "sent" ? "Sent" : "Failed"}</Badge> {x.subject} <span className="sub">to {x.recipients} · {fmtDate(x.sent_at ?? x.created_at)}</span>
+                  {x.error && <div className="sub">{x.error}</div>}</li>))}</ul>
+            </details>
+          )}
+        </div>
+      ))}
+      {edit && (
+        <Drawer title={edit.id ? "Edit automatic email" : "New automatic email"} onClose={() => setEdit(null)}
+          footer={<div className="row tight"><button disabled={busy || !edit.name.trim() || !edit.template_id} onClick={save}>{busy ? "Saving…" : "Save as draft"}</button>
+            <span className="sub">An admin approves it before anything is sent.</span></div>}>
+          <label className="field">Name<input value={edit.name} placeholder="e.g. Birthday wishes" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+          <label className="field">Kind<select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value as AutoKind, template_id: 0 })}>
+            {(Object.keys(KIND_TEXT) as AutoKind[]).map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}</select></label>
+          <label className="field">Template<select value={edit.template_id} onChange={(e) => setEdit({ ...edit, template_id: Number(e.target.value) })}>
+            <option value={0}>Choose…</option>
+            {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.status !== "approved" ? ` (${t.status})` : ""}</option>)}</select>
+            {templates.data && !templates.data.length && <span className="sub">No {KIND_TEXT[edit.kind].toLowerCase()} template yet: make one in the Template library.</span>}</label>
+          {edit.kind === "meeting_reminder" ? (
+            <>
+              <label className="field">Hours before the meeting<input type="number" min={1} max={168} value={edit.hours_before} onChange={(e) => setEdit({ ...edit, hours_before: Number(e.target.value) })} /></label>
+              <Toggle checked={edit.external_only} onChange={(v) => setEdit({ ...edit, external_only: v })} label="Only attendees outside the company" />
+              <p className="sub">Read from Outlook calendars (Microsoft Graph permission Calendars.Read). Sent from the meeting's organiser, one email per attendee.</p>
+            </>
+          ) : (
+            <>
+              <label className="field">From (company mailbox)<input value={edit.sender_email} placeholder="admin@vknowtech.ai" onChange={(e) => setEdit({ ...edit, sender_email: e.target.value })} /></label>
+              <label className="field">Time of day<input type="time" value={edit.send_time} onChange={(e) => setEdit({ ...edit, send_time: e.target.value })} /></label>
+              <label className="field">Time zone<select value={edit.utc_offset_minutes} onChange={(e) => setEdit({ ...edit, utc_offset_minutes: Number(e.target.value) })}>
+                {[[330, "India (UTC+5:30)"], [0, "UTC / London (winter)"], [60, "Central Europe (UTC+1)"], [240, "Dubai (UTC+4)"], [480, "Singapore (UTC+8)"], [-300, "New York (UTC−5)"], [-480, "California (UTC−8)"]].map(([v, l]) =>
+                  <option key={v} value={v}>{l}</option>)}</select></label>
+            </>
+          )}
+          <label className="field">{edit.kind === "meeting_reminder" ? "Whose meetings" : "Whose dates"}: departments (comma-separated, empty = everyone)<input value={edit.departments} onChange={(e) => setEdit({ ...edit, departments: e.target.value })} /></label>
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+function Upcoming({ id }: { id: number }) {
+  const [open, setOpen] = useState(false);
+  const data = useLoad(() => (open ? api<{ name: string; date: string; years: number | null; already_sent: boolean }[]>(`/autosend/rules/${id}/upcoming?days=30`) : Promise.resolve(null)), [open]);
+  return (
+    <details onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}><summary>Next 30 days</summary>
+      {!data.data ? <p className="sub">Loading…</p> : data.data.length === 0 ? <p className="sub">Nobody in the next 30 days (or their dates aren't in People's dates).</p> : (
+        <ul className="sent-list-plain">{data.data.map((u) => <li key={`${u.name}${u.date}`}>{fmtDate(u.date)} · {u.name}{u.years ? ` (${u.years} years)` : ""}{u.already_sent && <span className="sub"> · sent</span>}</li>)}</ul>
+      )}
+    </details>
   );
 }

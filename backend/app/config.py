@@ -69,6 +69,9 @@ class Settings:
     verify_url_setting: str = _env("VERIFY_URL", "")
     # Secret used to hash recipients and subjects for verification codes.
     code_secret: str = _env("CODE_SECRET", DEV_CODE_SECRET)
+    # Secret for POST /api/autosend/tick, which a free scheduled job calls to wake the server and send
+    # automatic emails that are due. Empty = the endpoint is off.
+    autosend_tick_secret: str = _env("AUTOSEND_TICK_SECRET", "")
     cors_origins: list[str] = field(
         default_factory=lambda: _list(
             _env("CORS_ORIGINS", "http://localhost:5173,https://localhost:3000")

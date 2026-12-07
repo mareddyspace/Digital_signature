@@ -34,6 +34,7 @@ OCCASIONS: dict[str, str] = {
     "congratulations": "Congratulations",
     "customer_appreciation": "Customer appreciation",
     "announcement": "Company announcement",
+    "meeting_reminder": "Meeting reminder",
     "meeting_follow_up": "Meeting follow-up",
     "business_introduction": "Business introduction",
     "marketing": "Marketing campaign",
@@ -44,12 +45,12 @@ OCCASIONS: dict[str, str] = {
 CATEGORIES: dict[str, list[str]] = {
     "Celebrations": ["birthday", "work_anniversary", "wedding_anniversary", "festival"],
     "Team moments": ["onboarding", "promotion", "achievement", "congratulations", "farewell", "retirement"],
-    "Business": ["customer_appreciation", "meeting_follow_up", "business_introduction", "marketing",
+    "Business": ["customer_appreciation", "meeting_reminder", "meeting_follow_up", "business_introduction", "marketing",
                  "announcement", "professional"],
     "Your own": ["custom"],
 }
 # Written to someone (a customer, a contact), not about a colleague.
-TO_SOMEONE = {"customer_appreciation", "meeting_follow_up", "business_introduction", "marketing", "professional"}
+TO_SOMEONE = {"customer_appreciation", "meeting_reminder", "meeting_follow_up", "business_introduction", "marketing", "professional"}
 MAX_PROMPT = 1000
 TONES: dict[str, str] = {
     "warm": "Warm", "formal": "Formal", "celebratory": "Celebratory", "heartfelt": "Heartfelt", "concise": "Short and simple",
@@ -67,6 +68,9 @@ PLACEHOLDERS: dict[str, str] = {
     "sender_first_name": "Your first name",
     "sender_title": "Your job title",
     "company": "Company name",
+    "meeting_subject": "The meeting's title (meeting reminders)",
+    "meeting_time": "When the meeting starts, e.g. Tue 9 Dec, 3:00 PM",
+    "meeting_place": "Where: the room, or the Teams/online link",
 }
 MAX_SUBJECT = 120
 MAX_MESSAGE = 3000
@@ -246,6 +250,11 @@ _PHRASES: dict[str, list[tuple[str, str]]] = {
         ("An update from {{company}}", "I'm pleased to share some news from {{company}}. [Add the details of the announcement here.]"),
         ("Important news from {{company}}", "I wanted to let you know about an important update. [Add the details of the announcement here.]"),
         ("Announcing: [add the headline]", "We're excited to announce [add the details here]. Please reach out if you have any questions."),
+    ],
+    "meeting_reminder": [
+        ("Reminder: {{meeting_subject}} on {{meeting_time}}", "A quick reminder about our meeting, {{meeting_subject}}, on {{meeting_time}}. Join here: {{meeting_place}}. Looking forward to speaking with you."),
+        ("See you soon: {{meeting_subject}}", "Just a reminder that we're meeting on {{meeting_time}} for {{meeting_subject}} ({{meeting_place}}). Let me know if the time no longer works for you."),
+        ("Coming up: {{meeting_subject}}", "I'm looking forward to our conversation on {{meeting_time}}. Details: {{meeting_subject}}, {{meeting_place}}. If anything changes, just reply to this email."),
     ],
     "meeting_follow_up": [
         ("Following up on our meeting", "Thank you for your time today. As discussed, [add the agreed next steps]. Please let me know if I've missed anything."),

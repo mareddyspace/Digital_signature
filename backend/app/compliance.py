@@ -19,6 +19,20 @@ HREF = re.compile(r"href\s*=\s*\"([^\"]*)\"", re.I)
 TEXT_COLOR = re.compile(r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6})", re.I)
 BACKGROUND = re.compile(r"background(?:-color)?\s*:\s*(#[0-9a-fA-F]{6})", re.I)
 PENALTY = {"critical": 30, "error": 12, "warning": 5, "info": 0}
+# How to fix each kind of issue, in plain words; every issue carries one ("fix").
+HOW_TO_FIX = {
+    "email_safety": "Remove the part email apps can't show safely; elements from the designer are always safe.",
+    "required_fields": "Add a Name element and Contact fields (with email).",
+    "brand_colors": "Use a colour from the Brand kit palette. \"Fix automatically\" picks the closest brand colour.",
+    "brand_font": "Set the signature font to the Brand kit font in the signature settings.",
+    "logo": "Add the Logo element; it uses the Brand kit logo.",
+    "width": "Make the signature narrower in the signature settings, or shrink the widest element.",
+    "readability": "Use text of at least 9 px and a contrast of at least 4.5:1.",
+    "accessibility": "Darken the text or lighten its background to a contrast of at least 4.5:1.",
+    "images": "Give every picture alt text (what it shows), a width, and an https:// address.",
+    "links": "Give each button, icon and image link a full https://, mailto: or tel: address.",
+    "verification": "Add the Verification code element so recipients can check the email came from you.",
+}
 
 
 def _expand(hexcode: str) -> str:
@@ -107,7 +121,7 @@ def check(template_html: str, brand: dict | None = None, *, external: bool | Non
     passed: list[str] = []
 
     def add(sev: str, rule: str, msg: str) -> None:
-        issues.append({"severity": sev, "rule": rule, "message": msg})
+        issues.append({"severity": sev, "rule": rule, "message": msg, "fix": HOW_TO_FIX.get(rule, "")})
 
     lowered = template_html.lower()
 
