@@ -49,9 +49,12 @@ def fixes(body: FixIn, db: Session = Depends(get_db), _: Employee = Depends(requ
     """Specific corrections for a design, and the design with them applied (not saved: the editor shows it
     as an unsaved change). Scores before and after come from the same brand checks as Submit."""
     brand = extras.brand_dict(extras.get_brand(db))
-    design = designer.normalize(body.design)
-    found = quality.suggest_fixes(design, brand)
-    after = designer.normalize(quality.apply_fixes(design, found, set(body.only) if body.only is not None else None))
+    try:
+        design = designer.normalize(body.design)
+        found = quality.suggest_fixes(design, brand)
+        after = designer.normalize(quality.apply_fixes(design, found, set(body.only) if body.only is not None else None))
+    except designer.DesignError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return {"fixes": found, "design": after, "before": _score(design, brand), "after": _score(after, brand)}
 
 
