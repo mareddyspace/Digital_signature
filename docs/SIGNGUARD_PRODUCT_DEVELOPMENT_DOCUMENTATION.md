@@ -1350,3 +1350,21 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 - **AI wording:** needs `ANTHROPIC_API_KEY` in Render's environment. Without it, ready-made English wording is used.
 - **Other mail apps:** Gmail and Apple Mail users copy and paste from the web page. There is no automatic insertion there without server-side signatures.
 - **Drafts in mailboxes:** HR scheduling only prepares a message in the sender's panel. Drafts in mailboxes (`Mail.ReadWrite`) were deliberately not built.
+
+### 4.56 Database moved from Render Postgres to Neon (7 Dec)
+
+**Why:** the Render database (nexusai-db, database `signguard`) expires on 9 Dec.
+
+**Steps**
+- Neon project **signguard** (AWS US West 2) already held a 5 Dec copy at schema 0013 in database `neondb`. It was stale, because the live site had since applied 0014 (occasions). It was left untouched.
+- A new empty database, **signguard_live**, was created in the same project.
+- The owner ran `scripts/copy_database.py` (connection strings typed by her, hidden). Result: "Done: 639 rows in 23 tables copied; counts match. Schema 0014_occasions." Examples: templates 25, signature_policies 3, signature_seals 43, verification_codes 43, signature_events 206, settings 4.
+- The owner replaced `DATABASE_URL` on the Render web service with the signguard_live string (pooling off) and redeployed.
+
+**Checked after the switch:** `/api/health` ok on build bd34454; the logo image (stored in the database) loads.
+
+**Not yet checked:** the admin pages after the switch (Microsoft sign-in needed in the test browser).
+
+**Open items**
+- nexusai-db also holds NexusAI's database: don't delete it until NexusAI has moved.
+- Its password was pasted into a chat on 7 Dec. Treat it as exposed until the database is deleted.
