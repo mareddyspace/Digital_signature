@@ -1363,7 +1363,13 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 
 **Checked after the switch:** `/api/health` ok on build bd34454; the logo image (stored in the database) loads.
 
-**Not yet checked:** the admin pages after the switch (Microsoft sign-in needed in the test browser).
+**Checked in the admin API after the switch (signed in as admin@vknowtech.ai, 11:47):**
+- 25 signatures. Live: Executive Card, Executive Prestige, Logo Panel and Brand Header (v2), plus Finance external, Finance external (copy) v2, Full external, Modern brand and Short internal.
+- No broken integrity seals (CODE_SECRET unchanged).
+- 3 rules; Outlook choices internal = 7, 8, 9; self_as = internal.
+- Logo and the 5 official icons present.
+- Latest audit entries: 5 Dec, "email.sent_with_code" (real sends recorded by the Outlook add-in).
+- Noted: "Everyone to outside" now points to "Finance external (copy)", not Brand Header (changed after 2 Dec, outside this session).
 
 **Open items**
 - nexusai-db also holds NexusAI's database: don't delete it until NexusAI has moved.
