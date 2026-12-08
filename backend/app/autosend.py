@@ -339,8 +339,14 @@ def _record(db: Session, rule: AutoSendRule, w: Wording, sender: Employee, to: l
     return row
 
 
+def _count(done: dict[str, int], row: SentEmail) -> None:
+    done["sent" if row.status == "sent" else "held" if row.status == "held" else "failed"] += 1
+    if row.status == "failed" and not row.next_attempt_at:
+        done["final"] += 1  # won't fix itself: worth telling the author
+
+
 def run_rule(db: Session, rule: AutoSendRule, now: datetime) -> dict[str, int]:
-    done = {"sent": 0, "failed": 0, "held": 0}
+    done = {"sent": 0, "failed": 0, "held": 0, "final": 0}
     occs = due(db, rule, now)
     if not occs:
         return done
@@ -361,7 +367,7 @@ def run_rule(db: Session, rule: AutoSendRule, now: datetime) -> dict[str, int]:
             if sent_count >= MAX_PER_RUN:
                 break
             row = _record(db, rule, w, sender, to, cc, values, claim)
-            done["sent" if row.status == "sent" else "held" if row.status == "held" else "failed"] += 1
+            _count(done, row)
             sent_count += 1
             claim = None  # one key per occasion; further emails of a broadcast link through the rule
             db.commit()
@@ -381,7 +387,7 @@ def _meeting_time(start_utc: datetime, offset: int) -> str:
 
 def run_meetings(db: Session, rule: AutoSendRule, now: datetime) -> dict[str, int]:
     """Meetings starting within the next hours_before hours, organised by people in scope."""
-    done = {"sent": 0, "failed": 0, "held": 0}
+    done = {"sent": 0, "failed": 0, "held": 0, "final": 0}
     if not mailer.status()["configured"]:
         rule.last_error = mailer.status()["help"]
         return done
@@ -424,15 +430,16 @@ def run_meetings(db: Session, rule: AutoSendRule, now: datetime) -> dict[str, in
                           "meeting_subject": ev.get("subject") or "our meeting", "meeting_time": _meeting_time(start, rule.utc_offset_minutes),
                           "meeting_place": place, "occasion_date": occasions.date_label(start.date())}
                 row = _record(db, rule, w, org, [addr], _list(rule.cc), values, claim)
-                done["sent" if row.status == "sent" else "held" if row.status == "held" else "failed"] += 1
+                _count(done, row)
                 db.commit()
     return done
 
 
 # ---------------------------------------------------------------- retries and failure notices
 
-def retry_due(db: Session, now: datetime) -> int:
-    """Automatic second, third and fourth tries for passing failures (Microsoft busy, network)."""
+def retry_due(db: Session, now: datetime, gave_up: dict[int, int] | None = None) -> int:
+    """Automatic second, third and fourth tries for passing failures (Microsoft busy, network). gave_up collects,
+    per rule, emails that failed their last try."""
     n = 0
     for row in db.scalars(select(SentEmail).where(SentEmail.status == "failed", SentEmail.next_attempt_at.is_not(None),
                                                   SentEmail.next_attempt_at <= now)).all():
@@ -443,6 +450,8 @@ def retry_due(db: Session, now: datetime) -> int:
         mailer.deliver(row, sender.entra_object_id if sender else None)
         audit.record(db, "system", "email.sent" if row.status == "sent" else "email.send_failed", "sent_email", row.id,
                      attempt=row.attempts, automatic_retry=True, error=row.error[:200])
+        if gave_up is not None and row.status == "failed" and not row.next_attempt_at and row.rule_id:
+            gave_up[row.rule_id] = gave_up.get(row.rule_id, 0) + 1
         db.commit()
         n += 1
     return n
@@ -490,7 +499,8 @@ def _meetings_due(db: Session, now: datetime, force: bool) -> bool:
 def run_due(db: Session, now: datetime | None = None, force: bool = False) -> dict[str, Any]:
     """Send everything due for every approved, switched-on rule, and retry passing failures. Safe to call often."""
     now = now or utcnow()
-    summary: dict[str, Any] = {"rules": 0, "sent": 0, "failed": 0, "held": 0, "retried": retry_due(db, now), "errors": []}
+    gave_up: dict[int, int] = {}
+    summary: dict[str, Any] = {"rules": 0, "sent": 0, "failed": 0, "held": 0, "retried": retry_due(db, now, gave_up), "errors": []}
     rules = db.scalars(select(AutoSendRule).where(AutoSendRule.enabled, AutoSendRule.status == "approved")).all()
     scan_meetings = any(r.kind == "meeting_reminder" for r in rules) and _meetings_due(db, now, force)
     for rule in rules:
@@ -505,7 +515,7 @@ def run_due(db: Session, now: datetime | None = None, force: bool = False) -> di
         except Exception as exc:  # noqa: BLE001  one rule's failure never stops the others
             log.exception("Automatic emails failed for rule %s", rule.id)
             db.rollback()
-            done, rule.last_error = {"sent": 0, "failed": 0, "held": 0}, f"Stopped: {str(exc)[:300]}"
+            done, rule.last_error = {"sent": 0, "failed": 0, "held": 0, "final": 0}, f"Stopped: {str(exc)[:300]}"
         rule.last_run_at = now
         for k in ("sent", "failed", "held"):
             summary[k] += done[k]
@@ -513,7 +523,8 @@ def run_due(db: Session, now: datetime | None = None, force: bool = False) -> di
             summary["errors"].append({"rule": rule.name, "error": rule.last_error})
         db.commit()
         try:
-            notify_failures(db, rule, done["failed"], now)
+            # Only failures that won't fix themselves; ones being retried are reported if their last try fails.
+            notify_failures(db, rule, done["final"] + gave_up.get(rule.id, 0), now)
         except Exception:  # noqa: BLE001
             log.exception("Failure notice for rule %s failed", rule.id)
             db.rollback()
