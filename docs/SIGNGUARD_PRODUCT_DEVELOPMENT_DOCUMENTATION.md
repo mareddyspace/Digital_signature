@@ -1507,3 +1507,40 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 3. GitHub: repository secret `SIGNGUARD_TICK_SECRET` = the same value.
 
 **Tests:** `tests/test_autosend.py` (4): birthday once on the day, rules checked, meeting reminders only to outside attendees from the organiser and never twice, the wake-up call needs the secret.
+
+### 4.63 Automated email and signature delivery, v2 (8 Dec)
+
+**Brief (owner, 8 Dec):** daily/weekly/monthly/yearly/custom schedules (e.g. every day at 12 PM, any time zone); an occasion engine for birthdays, work and wedding anniversaries, festivals, promotions, onboarding, achievements, farewells and custom occasions; prompt library or template wording; the greeting only in the email body, followed by the sender's official signature unchanged; recipients, senders, signatures, recurrence, approval modes and holiday rules; calendar, preview, test email, pause/resume, edit/cancel, bulk personalised delivery, history, failure notices, retries, no duplicates; server-side scheduling and real Microsoft 365 delivery.
+
+**Built on 4.62**, extending the same engine (`autosend.py`), tables and tab rather than adding a second system.
+- Kinds: birthday, work anniversary, wedding anniversary (only if shared), festival or company day (calendar), promotion, onboarding (HR record, and everyone's first day from the directory), achievement, farewell, custom occasion, meeting reminder, scheduled email.
+- People's moments (`person_events`, migration 0019; `/api/autosend/events`): HR records person + moment + date + detail (`{{event_note}}`).
+- Schedules (`schedule.py`): five-field cron in local time; daily, weekdays, weekly (chosen days), monthly (day), yearly (day and month) and custom are all stored as cron. Optional start and end dates. Time zone as a UTC offset (India +5:30 by default). Times from before a rule was switched on, or while it was paused, are never sent late.
+- Wording: an approved template, or the prompt library (any purpose, a custom prompt, tone, language, optional subject).
+  - Generated once per rule and day (kept in settings), then personalised with placeholders, so every recipient gets the same reviewed wording.
+  - Incomplete messages are recorded as failed, never sent.
+- Signature kept separate: the message block goes first, then `signature.build` output unchanged (the sender's rule-based signature, or a chosen live official signature). A test checks the signature part equals the sender's official signature and has no occasion text.
+- Recipients:
+  - About a person: the person; the person with their manager on Cc; their department; everyone; a list.
+  - Festivals and scheduled emails: everyone; departments; a list, with one personalised email per recipient (up to 500 per run).
+  - Optional Cc on any rule.
+- Senders: a company mailbox; the person's manager (falling back to the mailbox); the organiser (meetings).
+- Approval: approve the rule once, or approve every email (held in `/api/autosend/held` until an admin approves or rejects).
+- Holidays: send, skip, next working day, or working day before. Weekend days are configurable; company holidays are calendar days marked "Office closed" (`occasion_days.is_holiday`).
+- Retries (`mailer.py`): Microsoft busy (429/5xx) or network errors are retried after 10 minutes, 1 hour and 6 hours; permission errors are not. Manual "Try again now" stays.
+- Failure notices: once a day per rule, an email to the rule's author listing failures, plus the error on the rule in SignGuard.
+- Test email: `POST /api/autosend/rules/{id}/test` sends one real email exactly as the rule would, to the person testing, marked [Test]; it doesn't count as the occasion's email.
+- Preview for every kind except meetings (`/upcoming`): date, time, who it's about, number of emails, holiday moves and skips. Delivery history (`/api/autosend/history`), filterable by rule and status.
+- Pause/resume, edit (makes it a draft again), cancel (a rule with history is kept, switched off, and its waiting emails are cancelled).
+- Persistent scheduling: the server runs due rules every minute while awake and on the GitHub wake-up call every 30 minutes; it doesn't depend on any browser.
+- UI (Occasions → Automatic): Rules (with "Send me a test", Next 30 days, last emails), People's moments, Delivery history, a waiting-for-approval list, and the rule form (What, Wording, Who, When, Approval). Calendar days get "Office closed (holiday)".
+
+**Tests:** `tests/test_autosend.py` rewritten (9):
+- a birthday on the day, once, with the signature equal to the sender's official signature;
+- daily at 12:00 India time, personalised per recipient, once per day, not while paused;
+- a weekend birthday sent the working day before; a holiday skipped;
+- approve each email; test email;
+- retry after a 503, no retry after a 403, failure notice to the author;
+- a promotion from an HR record with the manager on Cc; prompt-library wording generated once a day;
+- validation; meeting reminders; the wake-up secret.
+Microsoft is faked; nothing is sent.

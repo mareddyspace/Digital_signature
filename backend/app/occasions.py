@@ -71,6 +71,7 @@ PLACEHOLDERS: dict[str, str] = {
     "meeting_subject": "The meeting's title (meeting reminders)",
     "meeting_time": "When the meeting starts, e.g. Tue 9 Dec, 3:00 PM",
     "meeting_place": "Where: the room, or the Teams/online link",
+    "event_note": "The detail HR recorded for the moment, e.g. the new role or the award",
 }
 MAX_SUBJECT = 120
 MAX_MESSAGE = 3000

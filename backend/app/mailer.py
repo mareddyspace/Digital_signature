@@ -10,6 +10,7 @@ Microsoft's reason in plain words, and can be retried; nothing is ever reported 
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any, Callable
 
 import httpx
@@ -73,6 +74,16 @@ def _reason(resp: httpx.Response) -> str:
     return f"Microsoft refused the email ({resp.status_code} {code}): {msg[:300]}"
 
 
+# Passing failures (Microsoft busy, a network blip) are tried again after these waits; others wait for a person.
+RETRY_AFTER = (timedelta(minutes=10), timedelta(hours=1), timedelta(hours=6))
+MAX_ATTEMPTS = len(RETRY_AFTER) + 1
+
+
+def _schedule_retry(row: SentEmail, transient: bool) -> None:
+    attempts = row.attempts or 0
+    row.next_attempt_at = utcnow() + RETRY_AFTER[attempts - 1] if transient and 0 < attempts < MAX_ATTEMPTS else None
+
+
 def deliver(row: SentEmail, mailbox: str | None = None) -> SentEmail:
     """One attempt to send. mailbox: the sender's Entra object id when known (Graph's most reliable way to
     name a mailbox), otherwise their address. Updates status, error, attempts; clears the body once sent."""
@@ -88,10 +99,14 @@ def deliver(row: SentEmail, mailbox: str | None = None) -> SentEmail:
     except Exception as exc:  # network, or the Microsoft sign-in itself refused (bad secret)
         log.warning("Send failed for email %s: %s", row.id, exc)
         row.status, row.error = "failed", f"Couldn't reach Microsoft: {str(exc)[:300]}"
+        _schedule_retry(row, True)
         return row
     row.request_id = resp.headers.get("request-id", "")[:100]
     if resp.status_code == 202:
-        row.status, row.error, row.sent_at, row.body_html = "sent", "", utcnow(), ""
+        row.status, row.error, row.sent_at, row.body_html, row.next_attempt_at = "sent", "", utcnow(), "", None
     else:
         row.status, row.error = "failed", _reason(resp)[:1000]
+        _schedule_retry(row, resp.status_code == 429 or resp.status_code >= 500)
+    if row.status == "failed" and row.next_attempt_at:
+        row.error = f"{row.error} SignGuard will try again automatically."[:1000]
     return row

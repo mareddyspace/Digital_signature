@@ -901,6 +901,8 @@ class DayIn(BaseModel):
     yearly: bool = False
     countries: str = Field(default="", max_length=500)
     template_id: int | None = None
+    # The office is closed that day: automatic emails follow each rule's holiday setting.
+    is_holiday: bool = False
 
     @field_validator("occasion")
     @classmethod
@@ -912,7 +914,7 @@ class DayIn(BaseModel):
 
 def day_out(d: OccasionDay) -> dict:
     return {"id": d.id, "name": d.name, "occasion": d.occasion, "day": d.day, "yearly": d.yearly,
-            "countries": d.countries, "template_id": d.template_id}
+            "countries": d.countries, "template_id": d.template_id, "is_holiday": d.is_holiday}
 
 
 @router.get("/days")
@@ -925,6 +927,7 @@ def _save_day(db: Session, d: OccasionDay, body: DayIn) -> None:
         raise HTTPException(422, {"problems": ["That template doesn't exist"]})
     d.name, d.occasion, d.day, d.yearly, d.template_id = body.name.strip(), body.occasion, body.day, body.yearly, body.template_id
     d.countries = ",".join(sorted({c.strip() for c in body.countries.split(",") if c.strip()}))
+    d.is_holiday = body.is_holiday
 
 
 @router.post("/days")

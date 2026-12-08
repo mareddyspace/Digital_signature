@@ -437,6 +437,8 @@ class OccasionDay(Base):
     yearly: Mapped[bool] = mapped_column(Boolean, default=False)
     # Comma-separated countries; empty = everyone.
     countries: Mapped[str] = mapped_column(String(500), default="")
+    # The office is closed (public holiday): automatic emails follow each rule's holiday setting.
+    is_holiday: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
     template_id: Mapped[int | None] = mapped_column(ForeignKey("occasion_templates.id"))
     created_by: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -528,8 +530,12 @@ class SentEmail(Base):
     run_id: Mapped[int | None] = mapped_column(Integer)
     signature_name: Mapped[str] = mapped_column(String(200), default="")
     verification_code: Mapped[str] = mapped_column(String(20), default="")
-    # sending | sent | failed
+    # sending | sent | failed | held (waiting for an admin to approve this email) | cancelled
     status: Mapped[str] = mapped_column(String(10), default="sending", index=True)
+    # A passing failure (Microsoft busy, network) is tried again automatically at this time.
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The automatic-email rule that sent it, if any.
+    rule_id: Mapped[int | None] = mapped_column(Integer, index=True)
     error: Mapped[str] = mapped_column(String(1000), default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     request_id: Mapped[str] = mapped_column(String(100), default="")
@@ -546,10 +552,37 @@ class AutoSendRule(Base):
     __tablename__ = "auto_send_rules"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
-    # birthday | work_anniversary | meeting_reminder
+    # birthday | work_anniversary | wedding_anniversary | festival | promotion | onboarding | achievement |
+    # farewell | custom_event | meeting_reminder | scheduled
     kind: Mapped[str] = mapped_column(String(30))
-    # An approved occasion template: its wording, greeting image, button and signature.
-    template_id: Mapped[int] = mapped_column(ForeignKey("occasion_templates.id"))
+    # The wording: an approved occasion template ("template"), or generated from the prompt library ("prompt").
+    content_mode: Mapped[str] = mapped_column(String(10), default="template", server_default="template")
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("occasion_templates.id"))
+    prompt_occasion: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    prompt_text: Mapped[str] = mapped_column(Text, default="", server_default="")
+    tone: Mapped[str] = mapped_column(String(20), default="warm", server_default="warm")
+    language: Mapped[str] = mapped_column(String(40), default="English", server_default="English")
+    subject_hint: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    # Scheduled emails: when, as a cron expression in local time (daily 12 PM = "0 12 * * *"), and between which dates.
+    recurrence: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    cron: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    # Who gets it: person | person_cc_manager | team | everyone | list (recipients below).
+    recipient_mode: Mapped[str] = mapped_column(String(20), default="person", server_default="person")
+    recipients: Mapped[str] = mapped_column(Text, default="", server_default="")
+    cc: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+    # Who it comes from: mailbox (sender_email) | manager (the person's manager) | organiser (meetings).
+    sender_mode: Mapped[str] = mapped_column(String(10), default="mailbox", server_default="mailbox")
+    # An official live signature to use instead of the sender's usual one; never changed by the occasion.
+    signature_template_id: Mapped[int | None] = mapped_column(ForeignKey("templates.id"))
+    # once: approve the rule, then it sends on its own | each: every email waits for an admin's approval.
+    approval: Mapped[str] = mapped_column(String(10), default="once", server_default="once")
+    # On a weekend or company holiday: send | skip | next (next working day) | previous (working day before).
+    holiday_rule: Mapped[str] = mapped_column(String(10), default="send", server_default="send")
+    weekend_days: Mapped[str] = mapped_column(String(20), default="5,6", server_default="5,6")
+    # When it was last switched on: scheduled times before this are never sent late.
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime)
     # Birthdays and anniversaries: the company mailbox they come from (must be a person in SignGuard).
     sender_email: Mapped[str] = mapped_column(String(320), default="")
     # Birthdays and anniversaries: local time of day to send, and the offset from UTC (India: +330 minutes).
@@ -583,4 +616,20 @@ class AutoSend(Base):
     rule_id: Mapped[int] = mapped_column(ForeignKey("auto_send_rules.id"), index=True)
     key: Mapped[str] = mapped_column(String(300))
     sent_email_id: Mapped[int | None] = mapped_column(ForeignKey("sent_emails.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PersonEvent(Base):
+    """A moment HR records for a person (a promotion, a first day, an achievement, a farewell, anything custom).
+    Automatic emails for these kinds go out on the day."""
+
+    __tablename__ = "person_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    # promotion | onboarding | achievement | farewell | custom_event
+    occasion: Mapped[str] = mapped_column(String(30))
+    day: Mapped[date] = mapped_column(Date, index=True)
+    # Shown in the message as {{event_note}} (e.g. "Senior Engineer", "Best Customer Award").
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -951,3 +951,5 @@ button.icon.star[aria-pressed="false"] { color: var(--quiet); }
 .auto-rules { display: grid; gap: 12px; }
 .auto-rule p { margin: 6px 0; }
 .sent-list-plain { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.drawer-h { margin: 18px 0 8px; font-size: 14px; }
+.drawer-h .sub { font-weight: 400; }

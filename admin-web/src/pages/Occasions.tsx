@@ -46,7 +46,7 @@ interface Schedule {
   id: number; template_id: number; template_name: string; occasion: string; occasion_label: string; sender_email: string;
   day: string; honoree_id: number | null; honoree_name: string; recipients: string; note: string; status: string; due?: boolean;
 }
-interface Day { id: number; name: string; occasion: string; day: string; yearly: boolean; countries: string; template_id: number | null }
+interface Day { id: number; name: string; occasion: string; day: string; yearly: boolean; countries: string; template_id: number | null; is_holiday?: boolean }
 interface DatesRow { id: number; name: string; email: string; department: string; birthday: string; joined_on: string | null; wedding_anniversary: string; celebrate: boolean }
 
 // Each occasion's colour and mark: the tiles and calendar use them.
@@ -768,7 +768,7 @@ function Calendar({ cat }: { cat: Catalogue }) {
             <h2>Festival and company days</h2>
             {dayList.data?.length ? dayList.data.map((d) => (
               <div key={d.id} className="sched-row"><span>{mark(d.occasion)}</span>
-                <span><strong>{d.name}</strong><span className="sub">{fmtDate(d.day)}{d.yearly ? " · every year" : ""}{d.countries ? ` · ${d.countries}` : ""}</span></span>
+                <span><strong>{d.name}</strong><span className="sub">{fmtDate(d.day)}{d.yearly ? " · every year" : ""}{d.is_holiday ? " · office closed" : ""}{d.countries ? ` · ${d.countries}` : ""}</span></span>
                 <button className="link-button" onClick={() => setDayForm(d)}>Edit</button></div>
             )) : <p className="sub">None yet. Festivals that move each year (Diwali, Eid) need a date each year; fixed days can repeat.</p>}
           </div>
@@ -832,6 +832,7 @@ function DayDrawer({ cat, day, templates, busy, onClose, onSave, onDelete }: {
           {Object.entries(cat.occasions).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className="field">Date<input type="date" value={d.day ?? ""} onChange={(e) => setD({ ...d, day: e.target.value })} /></label>
         <div className="span"><Toggle checked={!!d.yearly} onChange={(v) => setD({ ...d, yearly: v })} label="Same date every year" /></div>
+        <div className="span"><Toggle checked={!!d.is_holiday} onChange={(v) => setD({ ...d, is_holiday: v })} label="Office closed (holiday): automatic emails follow each rule's holiday setting" /></div>
         <label className="field">Countries (blank = everyone)<input value={d.countries ?? ""} placeholder="India" onChange={(e) => setD({ ...d, countries: e.target.value })} /></label>
         <label className="field">Suggested template<select value={d.template_id ?? ""} onChange={(e) => setD({ ...d, template_id: e.target.value ? Number(e.target.value) : null })}>
           <option value="">Any approved one</option>{templates.filter((t) => t.occasion === d.occasion).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
@@ -967,127 +968,370 @@ function Settings() {
 
 // ---------------------------------------------------------------- automatic emails
 
-type AutoKind = "birthday" | "work_anniversary" | "meeting_reminder";
+type AutoKind = "birthday" | "work_anniversary" | "wedding_anniversary" | "festival" | "promotion" | "onboarding" | "achievement"
+  | "farewell" | "custom_event" | "meeting_reminder" | "scheduled";
+const PERSON_KINDS: AutoKind[] = ["birthday", "work_anniversary", "wedding_anniversary", "promotion", "onboarding", "achievement", "farewell", "custom_event"];
+const EVENT_KINDS = ["promotion", "onboarding", "achievement", "farewell", "custom_event"] as const;
 interface AutoRule {
-  id: number; name: string; kind: AutoKind; kind_label: string; template_id: number; template_name: string | null; template_approved: boolean;
-  sender_email: string; send_time: string; utc_offset_minutes: number; hours_before: number; external_only: boolean; departments: string;
-  enabled: boolean; status: string; decision_note: string; created_by: string; updated_by: string; decided_by: string;
-  last_run_at: string | null; last_error: string; recent: Sent[];
+  id: number; name: string; kind: AutoKind; kind_label: string; content_mode: "template" | "prompt"; template_id: number | null; template_name: string | null;
+  template_approved: boolean; prompt_occasion: string; prompt_text: string; tone: string; language: string; subject_hint: string;
+  sender_mode: "mailbox" | "manager" | "organiser"; sender_email: string; recipient_mode: string; recipients: string; cc: string;
+  signature_template_id: number | null; send_time: string; utc_offset_minutes: number; recurrence: string; cron: string; schedule_text: string;
+  start_date: string | null; end_date: string | null; hours_before: number; external_only: boolean; departments: string;
+  approval: "once" | "each"; holiday_rule: string; weekend_days: number[]; enabled: boolean; status: string; decision_note: string;
+  created_by: string; last_run_at: string | null; last_error: string; held: number; recent: Sent[];
 }
-interface AutoList { rules: AutoRule[]; mail: MailStatus; approval_mode: string; wake_up: boolean }
-const KIND_TEXT: Record<AutoKind, string> = { birthday: "Birthdays", work_anniversary: "Work anniversaries", meeting_reminder: "Meeting reminders" };
-const BLANK_RULE = { name: "", kind: "birthday" as AutoKind, template_id: 0, sender_email: "", send_time: "09:00", utc_offset_minutes: 330,
-  hours_before: 24, external_only: true, departments: "" };
+interface AutoList { rules: AutoRule[]; kinds: Record<AutoKind, string>; mail: MailStatus; approval_mode: string; wake_up: boolean }
+interface PersonEvent { id: number; employee_id: number; name: string; occasion: string; occasion_label: string; day: string; note: string }
+interface HistoryRow extends Sent { rule_id: number | null; source: string; next_attempt_at?: string | null }
+type RuleForm = {
+  id?: number; name: string; kind: AutoKind; content_mode: "template" | "prompt"; template_id: number | null; prompt_occasion: string; prompt_text: string;
+  tone: string; language: string; subject_hint: string; sender_mode: "mailbox" | "manager" | "organiser"; sender_email: string; recipient_mode: string;
+  recipients: string; cc: string; signature_template_id: number | null; send_time: string; utc_offset_minutes: number; recurrence: string;
+  weekdays: number[]; day_of_month: number; month: number; cron: string; start_date: string; end_date: string; hours_before: number;
+  external_only: boolean; departments: string; approval: "once" | "each"; holiday_rule: string; weekend_days: number[];
+};
+const TIMEZONES: [number, string][] = [[330, "India (UTC+5:30)"], [0, "UTC / London (winter)"], [60, "Central Europe (UTC+1)"], [240, "Dubai (UTC+4)"],
+  [480, "Singapore (UTC+8)"], [540, "Tokyo (UTC+9)"], [-300, "New York (UTC−5)"], [-480, "California (UTC−8)"]];
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const PY_DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const RECIPIENT_TEXT: Record<string, string> = { person: "The person", person_cc_manager: "The person, their manager on Cc", team: "Their department", everyone: "Everyone", list: "These addresses" };
+const HOLIDAY_TEXT: Record<string, string> = { send: "Send anyway", skip: "Skip that day", next: "Send on the next working day", previous: "Send on the working day before" };
 
-/** Rules SignGuard follows on its own: birthday and anniversary emails on the day, reminders before meetings. */
+function blankRule(me: Employee): RuleForm {
+  return { name: "", kind: "birthday", content_mode: "template", template_id: null, prompt_occasion: "", prompt_text: "", tone: "warm", language: "English",
+    subject_hint: "", sender_mode: "mailbox", sender_email: me.email, recipient_mode: "person", recipients: "", cc: "", signature_template_id: null,
+    send_time: "09:00", utc_offset_minutes: 330, recurrence: "daily", weekdays: [1], day_of_month: 1, month: 1, cron: "", start_date: "", end_date: "",
+    hours_before: 24, external_only: true, departments: "", approval: "once", holiday_rule: "send", weekend_days: [5, 6] };
+}
+
+function formFrom(r: AutoRule): RuleForm {
+  const [mm, hh, dom, mon, dow] = (r.cron || "0 12 * * *").split(" ");
+  return { id: r.id, name: r.name, kind: r.kind, content_mode: r.content_mode, template_id: r.template_id, prompt_occasion: r.prompt_occasion,
+    prompt_text: r.prompt_text, tone: r.tone, language: r.language, subject_hint: r.subject_hint, sender_mode: r.sender_mode, sender_email: r.sender_email,
+    recipient_mode: r.recipient_mode, recipients: r.recipients, cc: r.cc, signature_template_id: r.signature_template_id,
+    send_time: r.kind === "scheduled" && /^\d+$/.test(hh) && /^\d+$/.test(mm) ? `${hh.padStart(2, "0")}:${mm.padStart(2, "0")}` : r.send_time,
+    utc_offset_minutes: r.utc_offset_minutes, recurrence: r.recurrence || "daily",
+    weekdays: /^[\d,]+$/.test(dow ?? "") ? dow.split(",").map(Number) : [1], day_of_month: Number(dom) || 1, month: Number(mon) || 1,
+    cron: r.recurrence === "custom" ? r.cron : "", start_date: r.start_date ?? "", end_date: r.end_date ?? "", hours_before: r.hours_before,
+    external_only: r.external_only, departments: r.departments, approval: r.approval, holiday_rule: r.holiday_rule, weekend_days: r.weekend_days };
+}
+
+function whenText(r: AutoRule): string {
+  const tz = TIMEZONES.find(([v]) => v === r.utc_offset_minutes)?.[1] ?? `UTC${r.utc_offset_minutes >= 0 ? "+" : ""}${r.utc_offset_minutes / 60}`;
+  if (r.kind === "meeting_reminder") return `${r.hours_before} h before each meeting`;
+  if (r.kind === "scheduled") return `${r.schedule_text} (${tz})${r.start_date ? `, from ${fmtDate(r.start_date)}` : ""}${r.end_date ? ` until ${fmtDate(r.end_date)}` : ""}`;
+  return `On the day at ${r.send_time} (${tz})`;
+}
+
+/** Rules SignGuard follows on its own, on the server: people's dates and moments, festivals, schedules, meetings. */
 function AutoRules({ me }: { me: Employee }) {
+  const cat = useCatalogue();
   const [tick, setTick] = useState(0);
   const list = useLoad(() => api<AutoList>("/autosend/rules"), [tick]);
-  const [edit, setEdit] = useState<(typeof BLANK_RULE & { id?: number }) | null>(null);
-  const templates = useLoad(() => (edit ? api<OTemplate[]>(`/occasions/templates?occasion=${edit.kind}`) : Promise.resolve([])), [edit?.kind]);
+  const held = useLoad(() => api<(Sent & { rule_id: number })[]>("/autosend/held"), [tick]);
+  const [edit, setEdit] = useState<RuleForm | null>(null);
+  const [section, setSection] = useState<"rules" | "moments" | "history">("rules");
   const [runOut, setRunOut] = useState("");
   const { run, busy, Notes } = useAction(() => setTick((n) => n + 1));
-  const save = () => run(async () => {
-    if (!edit) return;
-    const { id, ...body } = edit;
-    await api(id ? `/autosend/rules/${id}` : "/autosend/rules", { method: id ? "PUT" : "POST", body });
-    setEdit(null);
-  });
-  const act = (r: AutoRule, path: string, body?: unknown, method = "POST") => run(async () => { await api(`/autosend/rules/${r.id}${path}`, { method, body }); });
+  const act = (path: string, body?: unknown, method = "POST") => run(async () => { await api(path, { method, body }); });
   const runNow = () => run(async () => {
-    const o = await api<{ sent: number; failed: number; errors: { rule: string; error: string }[] }>("/autosend/run", { method: "POST" });
-    setRunOut(`Sent ${o.sent}, failed ${o.failed}.${o.errors.length ? " " + o.errors.map((e) => `${e.rule}: ${e.error}`).join(" ") : ""}`);
+    const o = await api<{ sent: number; failed: number; held: number; retried: number; errors: { rule: string; error: string }[] }>("/autosend/run", { method: "POST" });
+    setRunOut(`Sent ${o.sent}, failed ${o.failed}, waiting for approval ${o.held}, retried ${o.retried}.${o.errors.length ? " " + o.errors.map((e) => `${e.rule}: ${e.error}`).join(" ") : ""}`);
+  });
+  const test = (r: AutoRule) => run(async () => {
+    const s = await api<Sent>(`/autosend/rules/${r.id}/test`, { method: "POST" });
+    setRunOut(s.status === "sent" ? `Test sent to ${s.recipients}: check your inbox.` : `Test not sent: ${s.error}`);
   });
   const d = list.data;
   return (
     <div className="auto-rules">
       <div className="row between">
-        <p className="sub" style={{ margin: 0 }}>Approve a rule once; SignGuard then sends on its own, from the right mailbox, with the signature, and never twice.</p>
+        <div className="seg" role="group" aria-label="Section">
+          {([["rules", "Rules"], ["moments", "People's moments"], ["history", "Delivery history"]] as const).map(([k, l]) => (
+            <button key={k} type="button" className={section === k ? "on" : ""} aria-pressed={section === k} onClick={() => setSection(k)}>{l}</button>))}
+        </div>
         <span className="row tight">
           {me.role === "admin" && <button className="secondary" disabled={busy} onClick={runNow}>Run now</button>}
-          <button disabled={busy} onClick={() => setEdit({ ...BLANK_RULE, sender_email: me.email })}>New rule</button>
+          {section === "rules" && <button disabled={busy} onClick={() => setEdit(blankRule(me))}>New rule</button>}
         </span>
       </div>
       {runOut && <div className="note info" role="status">{runOut}</div>}
       <Notes />
       {d && !d.mail.configured && <div className="note warn">Sending isn't set up: {d.mail.help}</div>}
-      {d && !d.wake_up && <div className="note warn">The free server sleeps when nobody uses it, so automatic emails go out only while it's awake. To send on time, set AUTOSEND_TICK_SECRET in Render and the same value as the GitHub secret SIGNGUARD_TICK_SECRET (the "Automatic emails" workflow then wakes it every 30 minutes).</div>}
+      {d && !d.wake_up && <div className="note warn">The free server sleeps when nobody uses it. To send on time, set AUTOSEND_TICK_SECRET in Render and the same value as the GitHub secret SIGNGUARD_TICK_SECRET; the "Automatic emails" job then wakes it every 30 minutes.</div>}
       {list.error && <ErrorNote error={list.error} />}
-      {d && d.rules.length === 0 && <EmptyState title="No automatic emails yet" detail="Start with birthdays: pick an approved birthday template and the company mailbox they come from." />}
-      {d?.rules.map((r) => (
-        <div key={r.id} className="card auto-rule">
-          <div className="row between">
-            <span><strong>{r.name}</strong> <span className="sub">{KIND_TEXT[r.kind]}</span></span>
-            <span className="row tight"><StateBadge state={r.status} />
-              <Toggle checked={r.enabled} disabled={busy || r.status !== "approved"} label={r.enabled ? "On" : "Off"} onChange={(v) => act(r, "/enabled", { enabled: v }, "PUT")} /></span>
-          </div>
-          <p className="sub">{r.kind === "meeting_reminder"
-            ? `${r.hours_before} h before each meeting, from the organiser to ${r.external_only ? "attendees outside the company" : "every attendee"}`
-            : `On the day at ${r.send_time} (UTC${r.utc_offset_minutes >= 0 ? "+" : "−"}${Math.floor(Math.abs(r.utc_offset_minutes) / 60)}:${String(Math.abs(r.utc_offset_minutes) % 60).padStart(2, "0")}), from ${r.sender_email} to the person`}
-            {" · "}{r.departments ? `Departments: ${r.departments}` : "Everyone"} · Template: {r.template_name ?? "missing"}{!r.template_approved && " (not approved)"}</p>
-          {r.decision_note && <div className="sub">Note: {r.decision_note}</div>}
-          {r.last_error && <div className="note bad">{r.last_error}</div>}
-          <div className="row tight">
-            {(r.status === "draft" || r.status === "rejected") && <button className="small" disabled={busy} onClick={() => act(r, "/submit")}>Submit for approval</button>}
-            {r.status === "pending" && me.role === "admin" && <>
-              <button className="small" disabled={busy} onClick={() => act(r, "/decide", { decision: "approve" })}>Approve</button>
-              <button className="small danger" disabled={busy} onClick={() => { const note = window.prompt("Why is it rejected?") ?? ""; if (note.trim()) act(r, "/decide", { decision: "reject", note }); }}>Reject</button>
-            </>}
-            <button className="small secondary" disabled={busy || r.status === "pending"} onClick={() => setEdit({ id: r.id, name: r.name, kind: r.kind, template_id: r.template_id, sender_email: r.sender_email,
-              send_time: r.send_time, utc_offset_minutes: r.utc_offset_minutes, hours_before: r.hours_before, external_only: r.external_only, departments: r.departments })}>Edit</button>
-            <button className="small ghost" disabled={busy} onClick={() => act(r, "", undefined, "DELETE")}>Delete</button>
-          </div>
-          {r.kind !== "meeting_reminder" && <Upcoming id={r.id} />}
-          {r.recent.length > 0 && (
-            <details><summary>Last emails ({r.recent.length})</summary>
-              <ul className="sent-list-plain">{r.recent.map((x) => (
-                <li key={x.id}><Badge tone={x.status === "sent" ? "good" : "bad"}>{x.status === "sent" ? "Sent" : "Failed"}</Badge> {x.subject} <span className="sub">to {x.recipients} · {fmtDate(x.sent_at ?? x.created_at)}</span>
-                  {x.error && <div className="sub">{x.error}</div>}</li>))}</ul>
-            </details>
-          )}
+
+      {!!held.data?.length && (
+        <div className="card">
+          <strong>Waiting for approval ({held.data.length})</strong>
+          <ul className="sent-list-plain">{held.data.map((h) => (
+            <li key={h.id}><b>{h.subject}</b> <span className="sub">to {h.recipients}</span>{" "}
+              {me.role === "admin" ? <>
+                <button className="small" disabled={busy} onClick={() => act(`/autosend/held/${h.id}`, { decision: "approve" })}>Approve and send</button>{" "}
+                <button className="small ghost" disabled={busy} onClick={() => act(`/autosend/held/${h.id}`, { decision: "reject" })}>Don't send</button>
+              </> : <span className="sub">An admin approves it.</span>}</li>))}</ul>
         </div>
-      ))}
-      {edit && (
-        <Drawer title={edit.id ? "Edit automatic email" : "New automatic email"} onClose={() => setEdit(null)}
-          footer={<div className="row tight"><button disabled={busy || !edit.name.trim() || !edit.template_id} onClick={save}>{busy ? "Saving…" : "Save as draft"}</button>
-            <span className="sub">An admin approves it before anything is sent.</span></div>}>
-          <label className="field">Name<input value={edit.name} placeholder="e.g. Birthday wishes" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
-          <label className="field">Kind<select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value as AutoKind, template_id: 0 })}>
-            {(Object.keys(KIND_TEXT) as AutoKind[]).map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}</select></label>
-          <label className="field">Template<select value={edit.template_id} onChange={(e) => setEdit({ ...edit, template_id: Number(e.target.value) })}>
-            <option value={0}>Choose…</option>
-            {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.status !== "approved" ? ` (${t.status})` : ""}</option>)}</select>
-            {templates.data && !templates.data.length && <span className="sub">No {KIND_TEXT[edit.kind].toLowerCase()} template yet: make one in the Template library.</span>}</label>
-          {edit.kind === "meeting_reminder" ? (
-            <>
-              <label className="field">Hours before the meeting<input type="number" min={1} max={168} value={edit.hours_before} onChange={(e) => setEdit({ ...edit, hours_before: Number(e.target.value) })} /></label>
-              <Toggle checked={edit.external_only} onChange={(v) => setEdit({ ...edit, external_only: v })} label="Only attendees outside the company" />
-              <p className="sub">Read from Outlook calendars (Microsoft Graph permission Calendars.Read). Sent from the meeting's organiser, one email per attendee.</p>
-            </>
-          ) : (
-            <>
-              <label className="field">From (company mailbox)<input value={edit.sender_email} placeholder="admin@vknowtech.ai" onChange={(e) => setEdit({ ...edit, sender_email: e.target.value })} /></label>
-              <label className="field">Time of day<input type="time" value={edit.send_time} onChange={(e) => setEdit({ ...edit, send_time: e.target.value })} /></label>
-              <label className="field">Time zone<select value={edit.utc_offset_minutes} onChange={(e) => setEdit({ ...edit, utc_offset_minutes: Number(e.target.value) })}>
-                {[[330, "India (UTC+5:30)"], [0, "UTC / London (winter)"], [60, "Central Europe (UTC+1)"], [240, "Dubai (UTC+4)"], [480, "Singapore (UTC+8)"], [-300, "New York (UTC−5)"], [-480, "California (UTC−8)"]].map(([v, l]) =>
-                  <option key={v} value={v}>{l}</option>)}</select></label>
-            </>
-          )}
-          <label className="field">{edit.kind === "meeting_reminder" ? "Whose meetings" : "Whose dates"}: departments (comma-separated, empty = everyone)<input value={edit.departments} onChange={(e) => setEdit({ ...edit, departments: e.target.value })} /></label>
-        </Drawer>
       )}
+
+      {section === "rules" && d && (d.rules.length === 0
+        ? <EmptyState title="No automatic emails yet" detail="Start with birthdays: an approved birthday template (or a prompt), the company mailbox they come from, and a time." />
+        : d.rules.map((r) => (
+          <div key={r.id} className="card auto-rule">
+            <div className="row between">
+              <span><strong>{r.name}</strong> <span className="sub">{r.kind_label}</span></span>
+              <span className="row tight"><StateBadge state={r.status} />
+                <Toggle checked={r.enabled} disabled={busy || r.status !== "approved"} label={r.enabled ? "Running" : "Paused"}
+                  onChange={(v) => act(`/autosend/rules/${r.id}/enabled`, { enabled: v }, "PUT")} /></span>
+            </div>
+            <p className="sub">{whenText(r)} · From {r.sender_mode === "organiser" ? "the organiser" : r.sender_mode === "manager" ? `the person's manager (else ${r.sender_email})` : r.sender_email}
+              {" "}to {r.kind === "meeting_reminder" ? (r.external_only ? "outside attendees" : "every attendee") : RECIPIENT_TEXT[r.recipient_mode]}
+              {r.departments ? ` · ${r.departments}` : ""} · {r.content_mode === "template" ? `Template: ${r.template_name ?? "missing"}${r.template_approved ? "" : " (not approved)"}` : `Prompt: ${cat.data?.occasions[r.prompt_occasion] ?? r.prompt_occasion ?? ""}`}
+              {r.holiday_rule !== "send" ? ` · Holidays: ${HOLIDAY_TEXT[r.holiday_rule].toLowerCase()}` : ""}{r.approval === "each" ? " · Each email approved" : ""}</p>
+            {r.decision_note && <div className="sub">Note: {r.decision_note}</div>}
+            {r.last_error && <div className="note bad">{r.last_error}</div>}
+            <div className="row tight">
+              {(r.status === "draft" || r.status === "rejected") && <button className="small" disabled={busy} onClick={() => act(`/autosend/rules/${r.id}/submit`)}>Submit for approval</button>}
+              {r.status === "pending" && me.role === "admin" && <>
+                <button className="small" disabled={busy} onClick={() => act(`/autosend/rules/${r.id}/decide`, { decision: "approve" })}>Approve</button>
+                <button className="small danger" disabled={busy} onClick={() => { const note = window.prompt("Why is it rejected?") ?? ""; if (note.trim()) act(`/autosend/rules/${r.id}/decide`, { decision: "reject", note }); }}>Reject</button>
+              </>}
+              <button className="small secondary" disabled={busy} onClick={() => test(r)} title="One real email to you, exactly as the rule would send it, marked [Test]">Send me a test</button>
+              <button className="small secondary" disabled={busy || r.status === "pending"} onClick={() => setEdit(formFrom(r))}>Edit</button>
+              <button className="small ghost" disabled={busy} onClick={() => act(`/autosend/rules/${r.id}`, undefined, "DELETE")}>Cancel rule</button>
+            </div>
+            {r.kind !== "meeting_reminder" && <Upcoming id={r.id} />}
+            {r.recent.length > 0 && (
+              <details><summary>Last emails ({r.recent.length})</summary>
+                <ul className="sent-list-plain">{r.recent.map((x) => <SentLine key={x.id} x={x} onRetry={() => act(`/mail/sent/${x.id}/retry`)} />)}</ul>
+              </details>
+            )}
+          </div>
+        )))}
+
+      {section === "moments" && <Moments />}
+      {section === "history" && <History rules={d?.rules ?? []} onRetry={(id) => act(`/mail/sent/${id}/retry`)} tick={tick} />}
+
+      {edit && cat.data && <RuleDrawer form={edit} cat={cat.data} busy={busy} onClose={() => setEdit(null)}
+        onSave={(f) => run(async () => {
+          const { id, ...body } = f;
+          await api(id ? `/autosend/rules/${id}` : "/autosend/rules", { method: id ? "PUT" : "POST",
+            body: { ...body, start_date: body.start_date || null, end_date: body.end_date || null } });
+          setEdit(null);
+        })} />}
     </div>
   );
 }
 
+function SentLine({ x, onRetry }: { x: HistoryRow | Sent; onRetry: () => void }) {
+  const tone = x.status === "sent" ? "good" : x.status === "failed" ? "bad" : "neutral";
+  const label = { sent: "Sent", failed: "Failed", held: "Waiting", cancelled: "Not sent", sending: "Sending" }[x.status as string] ?? x.status;
+  return (
+    <li><Badge tone={tone}>{label}</Badge> {x.subject} <span className="sub">to {x.recipients} · {fmtDate(x.sent_at ?? x.created_at)}{x.attempts > 1 ? ` · ${x.attempts} tries` : ""}</span>
+      {x.error && <div className="sub">{x.error} {x.can_retry && <button type="button" className="link-button" onClick={onRetry}>Try again now</button>}</div>}</li>
+  );
+}
+
+function RuleDrawer({ form, cat, busy, onClose, onSave }: { form: RuleForm; cat: Catalogue; busy: boolean; onClose: () => void; onSave: (f: RuleForm) => void }) {
+  const [f, setF] = useState<RuleForm>(form);
+  const set = (p: Partial<RuleForm>) => setF((x) => ({ ...x, ...p }));
+  const person = PERSON_KINDS.includes(f.kind);
+  const purposeFor = (k: AutoKind) => ({ custom_event: "congratulations", scheduled: "professional" } as Record<string, string>)[k] ?? k;
+  const templates = useLoad(() => (f.content_mode === "template" ? api<OTemplate[]>(`/occasions/templates?occasion=${f.prompt_occasion || purposeFor(f.kind)}`) : Promise.resolve([])),
+    [f.kind, f.content_mode, f.prompt_occasion]);
+  const sigs = useLoad(() => api<{ id: number; name: string; live: boolean }[]>("/occasions/signatures"));
+  const changeKind = (k: AutoKind) => set({ kind: k, template_id: null,
+    recipient_mode: PERSON_KINDS.includes(k) ? "person" : "everyone", sender_mode: k === "meeting_reminder" ? "organiser" : "mailbox" });
+  return (
+    <Drawer title={f.id ? "Edit automatic email" : "New automatic email"} onClose={onClose} width={620}
+      footer={<div className="row tight"><button disabled={busy || !f.name.trim()} onClick={() => onSave(f)}>{busy ? "Saving…" : "Save as draft"}</button>
+        <span className="sub">An admin approves it before anything is sent. Use "Send me a test" to check it first.</span></div>}>
+      <h3 className="drawer-h">What</h3>
+      <div className="form-grid">
+        <label className="field">Name<input value={f.name} placeholder="e.g. Birthday wishes" onChange={(e) => set({ name: e.target.value })} /></label>
+        <label className="field">Kind<select value={f.kind} onChange={(e) => changeKind(e.target.value as AutoKind)}>
+          <optgroup label="People's dates">{(["birthday", "work_anniversary", "wedding_anniversary"] as AutoKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</optgroup>
+          <optgroup label="People's moments (from HR records)">{EVENT_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</optgroup>
+          <optgroup label="Calendar">{(["festival", "meeting_reminder", "scheduled"] as AutoKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</optgroup>
+        </select></label>
+      </div>
+
+      <h3 className="drawer-h">Wording <span className="sub">(goes in the email body; the signature is added after it, unchanged)</span></h3>
+      <div className="seg" role="group" aria-label="Wording from">
+        <button type="button" className={f.content_mode === "template" ? "on" : ""} onClick={() => set({ content_mode: "template" })}>Approved template</button>
+        <button type="button" className={f.content_mode === "prompt" ? "on" : ""} onClick={() => set({ content_mode: "prompt" })}>Prompt library (AI)</button>
+      </div>
+      <div className="form-grid">
+        {f.content_mode === "template" ? (
+          <label className="field span">Template<select value={f.template_id ?? 0} onChange={(e) => set({ template_id: Number(e.target.value) || null })}>
+            <option value={0}>Choose…</option>
+            {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.status !== "approved" ? ` (${t.status})` : ""}</option>)}</select>
+            {templates.data && !templates.data.length && <span className="sub">No template for this purpose yet: make one in the Template library, or use the prompt library.</span>}</label>
+        ) : (
+          <>
+            <label className="field">Prompt<select value={f.prompt_occasion || purposeFor(f.kind)} onChange={(e) => set({ prompt_occasion: e.target.value })}>
+              {Object.entries(cat.categories ?? { "": Object.keys(cat.occasions) }).map(([g, keys]) => (
+                <optgroup key={g} label={g}>{keys.map((k) => <option key={k} value={k}>{cat.occasions[k]}</option>)}</optgroup>))}</select></label>
+            <label className="field">Tone<select value={f.tone} onChange={(e) => set({ tone: e.target.value })}>
+              {Object.entries(cat.tones).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+            <label className="field">Language<select value={f.language} onChange={(e) => set({ language: e.target.value })}>
+              {cat.languages.map((l) => <option key={l}>{l}</option>)}</select></label>
+            <label className="field">Subject (optional)<input value={f.subject_hint} placeholder="Leave empty for the AI's subject" onChange={(e) => set({ subject_hint: e.target.value })} /></label>
+            {(f.prompt_occasion === "custom") && <label className="field span">Custom prompt<textarea rows={3} maxLength={1000} value={f.prompt_text}
+              placeholder="e.g. A short, upbeat Monday note thanking the team and reminding them of the weekly stand-up" onChange={(e) => set({ prompt_text: e.target.value })} /></label>}
+            <p className="sub span">Written once per day by {cat.engine === "claude" ? "Claude" : "SignGuard's ready-made wording (no AI key yet)"}, then filled in for each person ({"{{honoree_first_name}}"} and so on). Anything incomplete is not sent.</p>
+          </>
+        )}
+      </div>
+
+      <h3 className="drawer-h">Who</h3>
+      <div className="form-grid">
+        {f.kind === "meeting_reminder" ? (
+          <>
+            <p className="sub span">From each meeting's organiser, one email per attendee. Read from Outlook calendars (Calendars.Read).</p>
+            <div className="span"><Toggle checked={f.external_only} onChange={(v) => set({ external_only: v })} label="Only attendees outside the company" /></div>
+          </>
+        ) : (
+          <>
+            <label className="field">From<select value={f.sender_mode} onChange={(e) => set({ sender_mode: e.target.value as RuleForm["sender_mode"] })}>
+              <option value="mailbox">A company mailbox</option>{person && <option value="manager">The person's manager</option>}</select></label>
+            <label className="field">{f.sender_mode === "manager" ? "Mailbox when there's no manager" : "Mailbox"}<input value={f.sender_email} placeholder="admin@vknowtech.ai" onChange={(e) => set({ sender_email: e.target.value })} /></label>
+            <label className="field">To<select value={f.recipient_mode} onChange={(e) => set({ recipient_mode: e.target.value })}>
+              {(person ? ["person", "person_cc_manager", "team", "everyone", "list"] : ["everyone", "team", "list"]).map((k) =>
+                <option key={k} value={k}>{k === "team" && !person ? "Departments below" : RECIPIENT_TEXT[k]}</option>)}</select></label>
+            <label className="field">Cc (optional)<input value={f.cc} placeholder="hr@company.com" onChange={(e) => set({ cc: e.target.value })} /></label>
+            {f.recipient_mode === "list" && <label className="field span">Addresses<textarea rows={2} value={f.recipients} placeholder="one@company.com, two@client.com" onChange={(e) => set({ recipients: e.target.value })} /></label>}
+            {!person && <p className="sub span">Bulk emails are personalised: each recipient gets their own email with their name.</p>}
+          </>
+        )}
+        <label className="field span">{person ? "Whose dates" : f.kind === "meeting_reminder" ? "Whose meetings" : "Departments"} (comma-separated; empty = everyone)
+          <input value={f.departments} onChange={(e) => set({ departments: e.target.value })} /></label>
+        <label className="field span">Signature<select value={f.signature_template_id ?? 0} onChange={(e) => set({ signature_template_id: Number(e.target.value) || null })}>
+          <option value={0}>The sender's own signature (from the rules)</option>
+          {(sigs.data ?? []).filter((x) => x.live).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <span className="sub">The official signature exactly as approved; the occasion never changes it.</span></label>
+      </div>
+
+      <h3 className="drawer-h">When</h3>
+      <div className="form-grid">
+        {f.kind === "meeting_reminder" ? (
+          <label className="field">Hours before the meeting<input type="number" min={1} max={168} value={f.hours_before} onChange={(e) => set({ hours_before: Number(e.target.value) })} /></label>
+        ) : (
+          <>
+            {f.kind === "scheduled" && (
+              <label className="field">Repeats<select value={f.recurrence} onChange={(e) => set({ recurrence: e.target.value })}>
+                {[["daily", "Every day"], ["weekdays", "Weekdays (Mon–Fri)"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"], ["custom", "Custom (cron)"]].map(([v, l]) =>
+                  <option key={v} value={v}>{l}</option>)}</select></label>
+            )}
+            {!(f.kind === "scheduled" && f.recurrence === "custom") && <label className="field">Time<input type="time" value={f.send_time} onChange={(e) => set({ send_time: e.target.value })} /></label>}
+            <label className="field">Time zone<select value={f.utc_offset_minutes} onChange={(e) => set({ utc_offset_minutes: Number(e.target.value) })}>
+              {TIMEZONES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+            {f.kind === "scheduled" && f.recurrence === "weekly" && (
+              <div className="field span">Days<div className="chips">{DOW.map((n, i) => (
+                <button key={n} type="button" className={f.weekdays.includes(i) ? "on" : ""} aria-pressed={f.weekdays.includes(i)}
+                  onClick={() => set({ weekdays: f.weekdays.includes(i) ? f.weekdays.filter((x) => x !== i) : [...f.weekdays, i] })}>{n}</button>))}</div></div>
+            )}
+            {f.kind === "scheduled" && (f.recurrence === "monthly" || f.recurrence === "yearly") &&
+              <label className="field">Day of month<input type="number" min={1} max={31} value={f.day_of_month} onChange={(e) => set({ day_of_month: Number(e.target.value) })} /></label>}
+            {f.kind === "scheduled" && f.recurrence === "yearly" &&
+              <label className="field">Month<select value={f.month} onChange={(e) => set({ month: Number(e.target.value) })}>
+                {Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>)}</select></label>}
+            {f.kind === "scheduled" && f.recurrence === "custom" &&
+              <label className="field span">Cron (minute hour day month weekday, local time)<input value={f.cron} placeholder="0 12 * * 1-5 = 12:00 on weekdays" onChange={(e) => set({ cron: e.target.value })} /></label>}
+            {f.kind === "scheduled" && <>
+              <label className="field">Starts (optional)<input type="date" value={f.start_date} onChange={(e) => set({ start_date: e.target.value })} /></label>
+              <label className="field">Ends (optional)<input type="date" value={f.end_date} onChange={(e) => set({ end_date: e.target.value })} /></label>
+            </>}
+            <label className="field">On weekends and holidays<select value={f.holiday_rule} onChange={(e) => set({ holiday_rule: e.target.value })}>
+              {Object.entries(HOLIDAY_TEXT).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+            {f.holiday_rule !== "send" && (
+              <div className="field">Weekend<div className="chips">{PY_DOW.map((n, i) => (
+                <button key={n} type="button" className={f.weekend_days.includes(i) ? "on" : ""} aria-pressed={f.weekend_days.includes(i)}
+                  onClick={() => set({ weekend_days: f.weekend_days.includes(i) ? f.weekend_days.filter((x) => x !== i) : [...f.weekend_days, i] })}>{n}</button>))}</div>
+                <span className="sub">Holidays are the days marked "office closed" in the Calendar.</span></div>
+            )}
+          </>
+        )}
+      </div>
+
+      <h3 className="drawer-h">Approval</h3>
+      <div className="seg" role="group" aria-label="Approval">
+        <button type="button" className={f.approval === "once" ? "on" : ""} onClick={() => set({ approval: "once" })}>Approve the rule once</button>
+        <button type="button" className={f.approval === "each" ? "on" : ""} onClick={() => set({ approval: "each" })}>Approve every email</button>
+      </div>
+    </Drawer>
+  );
+}
+
+const KIND_LABEL: Record<AutoKind, string> = {
+  birthday: "Birthdays", work_anniversary: "Work anniversaries", wedding_anniversary: "Wedding anniversaries (if shared)", festival: "Festivals and company days",
+  promotion: "Promotions", onboarding: "Onboarding (first day)", achievement: "Achievements", farewell: "Farewells", custom_event: "Custom occasions",
+  meeting_reminder: "Meeting reminders", scheduled: "Scheduled email (daily, weekly…)",
+};
+
 function Upcoming({ id }: { id: number }) {
   const [open, setOpen] = useState(false);
-  const data = useLoad(() => (open ? api<{ name: string; date: string; years: number | null; already_sent: boolean }[]>(`/autosend/rules/${id}/upcoming?days=30`) : Promise.resolve(null)), [open]);
+  const data = useLoad(() => (open ? api<{ date: string; time: string; about: string; emails: number; to: string; note: string; already_sent: boolean }[]>(`/autosend/rules/${id}/upcoming?days=30`) : Promise.resolve(null)), [open]);
   return (
     <details onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}><summary>Next 30 days</summary>
-      {!data.data ? <p className="sub">Loading…</p> : data.data.length === 0 ? <p className="sub">Nobody in the next 30 days (or their dates aren't in People's dates).</p> : (
-        <ul className="sent-list-plain">{data.data.map((u) => <li key={`${u.name}${u.date}`}>{fmtDate(u.date)} · {u.name}{u.years ? ` (${u.years} years)` : ""}{u.already_sent && <span className="sub"> · sent</span>}</li>)}</ul>
+      {!data.data ? <p className="sub">Loading…</p> : data.data.length === 0 ? <p className="sub">Nothing in the next 30 days.</p> : (
+        <ul className="sent-list-plain">{data.data.map((u, i) => (
+          <li key={i}>{fmtDate(u.date)} {u.time}{u.about ? ` · ${u.about}` : ""} · {u.emails} email{u.emails === 1 ? "" : "s"}{u.to ? ` (${u.to})` : ""}
+            {u.note && <span className="sub"> · {u.note}</span>}{u.already_sent && <span className="sub"> · sent</span>}</li>))}</ul>
       )}
     </details>
+  );
+}
+
+/** Promotions, first days, achievements, farewells and custom moments HR records; rules of those kinds send on the day. */
+function Moments() {
+  const [tick, setTick] = useState(0);
+  const events = useLoad(() => api<PersonEvent[]>("/autosend/events"), [tick]);
+  const [person, setPerson] = useState<Person | null>(null);
+  const [occasion, setOccasion] = useState<string>("promotion");
+  const [day, setDay] = useState("");
+  const [note, setNote] = useState("");
+  const { run, busy, Notes } = useAction(() => setTick((n) => n + 1));
+  return (
+    <div className="card">
+      <p className="sub" style={{ marginTop: 0 }}>Record a moment; a rule of the same kind sends its email on that day. Use {"{{event_note}}"} in the wording for the detail.</p>
+      <div className="form-grid">
+        <PersonPicker value={person} onChange={setPerson} label="Who" />
+        <label className="field">Moment<select value={occasion} onChange={(e) => setOccasion(e.target.value)}>
+          {EVENT_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></label>
+        <label className="field">Date<input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></label>
+        <label className="field">Detail (optional)<input value={note} maxLength={300} placeholder="e.g. Senior Engineer; Best Customer Award" onChange={(e) => setNote(e.target.value)} /></label>
+      </div>
+      <button disabled={busy || !person || !day} onClick={() => run(async () => {
+        await api("/autosend/events", { body: { employee_id: person!.id, occasion, day, note } }); setPerson(null); setDay(""); setNote("");
+      })}>Add</button>
+      <Notes />
+      {events.data && (events.data.length === 0 ? <p className="sub">No moments recorded yet.</p> : (
+        <ul className="sent-list-plain">{events.data.map((e) => (
+          <li key={e.id}>{fmtDate(e.day)} · <strong>{e.name}</strong> · {e.occasion_label}{e.note ? ` · ${e.note}` : ""}{" "}
+            <button className="link-button" disabled={busy} onClick={() => run(async () => { await api(`/autosend/events/${e.id}`, { method: "DELETE" }); })}>Remove</button></li>))}</ul>
+      ))}
+    </div>
+  );
+}
+
+function History({ rules, onRetry, tick }: { rules: AutoRule[]; onRetry: (id: number) => void; tick: number }) {
+  const [rule, setRule] = useState(0);
+  const [status, setStatus] = useState("");
+  const rows = useLoad(() => api<HistoryRow[]>(`/autosend/history?${rule ? `rule_id=${rule}&` : ""}${status ? `status=${status}` : ""}`), [rule, status, tick]);
+  return (
+    <div className="card">
+      <div className="row tight">
+        <select value={rule} onChange={(e) => setRule(Number(e.target.value))} aria-label="Rule"><option value={0}>All rules</option>
+          {rules.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+          {[["", "Any status"], ["sent", "Sent"], ["failed", "Failed"], ["held", "Waiting for approval"], ["cancelled", "Not sent"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      </div>
+      {!rows.data ? <Skeleton lines={3} /> : rows.data.length === 0 ? <p className="sub">Nothing yet.</p> : (
+        <ul className="sent-list-plain">{rows.data.map((x) => (
+          <SentLine key={x.id} x={{ ...x, subject: `${x.source === "test" ? "" : x.source === "notice" ? "[Notice] " : ""}${x.subject}` }} onRetry={() => onRetry(x.id)} />))}</ul>
+      )}
+      <p className="sub">"Sent" means Microsoft accepted the email for delivery. Failures caused by Microsoft being busy are retried automatically after 10 minutes, 1 hour and 6 hours.</p>
+    </div>
   );
 }

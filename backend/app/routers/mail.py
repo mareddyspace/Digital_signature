@@ -15,7 +15,7 @@ def sent_out(r: SentEmail) -> dict:
     return {"id": r.id, "sender_email": r.sender_email, "recipients": r.recipients, "cc": r.cc, "subject": r.subject,
             "source": r.source, "signature_name": r.signature_name, "verification_code": r.verification_code,
             "status": r.status, "error": r.error, "attempts": r.attempts, "created_at": r.created_at, "sent_at": r.sent_at,
-            "can_retry": r.status == "failed" and bool(r.body_html)}
+            "can_retry": r.status == "failed" and bool(r.body_html), "next_attempt_at": r.next_attempt_at}
 
 
 @router.get("/status")
