@@ -71,3 +71,48 @@ export function CopyActions({ signatureHtml, messageHtml, name, small, showSourc
     </div>
   );
 }
+
+const MENU: { id: Action; label: string; hint: string }[] = [
+  { id: "signature", label: "Copy signature", hint: "Formatted, with clickable links: paste into Outlook or Gmail" },
+  { id: "image", label: "Copy as image", hint: "One high-resolution picture (links don't work in a picture)" },
+  { id: "source", label: "Copy HTML source", hint: "The signature's HTML code" },
+  { id: "png", label: "Download PNG", hint: "Transparent picture file" },
+  { id: "html", label: "Download HTML", hint: "The signature as a web page" },
+];
+
+/** A compact "Copy ▾" menu for lists (every signature card). */
+export function CopyMenu({ html, name, label = "Copy" }: { html: string; name: string; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const act = async (id: Action) => {
+    setOpen(false); setBusy(true); setMsg(null);
+    try {
+      const fn = { signature: copyFormatted, image: copyAsImage, source: copyHtmlSource,
+        png: (h: string) => downloadPng(h, name), html: (h: string) => downloadHtml(h, name) }[id as "signature" | "image" | "source" | "png" | "html"];
+      const r = await fn(html);
+      setMsg(r.ok ? { ok: true, text: id === "png" || id === "html" ? "Downloaded" : "Copied" + (r.note ? `. ${r.note}` : "") } : { ok: false, text: r.error });
+      if (r.ok) setTimeout(() => setMsg(null), 4000);
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="dl-menu copy-menu" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
+      <button type="button" className="secondary small" aria-haspopup="menu" aria-expanded={open} disabled={!html.trim() || busy}
+        aria-label={`${label} ${name}`} onClick={() => setOpen(!open)}>{busy ? "Working…" : `${label} ▾`}</button>
+      {open && (
+        <div className="menu" role="menu" onMouseLeave={() => setOpen(false)}>
+          {MENU.map((m) => (
+            <button key={m.id} type="button" role="menuitem" className="menu-item" onClick={() => act(m.id)}>
+              <strong>{m.label}</strong><span className="sub">{m.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {msg && <span className={msg.ok ? "sub copy-ok" : "note bad"} role={msg.ok ? "status" : "alert"}>{msg.ok ? "✓ " : ""}{msg.text}</span>}
+    </span>
+  );
+}

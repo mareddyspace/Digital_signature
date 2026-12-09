@@ -1621,3 +1621,31 @@ Microsoft is faked; nothing is sent.
 - **Firefox:** before version 127 it can't put a picture on the clipboard. Download PNG works.
 - **Pictures:** links don't work in a picture, by nature. A transparent PNG with dark text is hard to read on a dark mail background.
 - **Classic Outlook for Windows** ignores `contenteditable=false`, so there the Send check puts the signature back if it was changed (4.50).
+
+### 4.66 Copy on every signature; all your signatures for Outlook's Insert → Signature (9 Dec)
+
+**Asked:** copy any signature (formatted, as an image, everything) from the list, and have SignGuard's signatures in Outlook's **Insert → Signature** list.
+
+**Built**
+- **Signatures page:** a **Copy ▾** menu on every signature, in both the Large and Compact views. It offers Copy signature, Copy as image, Copy HTML source, Download PNG and Download HTML, using the same code as 4.65 (`CopyMenu` in `CopyActions.tsx`). It copies the card's preview, filled in with your own details.
+- **My signature → Your signatures in Outlook:** every live signature assigned to you, for colleagues and for outside, from the add-in's `/api/addin/signatures`, drawn with your details. Each has the copy and download buttons.
+  - Steps for classic Outlook, new Outlook / Outlook on the web, and Mac.
+  - **Download all for classic Outlook (.zip):** `GET /api/me/signatures/outlook.zip`, one `.htm` and `.txt` per signature named after it, plus `HOW TO INSTALL.txt`. Audited as `signature.exported_all_own`.
+
+**How each Outlook gets the Insert → Signature list**
+- **Classic Outlook for Windows:** files in `%APPDATA%\Microsoft\Signatures` appear in the list by name. The zip is made for that folder.
+  - Rolling it out to many PCs without each person doing it needs a logon script or Intune. Not built, and it needs IT.
+- **New Outlook and Outlook on the web:** the list is the mailbox's roaming signatures, and Microsoft gives apps no supported way to write them (no Graph API; `Set-MailboxMessageConfiguration` doesn't change them while roaming signatures are on).
+  - Each person adds each signature once: Copy signature, then Settings → Signatures → New → paste.
+  - Unofficial tools that write roaming signatures exist, but they use undocumented interfaces, so they weren't used.
+- **Any Outlook running the add-in:** the SignGuard panel lists the same signatures and inserts the chosen one.
+
+**Tests:** `test_all_my_signatures_for_outlook_insert_signature_list` covers these points:
+- **Sign-in:** required.
+- **The zip:** it contains install steps with Windows line endings, and one `.htm`/`.txt` pair per assigned signature, matching the add-in's list.
+- **Contents:** each file is filled in with no leftover placeholders.
+- **Audit:** the download is recorded.
+
+**Checks run:** `tsc` passes and `py_compile` passes. The owner runs pytest.
+
+**Not tested:** putting the files in a real classic Outlook folder and seeing them in Insert → Signature, and pasting into new Outlook's signature settings.

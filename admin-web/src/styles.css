@@ -979,3 +979,13 @@ label.block { display: flex; flex-direction: column; gap: 4px; margin-top: 10px;
 .copy-actions { margin-top: 10px; }
 .copy-actions .row { margin: 0; }
 .copy-actions .note { margin: 8px 0 0; }
+
+/* ---- Copy menu on signature cards; your signatures in Outlook ---- */
+.copy-menu .menu { min-width: 280px; }
+.copy-menu .copy-ok { color: var(--good); }
+.sig-row-actions .copy-menu { display: inline-flex; }
+.outlook-sigs .steps { margin: 12px 0 16px; padding-left: 20px; color: var(--ink-2); }
+.outlook-sigs .steps li { margin: 3px 0; }
+.outlook-sig-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.outlook-sig { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.outlook-sig .copy-actions .row { flex-wrap: wrap; }

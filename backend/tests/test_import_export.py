@@ -174,6 +174,29 @@ def test_employees_download_their_own_signature(client):
     assert "Sara Khan" in r.text and "{{" not in r.text
 
 
+def test_all_my_signatures_for_outlook_insert_signature_list(client):
+    """Every live signature assigned to the person, filled in, as Outlook files plus install steps."""
+    assert client.get("/api/me/signatures/outlook.zip").status_code == 401
+    r = client.get("/api/me/signatures/outlook.zip", headers=SARA)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/zip"
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = z.namelist()
+    assert "HOW TO INSTALL.txt" in names
+    steps = z.read("HOW TO INSTALL.txt").decode()
+    assert "%APPDATA%\\Microsoft\\Signatures" in steps and "Insert > Signature" in steps and "\r\n" in steps
+    htm = [n for n in names if n.endswith(".htm")]
+    assert htm and len(htm) == len([n for n in names if n.endswith(".txt") and n != "HOW TO INSTALL.txt"])
+    # One file per assigned signature (colleague and outside ones), named after the signature.
+    mine = client.post("/api/addin/signatures", headers=SARA, json={"recipients": []}).json()["signatures"]
+    assert {f"{sigio.safe_filename(s['name'])}.htm" for s in mine} == set(htm)
+    for n in htm:
+        body = z.read(n).decode("utf-8", "replace")
+        assert "Sara Khan" in body and "{{" not in body
+    events = client.get("/api/audit?action=signature.exported_all_own", headers=ADMIN).json()
+    assert events and events[0]["actor"] == "sara.khan@contoso.com"
+
+
 # ---------------------------------------------------------------- protection
 
 def test_protection_rules():

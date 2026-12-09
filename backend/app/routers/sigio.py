@@ -143,6 +143,58 @@ def export_mine(format: Format = "html", recipient: Literal["internal", "externa
     return _deliver(r.template_name or "My signature", r.html, format)
 
 
+INSTALL_STEPS = """How to get these signatures into Outlook's Insert > Signature list
+===================================================================
+
+Classic Outlook for Windows (the desktop app)
+  1. Close Outlook.
+  2. Press Windows + R, type  %APPDATA%\\Microsoft\\Signatures  and press Enter.
+  3. Copy every .htm and .txt file from this zip into that folder (replace any older SignGuard ones).
+  4. Open Outlook: Insert > Signature lists each one by name. Optional: File > Options > Mail > Signatures
+     to pick a default for new messages and for replies.
+
+New Outlook and Outlook on the web
+  Microsoft doesn't let apps add to this list, so each signature is added once by hand:
+  1. In SignGuard, My signature > Your signatures in Outlook > Copy signature (next to the one you want).
+  2. In Outlook: Settings > Account > Signatures > + New signature, type its name, paste (Ctrl + V), Save.
+  3. Repeat for each signature. They then appear under Insert > Signature.
+
+Outlook on Mac
+  Outlook > Settings > Signatures > +, then paste the copied signature as above.
+
+These files are your approved SignGuard signatures with your details filled in. If your details or a
+signature change, download them again. The SignGuard add-in (SignGuard button in a new email) always has
+the current versions.
+"""
+
+
+@router.get("/me/signatures/outlook.zip")
+def export_all_mine(db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Every signature assigned to you (live ones only), filled in with your details, as Outlook signature
+    files: put in Outlook's Signatures folder they appear under Insert > Signature in classic Outlook."""
+    entries: list[tuple[str, str]] = []
+    done: set[int] = set()
+    for rtype, to in (("external", [deployments.STATIC_RECIPIENT]), ("internal", [user.email])):
+        for tid in signature.allowed_ids(db, user, rtype):
+            if tid in done:
+                continue
+            r = signature.build(db, user, to, "new", static=True, choice=tid)
+            if r.html and r.template_version_id:
+                v = db.get(TemplateVersion, r.template_version_id)
+                if v and v.template_id == tid:  # never put a different signature under this name
+                    done.add(tid)
+                    entries.append((r.template_name or f"Signature {tid}", r.html))
+    if not entries:
+        raise HTTPException(404, "No live signature is assigned to you yet")
+    import zipfile
+    buf = io.BytesIO(sigio.outlook_zip(entries))
+    with zipfile.ZipFile(buf, "a", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("HOW TO INSTALL.txt", INSTALL_STEPS.replace("\n", "\r\n"))
+    audit.record(db, user.email, "signature.exported_all_own", "employee", user.id, signatures=len(entries))
+    db.commit()
+    return _file(buf.getvalue(), "My SignGuard signatures for Outlook.zip", "application/zip")
+
+
 # ---------------------------------------------------------------- import
 
 class ImportPreviewIn(BaseModel):

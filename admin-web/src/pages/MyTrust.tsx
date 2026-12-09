@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CopyActions } from "../CopyActions";
 import { DownloadMenu } from "../signatureFiles";
-import { api, fmt, type Delegation, type Employee, type Permission } from "../api";
-import { AdjustPhoto, Badge, ErrorNote, ImageUpload, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, photoFile, useLoad } from "../ui";
+import { api, download, fmt, type Delegation, type Employee, type Permission } from "../api";
+import { AdjustPhoto, Badge, ErrorNote, ImageUpload, Page, PERMISSION_TEXT, SignaturePreview, SignatureThumb, StateBadge, flagText, photoFile, useLoad } from "../ui";
 
 interface MyTrustData {
   me: { name: string; email: string; job_title: string; department: string };
@@ -22,6 +22,7 @@ export default function MyTrust() {
       {data && (
         <>
           <InstallInOutlook html={data.signature_for_mail_apps} />
+          <OutlookSignatures />
           <MyDetails onSaved={reload} />
           <h2 className="section">Who can send as me</h2>
           {data.who_can_send_as_me.length === 0 ? (
@@ -94,6 +95,83 @@ const STEPS: Record<string, { name: string; steps: string[] }> = {
     "Pick SignGuard for New messages and Replies/forwards, then OK.",
   ] },
 };
+
+interface Assigned { id: number; name: string; description: string; audiences: string[]; fits_this_email: boolean; html: string }
+
+const OUTLOOK_STEPS = {
+  classic: { name: "Classic Outlook (Windows)", steps: [
+    "Download all of them below, then close Outlook.",
+    "Press Windows + R, type %APPDATA%\\Microsoft\\Signatures and press Enter.",
+    "Copy the .htm and .txt files from the download into that folder.",
+    "Open Outlook: Insert → Signature now lists each one by name.",
+  ] },
+  web: { name: "New Outlook and Outlook on the web", steps: [
+    "Click Copy signature next to one of your signatures below.",
+    "In Outlook: Settings → Account → Signatures → + New signature.",
+    "Type its name, press Ctrl + V, then Save. Repeat for each signature.",
+    "Insert → Signature now lists them. (Microsoft doesn't let apps add these for you.)",
+  ] },
+  mac: { name: "Outlook for Mac", steps: [
+    "Click Copy signature next to one of your signatures below.",
+    "Outlook → Settings → Signatures → +, name it, press Cmd + V, save.",
+  ] },
+};
+
+/** Every signature assigned to me, each ready to copy, so they can all go into Outlook's Insert → Signature list. */
+function OutlookSignatures() {
+  const [app, setApp] = useState<keyof typeof OUTLOOK_STEPS>("classic");
+  const [err, setErr] = useState<string | null>(null);
+  // Drawn twice: colleague signatures for an email to a colleague, outside ones for an email outside.
+  const list = useLoad(async () => {
+    const [inside, outside] = await Promise.all([
+      api<{ signatures: Assigned[] }>("/addin/signatures", { body: { recipients: [] } }),
+      api<{ signatures: Assigned[] }>("/addin/signatures", { body: { recipients: ["someone@outside.example"] } }),
+    ]);
+    const byId = new Map<number, Assigned>();
+    for (const s of [...inside.signatures, ...outside.signatures]) {
+      const had = byId.get(s.id);
+      if (!had || (!had.html && s.html)) byId.set(s.id, s);
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  });
+  return (
+    <div className="card outlook-sigs">
+      <div className="install-head">
+        <div>
+          <h2 className="section" style={{ margin: 0 }}>Your signatures in Outlook</h2>
+          <p className="sub" style={{ margin: "4px 0 0" }}>Every signature assigned to you, with your details. Add them to Outlook's <b>Insert → Signature</b> list.</p>
+        </div>
+        <button className="secondary" disabled={!list.data?.length}
+          onClick={() => { setErr(null); download("/me/signatures/outlook.zip", "My SignGuard signatures for Outlook.zip").catch((e) => setErr((e as Error).message)); }}>
+          Download all for classic Outlook (.zip)</button>
+      </div>
+      <ErrorNote error={err ?? list.error} />
+      <div className="seg" role="tablist" aria-label="Outlook version">
+        {Object.entries(OUTLOOK_STEPS).map(([k, v]) => (
+          <button key={k} role="tab" aria-selected={app === k} className={app === k ? "on" : ""} onClick={() => setApp(k as keyof typeof OUTLOOK_STEPS)}>{v.name}</button>
+        ))}
+      </div>
+      <ol className="steps">{OUTLOOK_STEPS[app].steps.map((s) => <li key={s}>{s}</li>)}</ol>
+      {list.data === null ? <p className="sub">Loading your signatures…</p> : list.data.length === 0 ? (
+        <p className="sub">No live signature is assigned to you yet. Ask your admin.</p>
+      ) : (
+        <div className="outlook-sig-list">
+          {list.data.map((s) => (
+            <article key={s.id} className="outlook-sig">
+              <div className="row between" style={{ margin: 0 }}>
+                <strong>{s.name}</strong>
+                <span className="row tight" style={{ margin: 0 }}>{s.audiences.map((a) => <Badge key={a}>{a === "internal" ? "Colleagues" : "Outside"}</Badge>)}</span>
+              </div>
+              <SignatureThumb html={s.html} height={130} />
+              <CopyActions signatureHtml={s.html} name={s.name} small />
+            </article>
+          ))}
+        </div>
+      )}
+      <p className="sub">The SignGuard button in a new Outlook email also lists all of these and puts the one you pick into that email.</p>
+    </div>
+  );
+}
 
 /** Copy the signature (formatted, or its HTML) so a person can paste it into their mail app's signature settings. */
 function InstallInOutlook({ html }: { html: string }) {

@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
 import { Badge, Drawer, ErrorNote, Page, ScoreBadge, SignaturePreview, SignatureThumb, StateBadge, useLoad } from "../ui";
 import AssignDialog from "./Assign";
-import { CopyActions } from "../CopyActions";
+import { CopyActions, CopyMenu } from "../CopyActions";
 import { DownloadMenu, ImportDialog, LiveCheck } from "../signatureFiles";
 import { download } from "../api";
 
@@ -147,6 +147,7 @@ export default function Signatures({ me }: { me: Employee }) {
                 </div>
                 <div className="sig-row-actions">
                   <Link to={`/signatures/${t.id}`} className="btn secondary small">{canEdit ? "Edit" : "View"}</Link>
+                  <CopyMenu html={previews[t.id] ?? ""} name={t.name} />
                   <button className="ghost small" aria-label={`Details of ${t.name}`} onClick={() => setDetails(t)}>Details</button>
                   {canAssign && <button className="ghost small" aria-label={`Assign ${t.name}`} onClick={() => { setNotice(null); setAssigning(t); }}>Assign</button>}
                   {canEdit && t.latest?.design && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={() => duplicate(t)}>Duplicate</button>}
@@ -170,7 +171,7 @@ export default function Signatures({ me }: { me: Employee }) {
                   <td>{(usedBy[t.id] ?? []).length || <span className="sub">None</span>}</td>
                   <td>{sc ? <ScoreBadge score={sc.score} grade={sc.grade} /> : "–"}</td>
                   <td className="sub">{t.latest ? fmt(t.latest.created_at) : "–"}</td>
-                  <td className="actions">{canEdit && t.latest?.design && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={(e) => { e.stopPropagation(); duplicate(t); }}>Duplicate</button>}</td>
+                  <td className="actions"><CopyMenu html={previews[t.id] ?? ""} name={t.name} />{canEdit && t.latest?.design && <button className="ghost small" aria-label={`Duplicate ${t.name}`} onClick={(e) => { e.stopPropagation(); duplicate(t); }}>Duplicate</button>}</td>
                 </tr>
               );
             })}
