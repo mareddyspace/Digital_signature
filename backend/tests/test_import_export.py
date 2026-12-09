@@ -189,7 +189,10 @@ def test_all_my_signatures_for_outlook_insert_signature_list(client):
     assert htm and len(htm) == len([n for n in names if n.endswith(".txt") and n != "HOW TO INSTALL.txt"])
     # One file per assigned signature (colleague and outside ones), named after the signature.
     mine = client.post("/api/addin/signatures", headers=SARA, json={"recipients": []}).json()["signatures"]
+    assert {"internal", "external"} <= {a for s in mine for a in s["audiences"]}  # Sara has both kinds
     assert {f"{sigio.safe_filename(s['name'])}.htm" for s in mine} == set(htm)
+    # Each file is its own signature (the colleague one isn't the outside one under another name).
+    assert len({z.read(n) for n in htm}) == len(htm)
     for n in htm:
         body = z.read(n).decode("utf-8", "replace")
         assert "Sara Khan" in body and "{{" not in body

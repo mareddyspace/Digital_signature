@@ -174,7 +174,10 @@ def export_all_mine(db: Session = Depends(get_db), user: Employee = Depends(curr
     files: put in Outlook's Signatures folder they appear under Insert > Signature in classic Outlook."""
     entries: list[tuple[str, str]] = []
     done: set[int] = set()
-    for rtype, to in (("external", [deployments.STATIC_RECIPIENT]), ("internal", [user.email])):
+    # Colleague signatures are drawn for a colleague at the person's own domain. Not [user.email]: an email to
+    # yourself counts as outside. Not []: no recipients counts as outside too (so customers never get the short one).
+    colleague = f"signguard.colleague@{signature.domain(user.email)}"
+    for rtype, to in (("external", [deployments.STATIC_RECIPIENT]), ("internal", [colleague])):
         for tid in signature.allowed_ids(db, user, rtype):
             if tid in done:
                 continue

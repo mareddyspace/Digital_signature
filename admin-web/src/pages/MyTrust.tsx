@@ -22,7 +22,7 @@ export default function MyTrust() {
       {data && (
         <>
           <InstallInOutlook html={data.signature_for_mail_apps} />
-          <OutlookSignatures />
+          <OutlookSignatures email={data.me.email} />
           <MyDetails onSaved={reload} />
           <h2 className="section">Who can send as me</h2>
           {data.who_can_send_as_me.length === 0 ? (
@@ -118,13 +118,15 @@ const OUTLOOK_STEPS = {
 };
 
 /** Every signature assigned to me, each ready to copy, so they can all go into Outlook's Insert → Signature list. */
-function OutlookSignatures() {
+function OutlookSignatures({ email }: { email: string }) {
   const [app, setApp] = useState<keyof typeof OUTLOOK_STEPS>("classic");
   const [err, setErr] = useState<string | null>(null);
-  // Drawn twice: colleague signatures for an email to a colleague, outside ones for an email outside.
+  // Drawn twice: colleague signatures for an email to a colleague at your own domain (no recipients, or only
+  // yourself, counts as outside), outside ones for an email outside.
+  const colleague = `signguard.colleague@${email.split("@")[1] ?? ""}`;
   const list = useLoad(async () => {
     const [inside, outside] = await Promise.all([
-      api<{ signatures: Assigned[] }>("/addin/signatures", { body: { recipients: [] } }),
+      api<{ signatures: Assigned[] }>("/addin/signatures", { body: { recipients: [colleague] } }),
       api<{ signatures: Assigned[] }>("/addin/signatures", { body: { recipients: ["someone@outside.example"] } }),
     ]);
     const byId = new Map<number, Assigned>();
@@ -133,7 +135,7 @@ function OutlookSignatures() {
       if (!had || (!had.html && s.html)) byId.set(s.id, s);
     }
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-  });
+  }, [colleague]);
   return (
     <div className="card outlook-sigs">
       <div className="install-head">
