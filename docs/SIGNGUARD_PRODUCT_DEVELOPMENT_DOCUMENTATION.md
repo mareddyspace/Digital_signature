@@ -1581,3 +1581,43 @@ Microsoft is faked; nothing is sent.
   - Every admin page loads on first use (React.lazy) instead of one 1.1 MB script.
 
 **Tests:** `tests/test_outlook_speed.py` (7). After numbers: to be measured on the deployed build.
+
+### 4.65 Copying signatures and occasion messages; message-only insert in Outlook (9 Dec)
+
+**Problem.** A pasted signature fell apart into loose pieces. The logo, text, icons and contact lines re-flowed, and pictures without a fixed size were stretched or shrunk by the mail app. There was no picture copy, no PNG or HTML download in the browser, and no copy of an occasion message on its own. The fallback copy also put signature HTML into the live admin page, where an `onerror` attribute in a template could run in the admin's browser.
+
+**Built**
+- **`admin-web/src/copySignature.ts`** (rewritten; `copyFormatted` and `copyHtmlSource` keep their names).
+  - **Safe rendering:** every signature is rendered in a hidden sandboxed frame (`sandbox="allow-same-origin"`, no scripts). Scripts, frames, forms, `on*` attributes and `javascript:` links are removed. Blank paragraphs and `<br>`s are trimmed from both ends.
+  - **Grouping:** each picture gets its exact shown width and height, and the whole signature sits in one table of its measured width, so it pastes as one aligned block.
+  - **Copy signature:** HTML plus plain text. In the plain text, links keep their address, and icon-only links read e.g. `LinkedIn: https://…`.
+  - **Copy as image:** a 3× PNG with a transparent background, as one non-editable picture.
+    - Pictures are embedded first. A picture on a server that doesn't allow it (no CORS) is left out, and the person is told how many.
+    - The canvas is capped at about 16 megapixels.
+  - **Copy message + signature:** the occasion greeting as ordinary, editable email text, then the grouped signature.
+  - **Copy message only:** the greeting with no signature.
+  - **Download PNG** and **Download HTML** (an HTML page holding the message and signature).
+  - The clipboard is written with promises, so the click still counts while the signature is measured. If the browser refuses, it falls back to a direct write, then to copying a selection made inside the sandboxed frame.
+- **`admin-web/src/CopyActions.tsx`:** one toolbar for all of the above, used on Signatures (signature details), My signature and Occasions (Write a message → Other ways to send). The message options appear only where there is a message.
+- **Outlook panel, Occasion tab:** a choice between **Message + signature** and **Message only (keep the email's current signature)**. Message only adds the greeting and leaves the signature and its Send lock alone. The signature on its own is still inserted from the Signature tab with **Use in this email**.
+- **Occasion greetings never go inside a signature design.** They are the email text above it, and the greeting images belong to the message.
+
+**Tests run (Chrome 1xx, headless, real clipboard API)**
+- **Grouping:** one outer table 433 px wide. Every picture has width and height (logo 120×40, icons 20×20). There are no leading `<br>`s, no `<script>`, no `onerror` and no `javascript:` link.
+- **Copy signature:** clipboard has `text/html` and `text/plain`. Pasted with Ctrl+V into a contenteditable editor, all three links survive (tel, mailto, https) and pictures keep their size. The planted `onerror`/`<script>` never ran.
+- **Copy message + signature:** the message comes before the signature. After pasting, the greeting paragraphs are ordinary editable text outside the signature table.
+- **Copy message only:** no signature in the clipboard.
+- **Copy as image:**
+  - The clipboard holds `image/png`, 1299×213 for a 433×71 signature (3×).
+  - Corner alpha is 0 (transparent).
+  - The one cross-origin picture without CORS was left out and reported.
+- **Downloads:** `My signature.png` and `My signature.html`.
+- **Outlook panel:** simulated Office host. With message + signature, the subject, the message and then the signature (locked, `contenteditable=false`) go in, carrying the occasion. With message only, the subject and message go in and the signature is untouched.
+- **Type check:** `tsc` passes.
+
+**Not tested / limits**
+- **Real mail apps:** pasting into Outlook (web, new, classic) and Gmail hasn't been done, and neither has inserting from the real Outlook panel. The add-in's insertion in Outlook on the web is still unresolved (4.55).
+- **Safari:** won't turn HTML into a picture (foreignObject marks the canvas as unsafe). Copy as image and Download PNG show a message there; Copy signature works.
+- **Firefox:** before version 127 it can't put a picture on the clipboard. Download PNG works.
+- **Pictures:** links don't work in a picture, by nature. A transparent PNG with dark text is hard to read on a dark mail background.
+- **Classic Outlook for Windows** ignores `contenteditable=false`, so there the Send check puts the signature back if it was changed (4.50).

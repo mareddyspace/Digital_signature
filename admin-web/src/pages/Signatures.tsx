@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
 import { Badge, Drawer, ErrorNote, Page, ScoreBadge, SignaturePreview, SignatureThumb, StateBadge, useLoad } from "../ui";
 import AssignDialog from "./Assign";
-import { copyFormatted, copyHtmlSource } from "../copySignature";
+import { CopyActions } from "../CopyActions";
 import { DownloadMenu, ImportDialog, LiveCheck } from "../signatureFiles";
 import { download } from "../api";
 
@@ -452,7 +452,7 @@ function SignatureDetails({ t, me, people: everyone, rules, score, canEdit, canA
         <h3>{draftNewer ? "Live now" : "Preview"} <span className="sub">as {me.name} would send it</span></h3>
         {t.live_html ? (live === null ? <p className="sub">Loading…</p> : <>
           <SignaturePreview html={live} height={240} />
-          <CopyButtons html={live} />
+          <CopyActions signatureHtml={live} name={t.name} small showSource />
           <div className="row tight" style={{ marginTop: 8 }}>
             <DownloadMenu name={t.name} formats={["htm", "outlook", "html", "txt", "json"]}
               path={(f) => `/templates/${t.id}/export?format=${f}${f === "json" ? "" : `&person=${encodeURIComponent(me.email)}`}`} />
@@ -551,18 +551,3 @@ function CompareVersions({ templateId, versions, value, onChange }: {
   );
 }
 
-/** Copy a signature drawn for you: formatted (paste into Outlook or Gmail settings) or as HTML. */
-function CopyButtons({ html }: { html: string }) {
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (kind: "formatted" | "html") => {
-    const r = kind === "formatted" ? await copyFormatted(html) : await copyHtmlSource(html);
-    setMsg(r.ok ? { ok: true, text: kind === "formatted" ? "Copied with formatting, logo, icons and links." : "HTML copied." } : { ok: false, text: r.error });
-  };
-  return (
-    <div className="row tight" style={{ marginTop: 8 }}>
-      <button className="secondary small" onClick={() => run("formatted")}>Copy signature</button>
-      <button className="ghost small" onClick={() => run("html")}>Copy HTML</button>
-      {msg && <span className={msg.ok ? "sub" : "note bad"} role={msg.ok ? "status" : "alert"}>{msg.ok ? "✓ " : ""}{msg.text}</span>}
-    </div>
-  );
-}

@@ -70,6 +70,11 @@
       <label class="f" id="occSigRow" style="display:none">Signature<select id="occSig"></select></label>
       <div id="occNotes"></div>
       <iframe class="preview" id="occFrame" sandbox="" title="Occasion message preview" style="width:100%;height:320px"></iframe>
+      <fieldset class="occ-what" style="border:0;padding:0;margin:10px 0 0">
+        <legend class="label">Put into this email</legend>
+        <label class="muted" style="display:block"><input type="radio" name="occWhat" id="occWithSig" value="both" checked /> Message + signature</label>
+        <label class="muted" style="display:block"><input type="radio" name="occWhat" id="occMsgOnly" value="message" /> Message only (keep the email's current signature)</label>
+      </fieldset>
       <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="occReplaceSubject" checked /> Replace the email's subject</label>
       <button id="occInsert" type="button">Approve and put into this email</button>
       <p class="muted">SignGuard checks the message first (no missing names, no [add …] gaps left). Then it adds the message at the top of your email and the signature below it. Nothing is sent: check the email, then press Send yourself.</p>

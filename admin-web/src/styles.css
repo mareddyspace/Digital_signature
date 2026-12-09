@@ -974,3 +974,8 @@ label.block { display: flex; flex-direction: column; gap: 4px; margin-top: 10px;
 .live-issues { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .live-issues li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
 .live-issues .where { display: block; margin-top: 2px; font-family: var(--mono); font-size: 11.5px; color: var(--quiet); word-break: break-all; background: none; padding: 0; }
+
+/* ---- Copy and download actions (signature, image, message) ---- */
+.copy-actions { margin-top: 10px; }
+.copy-actions .row { margin: 0; }
+.copy-actions .note { margin: 8px 0 0; }

@@ -475,6 +475,8 @@ function occInsert() {
       return null;
     }
     var choice = el("occSig").value;
+    // "Message only": the greeting goes in as ordinary email text and the email keeps the signature it has.
+    var withSig = el("occWithSig").checked;
     var steps = Promise.resolve();
     if (el("occReplaceSubject").checked && r.subject) {
       steps = steps.then(function () { return sgAsync(function (cb) { item.subject.setAsync(r.subject, cb); }); });
@@ -491,12 +493,14 @@ function occInsert() {
       .then(function () { return sgAsync(function (cb) { item.body.prependAsync(r.message_html + "<br>", { coercionType: Office.CoercionType.Html }, cb); }); })
       // Remember the occasion for this email: its signature now, and again when Send is pressed.
       // A signature picked here wins over the occasion's own, and is kept at Send.
-      .then(function () { return sgSessionSet(item, "sgOccasion", t && !choice ? String(t.id) : ""); })
-      .then(function () { return choice ? sgSessionSet(item, "sgChoice", choice) : null; })
-      .then(function () { return sgRequest(item); })
-      .then(function (req) {
-        return sgPost("/addin/signature", req, true).then(function (sig) {
-          return sgInsert(item, sig).then(function () { return sgSessionSet(item, "sgFor", sgKey(req)); });
+      .then(function () { return withSig ? sgSessionSet(item, "sgOccasion", t && !choice ? String(t.id) : "") : null; })
+      .then(function () { return withSig && choice ? sgSessionSet(item, "sgChoice", choice) : null; })
+      .then(function () {
+        if (!withSig) return null;
+        return sgRequest(item).then(function (req) {
+          return sgPost("/addin/signature", req, true).then(function (sig) {
+            return sgInsert(item, sig).then(function () { return sgSessionSet(item, "sgFor", sgKey(req)); });
+          });
         });
       })
       .then(function () {
@@ -505,7 +509,8 @@ function occInsert() {
       .then(function () {
         occ.inserted = true;
         el("occInsert").textContent = "Add it again";
-        occSay("Added. Read the email through, then press Send when you're ready.", "ok");
+        occSay((withSig ? "Message and signature added." : "Message added; your signature is unchanged.") +
+          " Read the email through, then press Send when you're ready.", "ok");
       });
   }).catch(function (err) { occSay("Couldn't add it: " + (err && err.message ? err.message : err), "warn"); });
 }

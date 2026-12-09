@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, fmtDate, type Employee } from "../api";
+import { CopyActions } from "../CopyActions";
 import {
   Badge, Drawer, EmailPreview, EmptyState, ErrorNote, ImageUpload, Page, Skeleton, StateBadge, Toggle,
   photoFile, useAction, useConfirm, useLoad, type PreviewLook,
@@ -318,7 +319,6 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
   const [subject, setSubject] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [look, setLook] = useState<PreviewLook>("desktop");
-  const [copied, setCopied] = useState("");
   const [choice, setChoice] = useState<number | null>(null);
   const [runId, setRunId] = useState<number | null>(null);
   const [favs, setFavs] = useState<number[]>(cat.favourite_templates ?? []);
@@ -378,19 +378,9 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
     setSentTick((n) => n + 1);
   };
 
-  const copy = async () => {
-    const p = preview.data;
-    if (!p || !p.ready) return;
-    try {
-      const text = `${p.message}\n\n`;
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([p.html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }),
-      })]);
-      setCopied("Approved and copied. Paste it into a new email, then add the subject.");
-      api("/occasions/used", { body: t ? { template_id: t.id, schedule_id: scheduleId } : { run_id: runId } }).catch(() => undefined);
-    } catch {
-      setCopied("Your browser didn't allow copying. Select the preview and copy it instead.");
-    }
+  /** Copying the message counts as using it (as inserting it in Outlook does). */
+  const markCopied = () => {
+    api("/occasions/used", { body: t ? { template_id: t.id, schedule_id: scheduleId } : { run_id: runId } }).catch(() => undefined);
   };
 
   return (
@@ -501,10 +491,10 @@ function Studio({ cat, me }: { cat: Catalogue; me: Employee }) {
           )}
           <details className="other-ways"><summary>Other ways to send</summary>
             <p>In Outlook: open a new email, choose <b>SignGuard</b> on the ribbon, then <b>Occasions</b>. The panel checks the message again and puts it into the email; you press Send.</p>
-            <div className="row">
-              <button type="button" className="secondary" onClick={copy} disabled={!preview.data?.ready}>Approve and copy</button>
-              {copied && <span className="sub" role="status">{copied}</span>}
-            </div>
+            {preview.data?.ready ? (
+              <CopyActions messageHtml={preview.data.message_html} signatureHtml={preview.data.signature_html} name={`${cat.occasions[occasion] ?? "Message"} email`}
+                onCopied={(what) => { if (what === "both" || what === "message") markCopied(); }} />
+            ) : <p className="sub">Copying unlocks once the checks above pass.</p>}
           </details>
 
         </div>
