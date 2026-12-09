@@ -957,7 +957,9 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly: allRea
         <div className="cv-sig" style={{ fontFamily: s.font, fontSize: s.font_size, color: s.text_color, maxWidth: s.width }}>
           {s.rows.map((row, ri) => (
             <div key={row.id} data-row={row.id} className={`cv-row ${selectedRow === row.id ? "sel" : ""}`}
-              style={{ background: row.background || undefined, padding: row.padding ? `${14 + row.padding}px ${10 + row.padding}px ${4 + row.padding}px` : undefined }}
+              style={{ background: row.background || undefined, padding: row.padding ? `${14 + row.padding}px ${10 + row.padding}px ${4 + row.padding}px` : undefined,
+                border: row.frame ? `1px solid ${row.frame}` : undefined, borderLeft: row.edge ? `${row.edge_px ?? 4}px solid ${row.edge}` : undefined,
+                borderRadius: row.radius && (row.frame || row.edge || row.background) ? row.radius : undefined, overflow: row.radius ? "hidden" : undefined }}
               onClick={(e) => { e.stopPropagation(); onSelectRow(row.id); }}>
               <button type="button" className="cv-row-tag" onClick={(e) => { e.stopPropagation(); onSelectRow(row.id); }}
                 title="Select this row to change its columns">Row {ri + 1}{row.columns.length > 1 ? ` · ${row.columns.length} columns` : ""}</button>
@@ -970,6 +972,7 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly: allRea
                       flex: c.width ? `0 0 ${c.width}%` : "1 1 0", alignSelf: VALIGN[c.valign], textAlign: c.align,
                       borderRight: row.divider && ci < row.columns.length - 1 ? `2px solid ${s.accent}` : undefined,
                       paddingRight: ci < row.columns.length - 1 ? 16 : 0, paddingLeft: ci > 0 ? 16 : 0,
+                      ...(c.background || c.padding ? { background: c.background || undefined, padding: `${c.padding || 12}px ${(c.padding || 12) + 4}px` } : {}),
                     }}>
                     {column(row, ci)}
                     {!readOnly && ci < row.columns.length - 1 && (
@@ -1257,6 +1260,9 @@ function RowProps({ row, index, count, disabled, onChange, onMove, onAddBelow, o
       {n > 1 && <label className="check"><input type="checkbox" checked={row.divider} disabled={disabled} onChange={(e) => onChange({ divider: e.target.checked })} /> Line between columns</label>}
       <Field label="Background"><ColorInput value={row.background ?? ""} fallback="#ffffff" disabled={disabled} onChange={(v) => onChange({ background: v }, "bg")} /></Field>
       <Field label="Inner space (px)"><input type="number" min={0} max={32} value={row.padding ?? 0} disabled={disabled} onChange={(e) => onChange({ padding: Number(e.target.value) }, "pad")} /></Field>
+      <Field label="Card frame" hint="A thin line around the row; empty for none"><ColorInput value={row.frame ?? ""} fallback="#dde3ea" disabled={disabled} onChange={(v) => onChange({ frame: v }, "frame")} /></Field>
+      <Field label="Rounded corners (px)" hint="Classic Outlook for Windows shows them square"><input type="number" min={0} max={16} value={row.radius ?? 0} disabled={disabled} onChange={(e) => onChange({ radius: Number(e.target.value) }, "radius")} /></Field>
+      <Field label="Left edge" hint="A brand-colour edge on the card; empty for none"><ColorInput value={row.edge ?? ""} fallback="#2878d0" disabled={disabled} onChange={(v) => onChange({ edge: v }, "edge")} /></Field>
       {row.columns.map((c, i) => (
         <div key={i} className="pp-col">
           <div className="pp-col-head">{n > 1 ? `Column ${i + 1}` : "Column"}</div>
@@ -1271,6 +1277,8 @@ function RowProps({ row, index, count, disabled, onChange, onMove, onAddBelow, o
               {(["left", "center", "right"] as const).map((a) => <button key={a} className={c.align === a ? "on" : ""} disabled={disabled} onClick={() => setCol(i, { align: a })}>{a[0].toUpperCase() + a.slice(1)}</button>)}
             </div>
           </Field>
+          <Field label="Panel colour" hint="A tinted background behind this column"><ColorInput value={c.background ?? ""} fallback="#eef3fb" disabled={disabled} onChange={(v) => setCol(i, { background: v }, `bg${i}`)} /></Field>
+          {(c.background || c.padding) ? <Field label="Panel inner space (px)"><input type="number" min={0} max={32} value={c.padding ?? 0} disabled={disabled} onChange={(e) => setCol(i, { padding: Number(e.target.value) }, `cp${i}`)} /></Field> : null}
           {n > 1 && (
             <Field label="Vertical">
               <div className="seg">

@@ -157,12 +157,19 @@ def _row(r: Any, i: int) -> dict:
             "valign": c.get("valign") if c.get("valign") in VALIGN else "top",
             # Added Dec 2026: shrink to its content (a photo or logo), so no gap opens beside it.
             "fit": bool(c.get("fit")) and not width,
+            # Added 9 Dec 2026: a tinted panel (background) with its own inner space, e.g. the logo side of a card.
+            "background": color(c.get("background"), ""),
+            "padding": number(c.get("padding"), 0, 0, 32),
         })
     return {"id": str(r.get("id") or f"r{i + 1}")[:40], "columns": columns, "divider": bool(r.get("divider", False)),
             "background": color(r.get("background"), ""), "padding": number(r.get("padding"), 0, 0, 32),
             # Added Dec 2026: the vertical line's colour and thickness, and a line along the top of the row.
             "divider_color": color(r.get("divider_color"), ""), "divider_px": number(r.get("divider_px"), 2, 1, 6),
-            "top_rule": color(r.get("top_rule"), ""), "top_rule_px": number(r.get("top_rule_px"), 3, 1, 8)}
+            "top_rule": color(r.get("top_rule"), ""), "top_rule_px": number(r.get("top_rule_px"), 3, 1, 8),
+            # Added 9 Dec 2026: a card. A thin frame around the row, rounded corners, and a coloured left edge.
+            # Classic Outlook for Windows draws the corners square; everything else keeps them.
+            "frame": color(r.get("frame"), ""), "radius": number(r.get("radius"), 0, 0, 16),
+            "edge": color(r.get("edge"), ""), "edge_px": number(r.get("edge_px"), 4, 1, 8)}
 
 
 def _legacy_rows(layout: str, divider: bool, blocks: list) -> tuple[list[dict], list[tuple[str, int]]]:
@@ -616,6 +623,16 @@ def _rows(blocks: list[dict], s: dict, marks: bool = False) -> str:
 def _cell_td(blocks: list[dict], s: dict, row: dict, i: int, first: bool, last: bool, marks: bool) -> str:
     col = row["columns"][i]
     style = f"padding:0 {0 if last else 16}px 0 {0 if first else 16}px;"
+    if col.get("padding") or col.get("background"):
+        p = col.get("padding") or 12
+        style = f"padding:{p}px {p + 4}px;"
+    bg_attr = ""
+    if col.get("background"):
+        bg_attr = f' bgcolor="{col["background"]}"'
+        style += f'background:{col["background"]};'
+        r = max(0, row.get("radius", 0) - 1)
+        if r:
+            style += f"border-radius:{r if first else 0}px {r if last else 0}px {r if last else 0}px {r if first else 0}px;"
     if row["divider"] and not last:
         style += f'border-right:{row["divider_px"]}px solid {row["divider_color"] or s["accent"]};'
     if col["align"] != "left":
@@ -629,7 +646,7 @@ def _cell_td(blocks: list[dict], s: dict, row: dict, i: int, first: bool, last: 
         width = f' width="{px}"'
         style += f"width:{px}px;"
     inner_align = f' align="{col["align"]}"' if col["align"] != "left" else ""
-    return (f'<td valign="{col["valign"]}"{width} style="{style}">'
+    return (f'<td valign="{col["valign"]}"{width}{bg_attr} style="{style}">'
             f'<table cellpadding="0" cellspacing="0" border="0"{inner_align}>{_rows(blocks, s, marks)}</table></td>')
 
 
@@ -646,7 +663,7 @@ def compile_design(design: Any, marks: bool = False) -> str:
     for row in s["rows"]:
         cells = [[b for b in blocks if b["row"] == row["id"] and b["col"] == i] for i in range(len(row["columns"]))]
         simple = (len(cells) == 1 and row["columns"][0]["align"] == "left" and not row["background"] and not row["padding"]
-                  and not row["top_rule"])
+                  and not row["top_rule"] and not row.get("frame") and not row.get("edge") and not row["columns"][0].get("background"))
         if simple:
             # One plain column: its blocks are rows of the signature itself.
             body = _rows(cells[0], s, marks)
@@ -663,6 +680,12 @@ def compile_design(design: Any, marks: bool = False) -> str:
             box += f'border-top:{row["top_rule_px"]}px solid {row["top_rule"]};'
             if not row["padding"]:
                 box += "padding-top:10px;"
+        if row.get("frame"):
+            box += f'border:1px solid {row["frame"]};'
+        if row.get("edge"):
+            box += f'border-left:{row["edge_px"]}px solid {row["edge"]};'
+        if row.get("radius") and (row.get("frame") or row.get("edge") or row["background"]):
+            box += f'border-radius:{row["radius"]}px;'
         width = ' width="100%"' if row["background"] else ""
         parts.append(f'<tr><td{bg} style="{box}"><table cellpadding="0" cellspacing="0" border="0"{width}><tr>{tds}</tr></table></td></tr>')
     return f"{table}\n" + "\n".join(parts) + "\n</table>"
@@ -1002,6 +1025,11 @@ PREMIUM = (
     ("dept-support", "Customer Support", "Department", "Support hours and a help-desk button"),
     ("dept-hr", "HR and Recruiting", "Department", "LinkedIn first and a 'We're hiring' button"),
     ("dept-legal", "Legal and Finance", "Department", "Formal serif with full address and legal line"),
+    # Chosen by the owner on 9 Dec 2026 from the "Split card" concepts.
+    ("card-mirror", "Mirror Card", "Cards", "Your details beside a tinted logo panel, with a booking button"),
+    ("card-photo", "Photo Split", "Cards", "Your photo in a tinted panel, details and a small logo beside it"),
+    ("card-edge", "Edge Card", "Cards", "A brand-colour edge, spaced-caps title, logo and icons on the right"),
+    ("card-reply", "Reply Card", "Cards", "A slim one-line card for replies and forwards"),
 )
 
 
@@ -1226,6 +1254,48 @@ def premium(kind: str, brand: dict | None = None) -> dict | None:
               (1, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "bar", "show_labels": False,
                               "color": MUTED})]),
             tail, size=12)
+    # ---- Cards (9 Dec 2026): a thin frame with rounded corners, often with a tinted panel.
+    panel = tint(A, 0.92)
+    card = {"frame": LINE, "radius": 10}
+    labels = {"fields": ["phone", "email", "website"], "label_color": A}
+    if kind == "card-mirror":
+        return design(
+            ({**card, "columns": [{"valign": "top", "padding": 18},
+                                  {"valign": "middle", "align": "center", "background": panel, "padding": 18, "width": 32}]},
+             [(0, "name", {"size": 19}), (0, "title", {"show_department": False, "color": A}), (0, "delegation", {}),
+              (0, "spacer", {"height": 6}), (0, "contact", labels),
+              (0, "button", {"label": "Book a meeting", "link_to": "booking", "style": "pill", "space_above": 10}),
+              (1, "logo", {"width": 140}),
+              (1, "social", {**soft_icons, "tile": "#ffffff", "networks": icons_all, "space_above": 12})]),
+            tail)
+    if kind == "card-photo":
+        return design(
+            ({**card, "columns": [{"valign": "middle", "align": "center", "background": panel, "padding": 18, "width": 28},
+                                  {"valign": "top", "padding": 18}]},
+             [(0, "photo", {"size": 92, "ring": A}),
+              (0, "text", {"text": "{{company}}", **caps, "size": 10, "color": A, "space_above": 10}),
+              (1, "name", {"size": 19}), (1, "title", {"show_department": False, "color": A}), (1, "delegation", {}),
+              (1, "spacer", {"height": 6}), (1, "contact", labels),
+              (1, "logo", {"width": 104, "space_above": 12}),
+              (1, "social", {**soft_icons, "px": 20, "networks": icons_all, "space_above": 8})]),
+            tail)
+    if kind == "card-edge":
+        return design(
+            ({**card, "edge": A, "edge_px": 5, "divider": True, "divider_color": LINE, "divider_px": 1,
+              "columns": [{"valign": "top", "padding": 18}, {"valign": "middle", "align": "center", "padding": 16, "width": 32}]},
+             [(0, "name", {"size": 19}), (0, "title", {**caps, "show_department": False, "color": A}), (0, "delegation", {}),
+              (0, "spacer", {"height": 6}), (0, "contact", labels),
+              (1, "logo", {"width": 140}),
+              (1, "social", {**soft_icons, "networks": icons_all, "space_above": 12})]),
+            tail)
+    if kind == "card-reply":
+        return design(
+            ({"frame": LINE, "radius": 8,
+              "columns": [{"valign": "middle", "background": panel, "padding": 10, "fit": True}, {"valign": "middle", "padding": 10}]},
+             [(0, "logo", {"width": 92}),
+              (1, "name", {"size": 14}), (1, "title", {"show_department": False, "color": MUTED, "size": 12}), (1, "delegation", {}),
+              (1, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "dot", "label_color": A})]),
+            tail)
     if kind == "dept-sales":
         return design(
             ({"columns": [{"valign": "middle"}, {"valign": "middle"}]},

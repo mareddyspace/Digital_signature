@@ -210,6 +210,10 @@ export interface DesignColumn {
   width: number;
   align: "left" | "center" | "right";
   valign: "top" | "middle" | "bottom";
+  /** A tinted panel behind this column ("#rrggbb" or ""), e.g. the logo side of a card. */
+  background?: string;
+  /** Space inside the column, in px (0: the usual gap between columns). */
+  padding?: number;
 }
 
 export interface DesignRow {
@@ -221,6 +225,11 @@ export interface DesignRow {
   background?: string;
   /** Space inside the row, in px. */
   padding?: number;
+  /** A card: thin frame colour, rounded corners (px), and a coloured left edge. */
+  frame?: string;
+  radius?: number;
+  edge?: string;
+  edge_px?: number;
 }
 
 export interface DesignSettings {

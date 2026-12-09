@@ -1649,3 +1649,30 @@ Microsoft is faked; nothing is sent.
 **Checks run:** `tsc` passes and `py_compile` passes. The owner runs pytest.
 
 **Not tested:** putting the files in a real classic Outlook folder and seeing them in Insert → Signature, and pasting into new Outlook's signature settings.
+
+### 4.67 Four new card designs, and card settings in the designer (9 Dec)
+
+**Asked:** the gallery designs felt plain. Sixteen concepts were drawn in VKnowTech's colours and the owner chose four: **Mirror Card**, **Photo Split**, **Edge Card** and **Reply Card**.
+
+**Built**
+- **`designer.py`, optional settings that existing designs don't use:**
+  - Row: `frame` (a 1 px border colour), `radius` (rounded corners, 0–16 px), and `edge` / `edge_px` (a coloured left edge).
+  - Column: `background` (a tinted panel, also as `bgcolor` for Outlook) and `padding`. When the card is rounded, the panel's corners follow it.
+  - A row with any of these is never written as a "simple" row, so its box is always drawn.
+- **Premium library:** a new **Cards** group with `card-mirror`, `card-photo`, `card-edge` and `card-reply`. They are built from the same blocks as the other 24 (name, title, contact, logo, photo, social, button, delegation, plus the verification, banner and disclaimer slots), so they're editable and go through the normal checks and approval.
+- **Editor (rows-and-columns):**
+  - The canvas draws the frame, rounded corners, left edge and column panels.
+  - The row settings have Card frame, Rounded corners and Left edge; each column has Panel colour and Panel inner space.
+  - `DesignRow` and `DesignColumn` in `api.ts` carry the new optional fields.
+
+**Checked**
+- **Rendering:** the four designs compiled with the VKnowTech brand colour and rendered in Chrome, filled in.
+  - Sizes: 430×190, 408×227, 448×137 and 408×80 px.
+  - No broken images; `check_template` finds nothing.
+  - 2,200–5,200 characters, so under Gmail's limit.
+- **No regressions:** the compiled output of all 44 earlier designs (24 premium plus 20 classic starters) is byte-for-byte identical to the previous commit.
+- **Tests:** `tsc` passes. The existing library test (`test_premium_library_has_24_distinct_email_safe_designs`) covers the new four automatically: each compiles cleanly, contains name and email, and is distinct.
+
+**Limits**
+- **Classic Outlook for Windows:** draws rounded corners and round photos as square, and ignores the 1 px frame's rounding.
+- **Photo Split** needs people's photos. Without one, the photo is hidden and the panel shows only the company name.
