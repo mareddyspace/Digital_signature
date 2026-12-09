@@ -4,6 +4,8 @@ import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
 import { Badge, Drawer, ErrorNote, Page, ScoreBadge, SignaturePreview, SignatureThumb, StateBadge, useLoad } from "../ui";
 import AssignDialog from "./Assign";
 import { copyFormatted, copyHtmlSource } from "../copySignature";
+import { DownloadMenu, ImportDialog, LiveCheck } from "../signatureFiles";
+import { download } from "../api";
 
 export interface TemplateRow {
   id: number;
@@ -32,6 +34,7 @@ export default function Signatures({ me }: { me: Employee }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [assigning, setAssigning] = useState<TemplateRow | null>(null);
   const [details, setDetails] = useState<TemplateRow | null>(null);
+  const [importing, setImporting] = useState(false);
   const employees = useLoad(() => api<Employee[]>("/employees").catch(() => [] as Employee[]));
   const canEdit = me.role === "admin" || me.role === "dept_admin";
   const canAssign = me.role === "admin";
@@ -81,7 +84,12 @@ export default function Signatures({ me }: { me: Employee }) {
     <Page
       title="Signatures"
       intro="Every signature design in your organisation. Rules decide who gets which one; each change is approved before it reaches email."
-      actions={canEdit && <button onClick={() => setParams({ new: "layout" })}>New signature</button>}
+      actions={<span className="row tight">
+        <button className="ghost" title="Every signature as SignGuard files (to import elsewhere) and HTML, in one zip"
+          onClick={() => download("/templates-export.zip", "SignGuard signatures.zip").catch((e) => setError((e as Error).message))}>Export all</button>
+        {canEdit && <button className="secondary" onClick={() => setImporting(true)}>Import</button>}
+        {canEdit && <button onClick={() => setParams({ new: "layout" })}>New signature</button>}
+      </span>}
     >
       <ErrorNote error={templates.error ?? error} />
       {notice && <div className="note good">{notice}</div>}
@@ -171,8 +179,12 @@ export default function Signatures({ me }: { me: Employee }) {
       )}
 
       {details && (
-        <SignatureDetails t={details} me={me} rules={usedBy[details.id] ?? []} score={scoreOf(details.id)} canEdit={canEdit} canAssign={!!canAssign}
+        <SignatureDetails t={details} me={me} people={employees.data ?? [me]} rules={usedBy[details.id] ?? []} score={scoreOf(details.id)} canEdit={canEdit} canAssign={!!canAssign}
           onClose={() => setDetails(null)} onAssign={() => { setAssigning(details); setDetails(null); }} onDuplicate={() => duplicate(details)} />
+      )}
+      {importing && (
+        <ImportDialog me={me} people={employees.data ?? []} onClose={() => setImporting(false)}
+          onSaved={(id) => { setImporting(false); navigate(`/signatures/${id}`); }} />
       )}
       {assigning && (
         <AssignDialog template={assigning} people={employees.data ?? []} policies={policies.data ?? []}
@@ -403,8 +415,8 @@ interface Usage { people: { email: string; name: string; department: string; cas
 interface Version { id: number; number: number; status: string; created_by: string; created_at: string; decided_by: string | null; decided_at: string | null; note?: string }
 const CASE_LABEL: Record<string, string> = { external_new: "Outside · new", external_reply: "Outside · reply", internal_new: "Colleagues · new", internal_reply: "Colleagues · reply" };
 
-function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, onAssign, onDuplicate }: {
-  t: TemplateRow; me: Employee; rules: Policy[]; score?: Score; canEdit: boolean; canAssign: boolean;
+function SignatureDetails({ t, me, people: everyone, rules, score, canEdit, canAssign, onClose, onAssign, onDuplicate }: {
+  t: TemplateRow; me: Employee; people: Employee[]; rules: Policy[]; score?: Score; canEdit: boolean; canAssign: boolean;
   onClose: () => void; onAssign: () => void; onDuplicate: () => void;
 }) {
   const usage = useLoad(() => api<Usage>(`/templates/${t.id}/usage`), [t.id]);
@@ -441,6 +453,14 @@ function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, on
         {t.live_html ? (live === null ? <p className="sub">Loading…</p> : <>
           <SignaturePreview html={live} height={240} />
           <CopyButtons html={live} />
+          <div className="row tight" style={{ marginTop: 8 }}>
+            <DownloadMenu name={t.name} formats={["htm", "outlook", "html", "txt", "json"]}
+              path={(f) => `/templates/${t.id}/export?format=${f}${f === "json" ? "" : `&person=${encodeURIComponent(me.email)}`}`} />
+            <span className="sub">Filled in with your details; the SignGuard file keeps the design for import.</span>
+          </div>
+          <h3 className="section">Live check</h3>
+          <p className="sub" style={{ marginTop: 0 }}>Opens every picture and link in this signature as it's sent: broken images, stretched or blurry logos, dark-mode problems, dead links, mismatched icons and missing details.</p>
+          <LiveCheck templateId={t.id} people={everyone} defaultPerson={me.email} />
         </>) : <p className="sub">Not live yet: nobody gets this signature until it's approved.</p>}
       </div>
       {draftNewer && (

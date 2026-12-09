@@ -20,6 +20,24 @@ def png(network: str, color: str, size: int, shape: str = "circle", ink: str = "
         d.rectangle((0, 0, big - 1, big - 1), fill=f"#{color}")
     else:
         d.ellipse((0, 0, big - 1, big - 1), fill=f"#{color}")
+    ink_hex = f"#{ink}"
+    u = big / 16
+    if network == "youtube":  # a play button: rounded screen with a triangle (a generic pictogram)
+        d.rounded_rectangle((3.6 * u, 5 * u, 12.4 * u, 11 * u), radius=int(u * 1.8), fill=ink_hex)
+        d.polygon([(7 * u, 6.6 * u), (7 * u, 9.4 * u), (9.6 * u, 8 * u)], fill=f"#{color}")
+        return _save(img, size)
+    if network == "instagram":  # a camera outline: rounded square, lens and flash dot
+        w = max(2, int(u * 1.05))
+        d.rounded_rectangle((4.2 * u, 4.2 * u, 11.8 * u, 11.8 * u), radius=int(u * 2.2), outline=ink_hex, width=w)
+        d.ellipse((6.2 * u, 6.2 * u, 9.8 * u, 9.8 * u), outline=ink_hex, width=w)
+        d.ellipse((9.9 * u, 5.3 * u, 10.9 * u, 6.3 * u), fill=ink_hex)
+        return _save(img, size)
+    if network == "website":  # a globe
+        w = max(2, int(u * 0.9))
+        d.ellipse((4 * u, 4 * u, 12 * u, 12 * u), outline=ink_hex, width=w)
+        d.ellipse((6.4 * u, 4 * u, 9.6 * u, 12 * u), outline=ink_hex, width=w)
+        d.line((4 * u, 8 * u, 12 * u, 8 * u), fill=ink_hex, width=w)
+        return _save(img, size)
     try:
         font = ImageFont.load_default(size=int(big * {1: 0.42, 2: 0.36}.get(len(mark), 0.27)))
     except TypeError:  # older Pillow without sizes
@@ -37,6 +55,15 @@ def png(network: str, color: str, size: int, shape: str = "circle", ink: str = "
 
 
 SHARP = 3
+
+
+def _save(img, size: int) -> bytes:
+    from PIL import Image
+    out = io.BytesIO()
+    img.resize((size * SHARP, size * SHARP), Image.LANCZOS).save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
 GLYPHS = ("phone", "mobile", "email", "website", "address")
 
 

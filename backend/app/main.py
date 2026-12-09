@@ -16,6 +16,7 @@ from . import automation, migrate, timing
 from .routers import addin, admin, assets, blocks, integrations, outlook_files, platform, trust_routes, verify
 from .routers import feedback as feedback_routes
 from .routers import media
+from .routers import sigio as sigio_routes
 from .routers import occasions as occasions_routes
 from .routers import quality as quality_routes
 from .routers import mail as mail_routes
@@ -126,6 +127,7 @@ app.include_router(blocks.router)
 app.include_router(quality_routes.router)
 app.include_router(mail_routes.router)
 app.include_router(autosend_routes.router)
+app.include_router(sigio_routes.router)
 
 
 @app.get("/api/health")

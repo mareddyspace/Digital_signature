@@ -228,18 +228,23 @@ def starters(preview: bool = False, person: str = "", db: Session = Depends(get_
 def _starters(db: Session) -> list[dict]:
     brand = extras.brand_dict(extras.get_brand(db))
     from .. import freeform
-    gallery = [{"id": k, "name": n, "description": d, "group": "Gallery", "category": "More designs",
-                "design": designer.normalize(designer.starter(k, brand))} for k, n, d in designer.GALLERY]
-    premium = [{"id": k, "name": n, "description": d, "group": "Premium", "category": freeform.CATEGORIES.get(k, "Corporate"),
-                "design": freeform.starter(k, brand)} for k, (n, d) in freeform.PREMIUM.items()]
-    # Freeform: place anything anywhere (freeform.py).
-    free = [{"id": k, "name": n, "description": d, "group": "Freeform", "category": "Blank canvas", "design": freeform.starter(k, brand)}
+    # The premium library (Dec 2026): table layouts that size to their content, grouped by style.
+    library = [{"id": k, "name": n, "description": d, "group": "Premium", "category": g,
+                "design": designer.normalize(designer.starter(k, brand))} for k, n, g, d in designer.PREMIUM]
+    # Freeform designs: elements placed anywhere on a canvas (freeform.py).
+    placed = [{"id": k, "name": n, "description": d, "group": "Freeform designs", "category": freeform.CATEGORIES.get(k, "Corporate"),
+               "design": freeform.starter(k, brand)} for k, (n, d) in freeform.PREMIUM.items()]
+    free = [{"id": k, "name": n, "description": d, "group": "Freeform designs", "category": "Blank canvas", "design": freeform.starter(k, brand)}
             for k, n, d in (("free-card", "Freeform card", "Drag anything anywhere; logo top right"),
                             ("free-blank", "Blank freeform", "Start from an empty canvas"))]
-    classic = [{"id": k, "name": n, "description": "", "group": "Classic", "category": "Classic", "design": designer.normalize(designer.starter(k, brand))}
-               for k, n in (("corporate", "Corporate"), ("split", "Modern two-column"), ("beside", "Logo beside details"),
-                            ("card", "Card with photo"), ("centered", "Centred"), ("minimal", "Minimal"))]
-    return premium + gallery + free + classic
+    # The earlier gallery and classic layouts stay available, listed last.
+    earlier = [{"id": k, "name": n, "description": d, "group": "Earlier designs", "category": "Earlier designs",
+                "design": designer.normalize(designer.starter(k, brand))} for k, n, d in designer.GALLERY]
+    earlier += [{"id": k, "name": n, "description": "", "group": "Earlier designs", "category": "Earlier designs",
+                 "design": designer.normalize(designer.starter(k, brand))}
+                for k, n in (("corporate", "Corporate"), ("split", "Modern two-column"), ("beside", "Logo beside details"),
+                             ("card", "Card with photo"), ("centered", "Centred"), ("minimal", "Minimal"))]
+    return library + placed + free + earlier
 
 
 class AiIn(BaseModel):

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, fmt, type Employee, type SignatureResult } from "../api";
+import { api, ApiError, download, fmt, type Employee, type SignatureResult } from "../api";
 import { AdjustPhoto, Badge, Drawer, ErrorNote, ImageUpload, Page, SignaturePreview, useLoad } from "../ui";
 import { assign, AUDIENCE_TEXT, type AssignPolicy, type Audience } from "./Assign";
 
@@ -42,7 +42,12 @@ export default function People({ me }: { me: Employee }) {
     <Page
       title="People"
       intro="Everyone SignGuard creates signatures for, synced from your directory. Signatures use these details, so a gap here shows up in that person's email."
-      actions={me.role === "admin" && <button className="secondary" onClick={() => sync()} disabled={syncing}>{syncing ? "Syncing…" : "Sync directory"}</button>}
+      actions={me.role === "admin" && <span className="row tight">
+        <button className="ghost" title="Each person's assigned signature (for outside recipients) as Outlook signature files, with a list of who got which"
+          onClick={() => download("/signatures/export", "SignGuard signatures by person.zip", { scope: "all", recipient: "external" }).catch((e) => setSyncError((e as Error).message))}>
+          Download everyone's signatures</button>
+        <button className="secondary" onClick={() => sync()} disabled={syncing}>{syncing ? "Syncing…" : "Sync directory"}</button>
+      </span>}
     >
       <ErrorNote error={error ?? syncError} />
       {held && (

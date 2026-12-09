@@ -153,6 +153,9 @@ def _box_style(p: dict, s: dict) -> tuple[str, str]:
     return style, (f' bgcolor="{bg}"' if bg else "")
 
 
+CONDITIONAL = {"verification": "verification_code", "delegation": "on_behalf_of", "photo": "photo_url"}
+
+
 def _leaf(n: dict, s: dict) -> str:
     """One element as a table exactly as wide as its box."""
     t, p, w, h = n["type"], dict(n["props"]), n["w"], n["h"]
@@ -202,7 +205,14 @@ def _leaf(n: dict, s: dict) -> str:
         body = _table(rows, inner) if rows else "&nbsp;"
     box_h = max(1, h - 2 * margin)
     # The box keeps its drawn height, so what follows stays where it was drawn; longer content grows it.
-    cell = f'<td{bg} valign="top" height="{box_h}" style="height:{box_h}px;{look}">{body}</td>'
+    # Elements that only some emails have (a verification code, "on behalf of", a photo) give up their height
+    # when empty, so a signature without them has no blank band (Dec 2026).
+    when = CONDITIONAL.get(t)
+    if when:
+        hold = f'{{{{#{when}}}}} height="{box_h}"{{{{/{when}}}}}', f"{{{{#{when}}}}}height:{box_h}px;{{{{/{when}}}}}"
+    else:
+        hold = f' height="{box_h}"', f"height:{box_h}px;"
+    cell = f'<td{bg} valign="top"{hold[0]} style="{hold[1]}{look}">{body}</td>'
     if margin:
         cell = f'<td style="padding:{margin}px;"><table cellpadding="0" cellspacing="0" border="0" width="{w - 2 * margin}"><tr>{cell}</tr></table></td>'
     return _table(f"<tr>{cell}</tr>", w)

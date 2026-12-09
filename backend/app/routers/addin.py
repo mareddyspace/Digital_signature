@@ -108,6 +108,7 @@ def my_signatures(body: SignatureRequest, db: Session = Depends(get_db), user: E
     allowed = {"internal": signature.allowed_ids(db, user, "internal"), "external": signature.allowed_ids(db, user, "external")}
     rule_picks = set(signature.rule_template_ids(db, user, rtype))
     mine = signature.defaults(db, user.email)
+    stars = set(_favourites(db, user.email))
     out = []
     for tid in dict.fromkeys(allowed["internal"] + allowed["external"]):
         t = db.get(Template, tid)
@@ -119,8 +120,9 @@ def my_signatures(body: SignatureRequest, db: Session = Depends(get_db), user: E
         out.append({"id": tid, "name": t.name if t else str(tid), "description": t.description if t else "",
                     "audiences": [a for a in ("internal", "external") if tid in allowed[a]],
                     "fits_this_email": fits, "in_use": tid == in_use, "rules_pick": tid in rule_picks,
-                    "default_for": [a for a in ("internal", "external") if mine.get(a) == tid], "html": html})
-    out.sort(key=lambda x: (not x["in_use"], not x["fits_this_email"], x["name"].lower()))
+                    "default_for": [a for a in ("internal", "external") if mine.get(a) == tid], "html": html,
+                    "favourite": tid in stars})
+    out.sort(key=lambda x: (not x["in_use"], not x["favourite"], not x["fits_this_email"], x["name"].lower()))
     return {"recipient_type": rtype, "in_use": in_use, "defaults": mine, "signatures": out,
             "synced_at": utcnow(), "build": (os.environ.get("RENDER_GIT_COMMIT") or "local")[:7]}
 
@@ -145,3 +147,38 @@ def set_default(body: DefaultIn, db: Session = Depends(get_db), user: Employee =
     audit.record(db, user.email, "signature.default_set", "setting", key, recipient_type=body.recipient_type, template_id=body.template_id)
     db.commit()
     return {"defaults": current}
+
+
+# ---------------------------------------------------------------- favourites (Dec 2026)
+
+FAVOURITES_PREFIX = "addin.favourites."
+
+
+def _favourites(db: Session, email: str) -> list[int]:
+    row = db.get(Setting, FAVOURITES_PREFIX + email.lower())
+    try:
+        return [int(x) for x in json.loads(row.value)] if row and row.value else []
+    except (ValueError, TypeError):
+        return []
+
+
+class FavouriteIn(BaseModel):
+    template_id: int
+    favourite: bool = True
+
+
+@router.put("/favourite")
+def set_favourite(body: FavouriteIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Star a signature so it's listed first in the Outlook panel. Only signatures assigned to you."""
+    assigned = set(signature.allowed_ids(db, user, "internal")) | set(signature.allowed_ids(db, user, "external"))
+    if body.template_id not in assigned:
+        raise HTTPException(422, "That signature isn't assigned to you")
+    stars = [x for x in _favourites(db, user.email) if x in assigned and x != body.template_id]
+    if body.favourite:
+        stars.insert(0, body.template_id)
+    key = FAVOURITES_PREFIX + user.email.lower()
+    row = db.get(Setting, key) or Setting(key=key)
+    row.value, row.updated_by, row.updated_at = json.dumps(stars[:20]), user.email, utcnow()
+    db.add(row)
+    db.commit()
+    return {"favourites": stars}

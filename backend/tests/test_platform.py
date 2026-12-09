@@ -574,7 +574,7 @@ def test_freeform_styling_tables_qr_codes_and_icon_images(client):
 def test_gallery_designs_compile_cleanly_and_follow_the_brand(client):
     from app.rendering import check_template
     starters = client.get("/api/designer/starters", headers=ADMIN).json()
-    gallery = [s for s in starters if s["group"] == "Gallery"]
+    gallery = [s for s in starters if s["group"] == "Earlier designs" and s["description"]]  # the Dec 2 gallery, now listed last
     assert len(gallery) == 15 and all(s["description"] for s in gallery)
     brand = client.get("/api/brand", headers=ADMIN).json()
     for s in gallery:
@@ -689,7 +689,7 @@ def test_premium_gallery_eight_distinct_designs_compile_to_clean_email_html(clie
     from app import compliance, freeform
     from app.rendering import check_template, render
     starters = client.get("/api/designer/starters", headers=ADMIN).json()
-    premium = [s for s in starters if s["group"] == "Premium"]
+    premium = [s for s in starters if s["group"] == "Freeform designs" and s["id"] in freeform.PREMIUM]
     assert [s["id"] for s in premium] == list(freeform.PREMIUM)  # in order
     values = {"name": "Asha Rao", "job_title": "Head of Training", "department": "Learning", "company": "Acme",
               "phone": "+91 90000 00000", "email": "asha@acme.example", "website": "https://acme.example",
@@ -798,7 +798,7 @@ def test_official_icons_use_the_uploaded_file_unaltered_in_a_frame(client):
 def test_gallery_designs_have_categories_and_premium_designs_use_official_icons(client):
     starters = client.get("/api/designer/starters", headers=ADMIN).json()
     assert all(s.get("category") for s in starters)
-    premium = [s for s in starters if s["group"] == "Premium"]
+    premium = [s for s in starters if s["group"] == "Freeform designs" and s["category"] != "Blank canvas"]
     assert len(premium) == 28 and {"Executive", "Corporate", "Minimal", "Creative", "Technology"} <= {s["category"] for s in premium}
     for s in premium:
         socials = [n for n in s["design"]["nodes"] if n["type"] == "social"]

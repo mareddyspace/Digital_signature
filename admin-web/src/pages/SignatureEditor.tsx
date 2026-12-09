@@ -96,7 +96,7 @@ function useHistory(initial: AnyDesign | null) {
 
 // ---------------------------------------------------------------- page
 
-type Mode = "design" | "html" | "history";
+type Mode = "design" | "html" | "history" | "preview";
 interface Version { id: number; number: number; status: string; created_by: string; created_at: string; decided_by: string | null; decided_at: string | null; note?: string }
 
 export default function SignatureEditor({ me }: { me: Employee }) {
@@ -149,12 +149,16 @@ export default function SignatureEditor({ me }: { me: Employee }) {
   const [guides, setGuides] = useState(true);
   // Bumped when a person's details change here (their photo), so the preview renders again.
   const [renderTick, setRenderTick] = useState(0);
+  // Design protection from the server: elements of the approved design only an admin may change.
+  const [protection, setProtection] = useState<{ protected_ids: string[]; can_change: boolean; has_approved: boolean } | null>(null);
 
   const canEdit = me.role === "admin" || me.role === "dept_admin";
   const latest = tpl?.latest;
   const pending = latest?.status === "pending";
   const readOnly = !canEdit || pending;
   const person = people.data?.find((p) => p.email === previewAs) ?? people.data?.[0];
+  /** Locked for me: a protected element of the approved design, or one an admin locked, when I'm not an admin. */
+  const lockedForMe = (id: string) => !!protection && !protection.can_change && protection.has_approved && protection.protected_ids.includes(id);
 
   const load = useCallback(async () => {
     const all = await api<TemplateRow[]>("/templates");
@@ -166,6 +170,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
       setSavedJSON(JSON.stringify(t.latest?.design ?? null));
       setMode((m) => (m === "history" ? m : t.latest?.design ? "design" : "html"));
       api<Version[]>(`/templates/${t.id}/versions`).then(setVersions).catch(() => setVersions([]));
+      api<{ protected_ids: string[]; can_change: boolean; has_approved: boolean }>(`/templates/${t.id}/protection`).then(setProtection).catch(() => setProtection(null));
     }
   }, [tid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -271,6 +276,10 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     } catch (e) { setError((e as Error).message); }
   };
   const withdraw = () => run(() => api(`/templates/${tid}/withdraw`, { body: {} }), "Withdrawn: this version is a draft again.");
+  const resetToApproved = async () => {
+    if (!await ask({ title: "Go back to the approved design?", detail: "Your unapproved changes are replaced by the live version. Earlier versions stay in History.", confirm: "Reset to approved", danger: true })) return;
+    await run(() => api(`/templates/${tid}/reset`, { body: {} }), "Back to the approved design.");
+  };
 
   // ---- design mutations
   const update = (d: AnyDesign, key = "") => { if (!readOnly) hist.commit(d, key); };
@@ -405,7 +414,10 @@ export default function SignatureEditor({ me }: { me: Employee }) {
     }
     place({ id: newId(), type, row: r, col: c, props: {} }, r, c, i ?? cell(r, c).length);
   };
-  const removeBlock = (bid: string) => { if (design) { setBlocks(design.blocks.filter((b) => b.id !== bid)); setSelected(null); } };
+  const removeBlock = (bid: string) => {
+    if (!design || lockedForMe(bid)) return;  // the server would refuse the save anyway
+    setBlocks(design.blocks.filter((b) => b.id !== bid)); setSelected(null);
+  };
   const moveBlock = (bid: string, dir: -1 | 1) => {
     if (!design) return;
     const b = design.blocks.find((x) => x.id === bid)!;
@@ -567,6 +579,8 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         <div className="seg" role="tablist" aria-label="Editor view">
           <button role="tab" aria-selected={mode === "design"} className={mode === "design" ? "on" : ""} onClick={toDesigner} disabled={!anyDesign && readOnly}>Design</button>
           {!anyDesign && <button role="tab" aria-selected={mode === "html"} className={mode === "html" ? "on" : ""} onClick={() => setMode("html")}>Preview</button>}
+          {anyDesign && <button role="tab" aria-selected={mode === "preview"} className={mode === "preview" ? "on" : ""} onClick={() => setMode("preview")}
+            title="The signature as recipients see it, in different email apps and devices: nothing can be changed here">Preview</button>}
           <button role="tab" aria-selected={mode === "history"} className={mode === "history" ? "on" : ""} onClick={() => setMode("history")}>History</button>
         </div>
         <span className="header-spacer" />
@@ -585,6 +599,9 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         )}
         {canEdit && !pending && (
           <>
+            {tpl.live_version && latest?.status === "draft" && (
+              <button className="ghost" disabled={busy} onClick={resetToApproved} title="Throw away unapproved changes and go back to the live design">Reset to approved</button>
+            )}
             <button className="ghost" disabled={busy} onClick={() => setPicking(true)} title="Start this signature again from one of the gallery designs (a new draft; the live one changes only after approval)">Change design</button>
             <button className="secondary" disabled={!dirty || busy} onClick={save} title="Changes also save by themselves after two seconds">Save now</button>
             {((!dirty && latest?.status !== "draft") || blockers.length > 0) && (
@@ -662,7 +679,7 @@ export default function SignatureEditor({ me }: { me: Employee }) {
 
           <section className="se-center">
             {lockBar}
-            <Canvas design={design} brand={brand.data} person={person} selected={selected} selectedRow={selectedRow} readOnly={readOnly} guides={guides}
+            <Canvas design={design} brand={brand.data} person={person} selected={selected} selectedRow={selectedRow} readOnly={readOnly} guides={guides} locked={lockedForMe}
               onSelect={(id) => { setSelected(id); if (!id) selectRow(null); }} onSelectRow={selectRow} onAddRow={() => addRow(1)}
               onAdd={addBlock} onPlace={place} onRemove={removeBlock} onMove={moveBlock} onDuplicate={duplicateBlock} onBeside={dropBeside}
               onColumnWidth={(rid, ci, pct) => { const r = rows.find((x) => x.id === rid); if (r) updateRow(rid, { columns: r.columns.map((c, j) => (j === ci ? { ...c, width: pct } : c)) }, `w${ci}`); }}
@@ -678,10 +695,19 @@ export default function SignatureEditor({ me }: { me: Employee }) {
                 Checks {report && <ScoreBadge score={report.score} />}
               </button>
             </div>
-            {sidePanel === "checks" ? <Checks report={report} /> : blk ? (
-              <BlockProps block={blk} brand={brand.data} disabled={readOnly} person={person} canUpload={me.role === "admin"} onPersonPhoto={setPersonPhoto} onChange={(p, k) => setProps(blk.id, p, k)}
+            {sidePanel === "checks" ? <Checks report={report} /> : blk ? (<>
+              {lockedForMe(blk.id) && (
+                <div className="se-protect" role="status"><span aria-hidden="true">🔒</span>
+                  <span>{blk.props.locked ? "Locked by an admin." : "A protected brand element of the approved design."} Only an admin can change or remove it.</span></div>
+              )}
+              {me.role === "admin" && !readOnly && !["logo", "disclaimer", "verification", "banner"].includes(blk.type) && (
+                <label className="se-lock-toggle" title="Locked elements can be changed only by admins once the signature is approved">
+                  <input type="checkbox" checked={!!blk.props.locked} onChange={(e) => setProps(blk.id, { locked: e.target.checked })} /> Lock this element
+                </label>
+              )}
+              <BlockProps block={blk} brand={brand.data} disabled={readOnly || lockedForMe(blk.id)} person={person} canUpload={me.role === "admin"} onPersonPhoto={setPersonPhoto} onChange={(p, k) => setProps(blk.id, p, k)}
                 onDelete={() => removeBlock(blk.id)} onDuplicate={() => duplicateBlock(blk.id)} onDone={() => setSelected(null)} />
-            ) : (
+            </>) : (
               selectedRow && rows.some((r) => r.id === selectedRow) ? (
                 <RowProps row={rows.find((r) => r.id === selectedRow)!} index={rows.findIndex((r) => r.id === selectedRow)} count={rows.length} disabled={readOnly}
                   onChange={(patch, key) => updateRow(selectedRow, patch, key)} onMove={(d) => moveRow(selectedRow, d)}
@@ -692,6 +718,12 @@ export default function SignatureEditor({ me }: { me: Employee }) {
         </div>
       )}
 
+      {mode === "preview" && anyDesign && (
+        <div className="se-full-preview">
+          <p className="sub" style={{ margin: "0 0 8px" }}>Preview mode: the signature as recipients see it. Choose the person, email app and device below; switch back to Design to make changes.</p>
+          {previewPane}
+        </div>
+      )}
       {picking && <DesignPicker person={person?.email ?? me.email} onClose={() => setPicking(false)} onPick={applyDesign} />}
       {mode === "html" && !anyDesign && (
         <OlderHtmlView rendered={rendered} report={report} people={people.data ?? []}
@@ -734,6 +766,7 @@ const WHEN: Partial<Record<BlockType, string>> = {
 
 interface CanvasProps {
   design: Design; brand: Brand | null; person?: Employee; selected: string | null; selectedRow: string | null; readOnly: boolean; guides: boolean;
+  locked?: (id: string) => boolean;
   onSelect: (id: string | null) => void; onSelectRow: (id: string | null) => void; onAddRow: () => void;
   onAdd: (t: BlockType, row?: string, col?: number, index?: number) => void;
   onPlace: (b: DesignBlock, row: string, col: number, index: number) => void; onRemove: (id: string) => void;
@@ -763,7 +796,8 @@ function dragFrom(e: { clientX: number; preventDefault: () => void; stopPropagat
 
 const VALIGN = { top: "flex-start", middle: "center", bottom: "flex-end" } as const;
 
-function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides, onSelect, onSelectRow, onAddRow, onAdd, onPlace, onRemove, onMove, onDuplicate, onEdit, onBeside, onColumnWidth, onWidth }: CanvasProps) {
+function Canvas({ design, brand, person, selected, selectedRow, readOnly: allReadOnly, guides, locked, onSelect, onSelectRow, onAddRow, onAdd, onPlace, onRemove, onMove, onDuplicate, onEdit, onBeside, onColumnWidth, onWidth }: CanvasProps) {
+  const readOnly = allReadOnly;
   // What is being resized, and its size now, for the label next to the handle.
   const [sizing, setSizing] = useState<{ key: string; text: string } | null>(null);
   const resizeBlock = (b: DesignBlock) => (e: ReactMouseEvent) => {
@@ -851,9 +885,12 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides
         onDrop={(e) => handleDrop(e, row, col, index)} />
     );
   };
-  const element = (b: DesignBlock, i: number, count: number) => (
+  const element = (b: DesignBlock, i: number, count: number) => {
+    // A protected or admin-locked element can be selected and looked at, not moved, typed into or removed.
+    const readOnly = allReadOnly || !!locked?.(b.id);
+    return (
     <div key={b.id}>
-      <div data-block={b.id} className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""}`}
+      <div data-block={b.id} className={`cv-el ${selected === b.id ? "sel" : ""} ${dragging === b.id ? "dragging" : ""} ${["banner", "disclaimer", "verification", "delegation"].includes(b.type) ? "rule" : ""} ${locked?.(b.id) ? "locked" : ""}`}
         draggable={!readOnly && editing !== b.id} tabIndex={0} role="button" aria-label={`${LABEL[b.type]} element`} aria-pressed={selected === b.id}
         onDoubleClick={(e) => { if (!readOnly && TYPED[b.type]) { e.stopPropagation(); onSelect(b.id); setEditing(b.id); } }}
         onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData(MOVE_KEY, b.id); e.dataTransfer.effectAllowed = "move"; setDragging(b.id); }}
@@ -863,7 +900,7 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides
           if (e.key !== "Enter" || editing === b.id) return;
           if (selected === b.id && TYPED[b.type] && !readOnly) setEditing(b.id); else onSelect(b.id);
         }}>
-        <span className="cv-tag">{LABEL[b.type]}</span>
+        <span className="cv-tag">{locked?.(b.id) ? "🔒 " : ""}{LABEL[b.type]}</span>
         {hint(b) && <span className="cv-when">{hint(b)}</span>}
         {selected === b.id && !readOnly && (
           <span className="cv-tools" onClick={(e) => e.stopPropagation()}>
@@ -891,6 +928,7 @@ function Canvas({ design, brand, person, selected, selectedRow, readOnly, guides
       </div>
     </div>
   );
+  };
   const column = (row: DesignRow, col: number) => {
     const items = cellBlocks(row.id, col);
     return (

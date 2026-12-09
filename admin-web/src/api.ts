@@ -60,9 +60,17 @@ export async function api<T = unknown>(path: string, options: { method?: string;
   return res.json() as Promise<T>;
 }
 
-export async function download(path: string, filename: string) {
-  const res = await fetch(`/api${path}`, { headers: await authHeaders() });
-  if (!res.ok) throw new ApiError(res.status, res.statusText);
+export async function download(path: string, filename: string, body?: unknown) {
+  const res = await fetch(`/api${path}`, body === undefined ? { headers: await authHeaders() }
+    : { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeaders()) }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let message = res.statusText;
+    try { message = detailText((await res.json()).detail); } catch { /* not JSON */ }
+    throw new ApiError(res.status, message);
+  }
+  // The server names the file (signature name and format); the given name is the fallback.
+  const named = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
+  filename = named || filename;
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;

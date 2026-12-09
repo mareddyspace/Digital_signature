@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { copyFormatted, copyHtmlSource } from "../copySignature";
+import { DownloadMenu } from "../signatureFiles";
 import { api, fmt, type Delegation, type Employee, type Permission } from "../api";
 import { AdjustPhoto, Badge, ErrorNote, ImageUpload, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, photoFile, useLoad } from "../ui";
 
@@ -113,6 +114,7 @@ function InstallInOutlook({ html }: { html: string }) {
         <span className="row tight">
           <button onClick={() => copy("formatted")}>Copy signature</button>
           <button className="secondary" onClick={() => copy("html")} title="The signature's HTML source">Copy HTML</button>
+          <DownloadMenu name="My signature" path={(f) => `/me/signature/export?format=${f}`} />
         </span>
       </div>
       {msg && <div className={`note ${msg.ok ? "good" : "bad"}`} role={msg.ok ? "status" : "alert"}>{msg.ok ? "✓ " : ""}{msg.text}</div>}
@@ -164,7 +166,8 @@ function MyDetails({ onSaved }: { onSaved: () => void }) {
   return (
     <div className="card section">
       <h2 style={{ margin: 0 }}>Your details</h2>
-      <p className="sub" style={{ marginTop: 4 }}>What your signature shows. Most of it comes from your company directory{me.editable.length ? "; where the directory has nothing, you can fill in the fields below." : "."}</p>
+      <p className="sub" style={{ marginTop: 4 }}>What your signature shows. Most of it comes from your company directory{me.editable.length ? "; where the directory has nothing, you can fill in the fields below." : "."}
+        {" "}The design, logo, colours, fonts and disclaimers are set by your company and can't be changed here.</p>
       <div className="form-grid">
         {(["job_title", "phone", "mobile", "office_location", "city", "country", "pronouns", "credentials", "personal_linkedin", "booking_url"] as const).map((f) => (
           <label key={f} className="field">{FIELD_TEXT[f]}

@@ -115,6 +115,14 @@ function renderPicker() {
     var name = document.createElement("div");
     name.className = "name";
     name.textContent = s.name;  // text only: names are data
+    var star = document.createElement("button");
+    star.type = "button";
+    star.className = "star" + (s.favourite ? " on" : "");
+    star.textContent = s.favourite ? "\u2605" : "\u2606";
+    star.title = s.favourite ? "Remove from favourites" : "Add to favourites (listed first)";
+    star.setAttribute("aria-pressed", s.favourite ? "true" : "false");
+    star.addEventListener("click", function () { setFavourite(s, !s.favourite); });
+    name.appendChild(star);
     card.appendChild(name);
     var badges = document.createElement("div");
     badges.className = "badges";
@@ -157,6 +165,13 @@ function renderPicker() {
     none.textContent = q ? "No signature matches." : "No signatures are assigned to you yet.";
     box.appendChild(none);
   }
+}
+
+/** Star or unstar a signature; favourites are listed first, here and on every device. */
+function setFavourite(s, on) {
+  sgPut("/addin/favourite", { template_id: s.id, favourite: on })
+    .then(function () { s.favourite = on; renderPicker(); })
+    .catch(function (e) { sync("Couldn't save the favourite: " + (e && e.message ? e.message : e)); });
 }
 
 /** Put this signature in the email, replacing SignGuard's current one (never stacking), and keep it at Send. */

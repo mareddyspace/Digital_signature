@@ -368,10 +368,69 @@ def update_template(template_id: int, body: TemplateUpdate, db: Session = Depend
         )
         db.add(target)
         db.flush()
+    _guard_design(db, t, body.design, user)
     _save_design(db, target.id, body.design)
     if body.description is not None:
         t.description = body.description
     audit.record(db, user.email, "template.edited", "template", t.id, name=t.name)
+    db.commit()
+    return template_out(db, t)
+
+
+def _guard_design(db: Session, t: Template, design: dict | None, user: Employee) -> None:
+    """Design protection, enforced here and not only in the designer: once a signature has an approved
+    version, someone who isn't a full admin can't change its locked elements, its brand elements (logo,
+    disclaimer, verification, banner) or its brand font and colours (sigio.protection_problems)."""
+    from .. import sigio
+    if user.role == "admin" or not t.live_version_id:
+        return
+    approved = _design(db, t.live_version_id)
+    if approved is None:
+        return
+    try:
+        new = designer.normalize(design) if design is not None else None
+    except designer.DesignError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    problems = sigio.protection_problems(approved, new)
+    if problems:
+        audit.record(db, user.email, "template.protected_change_blocked", "template", t.id, name=t.name, problems=problems)
+        db.commit()
+        raise HTTPException(403, " ".join(problems))
+
+
+@router.get("/templates/{template_id}/protection")
+def template_protection(template_id: int, db: Session = Depends(get_db), user: Employee = Depends(require_role(*READERS))):
+    """Which elements of the approved design are protected, and whether you may change them."""
+    from .. import sigio
+    t = db.get(Template, template_id) or _404()
+    approved = _design(db, t.live_version_id) if t.live_version_id else None
+    return {"protected_ids": sigio.locked_ids(approved), "protected_settings": list(sigio.PROTECTED_SETTINGS) if approved else [],
+            "can_change": user.role == "admin", "has_approved": approved is not None}
+
+
+@router.post("/templates/{template_id}/reset")
+def reset_to_approved(template_id: int, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN_OR_DEPT))):
+    """Throw away unapproved changes: the draft becomes the approved version again (a new draft when the
+    newest version isn't a draft). Nothing is deleted; earlier versions stay in the history."""
+    t = db.get(Template, template_id) or _404()
+    live = db.get(TemplateVersion, t.live_version_id) if t.live_version_id else None
+    if live is None:
+        raise HTTPException(409, "This signature has no approved version to go back to")
+    latest = latest_version(db, t.id)
+    if latest and latest.status == "pending":
+        raise HTTPException(409, "This signature is waiting for approval; withdraw it first")
+    design = _design(db, live.id)
+    if latest and latest.status == "draft" and latest.id != live.id:
+        latest.html, latest.created_by = live.html, user.email
+        target = latest
+    elif latest and latest.id == live.id:
+        return template_out(db, t)  # nothing to reset
+    else:
+        target = TemplateVersion(template_id=t.id, number=(latest.number + 1) if latest else 1, html=live.html, created_by=user.email)
+        db.add(target)
+        db.flush()
+    _save_design(db, target.id, design)
+    audit.record(db, user.email, "template.reset_to_approved", "template", t.id, name=t.name, approved_version=live.number)
     db.commit()
     return template_out(db, t)
 

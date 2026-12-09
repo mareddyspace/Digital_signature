@@ -200,3 +200,42 @@ def compliance_report_csv(db: Session = Depends(get_db), _: Employee = Depends(r
                     {True: "intact", False: "BROKEN", None: "not sealed"}[r["sealed"]], r["rules"], r["sends_30d"]])
     name = f"signguard-compliance-{data['generated_at']:%Y-%m-%d}.csv"
     return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------------------------------------------------------------- live check (livecheck.py)
+
+class LiveCheckIn(BaseModel):
+    template_id: int
+    employee_email: str = Field(min_length=3, max_length=320)
+    version: str = Field(default="latest", pattern="^(live|latest)$")
+    check_links: bool = True
+
+
+@router.post("/quality/live")
+def live_check(body: LiveCheckIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*READERS))):
+    """The signature as this person sends it, with every picture opened and every link requested."""
+    from .. import livecheck
+    from ..models import Asset
+    from .admin import _render_preview, latest_version
+    t = db.get(Template, body.template_id)
+    if t is None:
+        raise HTTPException(404, "Not found")
+    v = db.get(TemplateVersion, t.live_version_id) if body.version == "live" and t.live_version_id else latest_version(db, t.id)
+    if v is None:
+        raise HTTPException(404, "This signature has no version yet")
+    e = db.scalar(select(Employee).where(Employee.email == body.employee_email.lower()))
+    if e is None:
+        raise HTTPException(404, "Not found")
+    brand = extras.get_brand(db)
+    rendered = _render_preview(db, PreviewIn(html=v.html, employee_email=e.email, with_extras=True), e, None, brand)
+
+    def own_image(asset_id: str) -> bytes | None:
+        a = db.get(Asset, asset_id)
+        return a.data if a else None
+    report = livecheck.check(rendered, {"name": e.name, "job_title": e.job_title, "phone": e.phone, "mobile": e.mobile, "email": e.email},
+                             own_image=own_image, fetch=FETCH or livecheck.default_fetch, check_links=body.check_links,
+                             brand_domain=livecheck.domain_of(brand.website or ""))
+    return {**report, "template": t.name, "version": v.number, "person": e.email}
+
+
+FETCH = None  # tests put a fake fetcher here

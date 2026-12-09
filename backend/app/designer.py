@@ -155,9 +155,14 @@ def _row(r: Any, i: int) -> dict:
             "width": width,
             "align": c.get("align") if c.get("align") in ALIGN else "left",
             "valign": c.get("valign") if c.get("valign") in VALIGN else "top",
+            # Added Dec 2026: shrink to its content (a photo or logo), so no gap opens beside it.
+            "fit": bool(c.get("fit")) and not width,
         })
     return {"id": str(r.get("id") or f"r{i + 1}")[:40], "columns": columns, "divider": bool(r.get("divider", False)),
-            "background": color(r.get("background"), ""), "padding": number(r.get("padding"), 0, 0, 32)}
+            "background": color(r.get("background"), ""), "padding": number(r.get("padding"), 0, 0, 32),
+            # Added Dec 2026: the vertical line's colour and thickness, and a line along the top of the row.
+            "divider_color": color(r.get("divider_color"), ""), "divider_px": number(r.get("divider_px"), 2, 1, 6),
+            "top_rule": color(r.get("top_rule"), ""), "top_rule_px": number(r.get("top_rule_px"), 3, 1, 8)}
 
 
 def _legacy_rows(layout: str, divider: bool, blocks: list) -> tuple[list[dict], list[tuple[str, int]]]:
@@ -230,6 +235,22 @@ def normalize(design: Any) -> dict:
             "props": b.get("props") if isinstance(b.get("props"), dict) else {},
         })
     return {"settings": settings, "blocks": out}
+
+
+def _type_style(p: dict) -> str:
+    """Optional typography on text elements (added Dec 2026; older designs simply don't set these):
+    upper-case, letter spacing, and a font of its own (from the safe list)."""
+    out = ""
+    if p.get("transform") == "upper":
+        out += "text-transform:uppercase;"
+    ls = number(p.get("letter_spacing"), 0, 0, 4)
+    if ls:
+        out += f"letter-spacing:{ls}px;"
+    if p.get("font") in SAFE_FONTS:
+        out += f"font-family:{p['font']};"
+    if p.get("italic"):
+        out += "font-style:italic;"
+    return out
 
 
 def _cell(content: str, style: str = "", pad: str = "2px 0") -> str:
@@ -318,9 +339,11 @@ def render_block(b: dict, s: dict) -> str:
         return f"{{{{#logo_url}}}}{body}{{{{/logo_url}}}}" if src == "{{logo_url}}" else body
     if t == "photo":
         size = number(p.get("size"), 72, 40, 140)
-        radius = "50%" if p.get("shape", "circle") == "circle" else "6px"
+        radius = "50%" if p.get("shape", "circle") == "circle" else ("0" if p.get("shape") == "square" else "6px")
+        ring = color(p.get("ring"), "")  # an optional thin ring in a colour (Dec 2026)
+        edge = f"border:2px solid {ring};" if ring else "border:0;"
         img = (f'<img src="{{{{photo_url}}}}" width="{size}" height="{size}" alt="{{{{name}}}}" '
-               f'style="display:block;border:0;width:{size}px;height:{size}px;border-radius:{radius};">')
+               f'style="display:block;{edge}width:{size}px;height:{size}px;border-radius:{radius};">')
         return "{{#photo_url}}" + _cell(img, pad="0 0 8px") + "{{/photo_url}}"
     if t == "name":
         size = number(p.get("size"), fs + 4, 12, 26)
@@ -336,7 +359,7 @@ def render_block(b: dict, s: dict) -> str:
                 muted = s.get("muted") or "#6b7785"
                 text += (f'{{{{#pronouns}}}} <span style="font-size:{max(10, size - 5)}px;font-weight:normal;'
                          f'color:{muted};">({{{{pronouns}}}})</span>{{{{/pronouns}}}}')
-        return _cell(text, f"font-size:{size}px;font-weight:{weight};color:{c};line-height:1.3;", "0 0 2px")
+        return _cell(text, f"font-size:{size}px;font-weight:{weight};color:{c};line-height:1.3;{_type_style(p)}", "0 0 2px")
     if t == "title":
         show_dept = p.get("show_department", True)
         show_company = p.get("show_company", False)
@@ -350,7 +373,9 @@ def render_block(b: dict, s: dict) -> str:
                 parts.append(" | {{company}}")
             else:
                 parts.append("{{#job_title}} | {{/job_title}}{{^job_title}}{{#department}} | {{/department}}{{/job_title}}{{company}}")
-        return _cell("".join(parts), f"font-size:{fs}px;color:{color(p.get('color'), accent)};", "0 0 6px")
+        size = number(p.get("size"), fs, 9, 18)
+        weight = "font-weight:bold;" if p.get("bold") else ""
+        return _cell("".join(parts), f"font-size:{size}px;color:{color(p.get('color'), accent)};{weight}{_type_style(p)}", "0 0 6px")
     if t == "contact":
         fields = p.get("fields") or ["phone", "mobile", "email", "website"]
         inline = p.get("inline", False)
@@ -377,14 +402,18 @@ def render_block(b: dict, s: dict) -> str:
                 item = (f'<img src="{settings.base_url}/icons/glyph/{kind}/{s_accent[1:].lower()}/{px}.png" width="{px}" height="{px}" '
                         f'alt="" style="display:inline-block;border:0;width:{px}px;height:{px}px;vertical-align:middle;">&nbsp;&nbsp;{a}')
             else:
-                item = f'<span style="color:{accent};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
+                lc = color(p.get("label_color"), accent)
+                item = f'<span style="color:{lc};font-weight:bold;">{label}</span>&nbsp;{a}' if show_labels and label else a
             # A typed value is always shown; a per-person one only when that person has it.
             items.append(("" if own else f, item))
 
         def section(f: str, body: str) -> str:
             return f"{{{{#{f}}}}}{body}{{{{/{f}}}}}" if f else body
         if inline:
-            joined = "".join(section(f, f"{'&nbsp;&nbsp;' if n else ''}{item}") for n, (f, item) in enumerate(items))
+            mark = {"bar": "|", "dot": "&bull;", "slash": "/"}.get(p.get("separator"))
+            sep = (f'&nbsp;&nbsp;<span style="color:{color(p.get("separator_color"), "#c3ccd6")};">{mark}</span>&nbsp;&nbsp;'
+                   if mark else "&nbsp;&nbsp;")
+            joined = "".join(section(f, f"{sep if n else ''}{item}") for n, (f, item) in enumerate(items))
             return _cell(joined, f"font-size:{fs - 1}px;color:{ink};")
         return "".join(section(f, _cell(item, f"font-size:{fs - 1}px;color:{ink};", "1px 0")) for f, item in items)
     if t == "text":
@@ -392,10 +421,11 @@ def render_block(b: dict, s: dict) -> str:
         size = number(p.get("size"), fs - 1, 9, 20)
         c = color(p.get("color"), s["text_color"])
         style = (f"font-size:{size}px;color:{c};" + ("font-style:italic;" if p.get("italic") else "")
-                 + ("font-weight:bold;" if p.get("bold") else ""))
+                 + ("font-weight:bold;" if p.get("bold") else "") + _type_style(p))
         link = safe_url(p.get("link"), allow_mailto=True)
         if text and link:
-            text = f'<a href="{link}" style="color:{c};text-decoration:underline;">{text}</a>'
+            deco = "none" if p.get("underline") is False else "underline"
+            text = f'<a href="{link}" style="color:{c};text-decoration:{deco};">{text}</a>'
         return _cell(text, style, "4px 0") if text else ""
     if t == "image":
         src = safe_url(p.get("src"))
@@ -587,11 +617,14 @@ def _cell_td(blocks: list[dict], s: dict, row: dict, i: int, first: bool, last: 
     col = row["columns"][i]
     style = f"padding:0 {0 if last else 16}px 0 {0 if first else 16}px;"
     if row["divider"] and not last:
-        style += f'border-right:2px solid {s["accent"]};'
+        style += f'border-right:{row["divider_px"]}px solid {row["divider_color"] or s["accent"]};'
     if col["align"] != "left":
         style += f'text-align:{col["align"]};'
     width = ""
-    if col["width"]:
+    if col.get("fit"):
+        width = ' width="1"'
+        style += "width:1px;white-space:nowrap;"
+    elif col["width"]:
         px = round(s["width"] * col["width"] / 100)
         width = f' width="{px}"'
         style += f"width:{px}px;"
@@ -612,7 +645,8 @@ def compile_design(design: Any, marks: bool = False) -> str:
     parts = []
     for row in s["rows"]:
         cells = [[b for b in blocks if b["row"] == row["id"] and b["col"] == i] for i in range(len(row["columns"]))]
-        simple = len(cells) == 1 and row["columns"][0]["align"] == "left" and not row["background"] and not row["padding"]
+        simple = (len(cells) == 1 and row["columns"][0]["align"] == "left" and not row["background"] and not row["padding"]
+                  and not row["top_rule"])
         if simple:
             # One plain column: its blocks are rows of the signature itself.
             body = _rows(cells[0], s, marks)
@@ -625,6 +659,10 @@ def compile_design(design: Any, marks: bool = False) -> str:
         tds = "".join(_cell_td(cells[i], s, row, i, k == 0, k == len(filled) - 1, marks) for k, i in enumerate(filled))
         bg = f' bgcolor="{row["background"]}"' if row["background"] else ""
         box = (f'padding:{row["padding"]}px;' if row["padding"] else "") + (f'background:{row["background"]};' if row["background"] else "")
+        if row["top_rule"]:
+            box += f'border-top:{row["top_rule_px"]}px solid {row["top_rule"]};'
+            if not row["padding"]:
+                box += "padding-top:10px;"
         width = ' width="100%"' if row["background"] else ""
         parts.append(f'<tr><td{bg} style="{box}"><table cellpadding="0" cellspacing="0" border="0"{width}><tr>{tds}</tr></table></td></tr>')
     return f"{table}\n" + "\n".join(parts) + "\n</table>"
@@ -739,6 +777,9 @@ def from_html(source: str, brand: dict | None = None) -> dict:
 # ---------- starter layouts used by the designer and the AI generator ----------
 
 def starter(kind: str, brand: dict | None = None) -> dict:
+    made = premium(kind, brand)
+    if made is not None:
+        return made
     brand = brand or {}
     accent = brand.get("primary_color") or "#2878d0"
     text = brand.get("secondary_color") or "#1f2933"
@@ -928,6 +969,302 @@ def starter(kind: str, brand: dict | None = None) -> dict:
         blk(8, "social", networks=["linkedin", "twitter", "youtube"]), blk(9, "verification"),
         blk(10, "banner"), blk(11, "disclaimer"),
     ]}
+
+
+# ---------------------------------------------------------------- premium library (Dec 2026 redesign)
+# 24 designs in seven groups. Principles: one clear hierarchy (name, then role, then details), columns that
+# size to their content (no fixed-width gaps), the department shown only where it adds something, brand colour
+# used as an accent rather than on every line, and every design built from email-safe tables.
+
+PREMIUM = (
+    # (id, name, group, what it suits)
+    ("exec-classic", "Executive Classic", "Executive", "Ringed headshot, spaced-caps title, icons and a logo strip"),
+    ("exec-serif", "Executive Serif", "Executive", "Georgia type and a fine brand rule, for boards and partners"),
+    ("exec-letterhead", "Letterhead", "Executive", "Large logo beside your details, address line below"),
+    ("corp-band", "Corporate Band", "Corporate", "Logo and details above a brand-colour band with icons"),
+    ("corp-headshot", "Corporate Headshot", "Corporate", "Photo, details and logo with a slim footer band"),
+    ("corp-split", "Corporate Split", "Corporate", "Who you are on the left, how to reach you on the right"),
+    ("corp-logo-top", "Logo Above", "Corporate", "Logo on top, a hairline, then a two-column body"),
+    ("min-line", "Minimal Line", "Minimal", "Three quiet lines with dot separators"),
+    ("min-mono", "Monochrome", "Minimal", "Spaced capitals in one ink colour, no icons"),
+    ("min-reply", "Reply Compact", "Minimal", "Two lines for replies and forwards"),
+    ("mod-accent-bar", "Accent Bar", "Modern", "A bold brand bar beside a large name"),
+    ("mod-card", "Soft Card", "Modern", "Tinted card with a square photo and a pill button"),
+    ("mod-header", "Colour Header", "Modern", "Name on a brand band, details and logo below"),
+    ("mod-bold", "Bold Name", "Modern", "Large capitals over a short brand rule"),
+    ("cre-dark", "Midnight", "Creative", "Dark card with white type and a brand-colour role"),
+    ("cre-block", "Colour Block", "Creative", "Your photo on a block of brand colour"),
+    ("cre-centered", "Centred", "Creative", "Everything centred under the logo"),
+    ("lay-horizontal", "Horizontal Strip", "Compact and layout", "Logo, name, contact and icons in one line"),
+    ("lay-vertical", "Vertical Stack", "Compact and layout", "Narrow and tall, for mobile-heavy teams"),
+    ("lay-compact", "Compact Card", "Compact and layout", "Small logo mark beside two tight lines"),
+    ("dept-sales", "Sales", "Department", "Photo, contact line and each person's booking button"),
+    ("dept-support", "Customer Support", "Department", "Support hours and a help-desk button"),
+    ("dept-hr", "HR and Recruiting", "Department", "LinkedIn first and a 'We're hiring' button"),
+    ("dept-legal", "Legal and Finance", "Department", "Formal serif with full address and legal line"),
+)
+
+
+def premium(kind: str, brand: dict | None = None) -> dict | None:
+    """A design from the premium library, or None when `kind` isn't one of them."""
+    if kind not in {k for k, *_ in PREMIUM}:
+        return None
+    brand = brand or {}
+    A = brand.get("primary_color") if HEX.match(str(brand.get("primary_color") or "")) else "#0b5cab"
+    INK = brand.get("secondary_color") if HEX.match(str(brand.get("secondary_color") or "")) else "#1b2430"
+    FONT = brand.get("font_family") if brand.get("font_family") in SAFE_FONTS else SAFE_FONTS[0]
+    SERIF = "Georgia, 'Times New Roman', serif"
+    MUTED, LINE = "#6b7785", "#dde3ea"
+
+    def tint(hex_: str, amount: float) -> str:
+        h = hex_.lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        return "#" + "".join(f"{round(c + (255 - c) * amount):02x}" for c in (r, g, b))
+
+    def design(*spec, width: int = 560, font: str = FONT, size: int = 13, text: str = INK) -> dict:
+        rows, blocks, n = [], [], 0
+        for i, (row, items) in enumerate(spec, 1):
+            rows.append({"id": f"r{i}", **row})
+            for col, t, props in items:
+                n += 1
+                blocks.append({"id": f"b{n}", "type": t, "row": f"r{i}", "col": col, "props": props})
+        for r in rows:
+            for ci, c in enumerate(r.get("columns") or []):
+                kinds = {b["type"] for b in blocks if b["row"] == r["id"] and b["col"] == ci}
+                if kinds and kinds <= {"photo", "logo", "spacer", "social"} and len(r["columns"]) > 1:
+                    c["fit"] = True
+        return {"settings": {"font": font, "text_color": text, "accent": A, "muted": MUTED, "width": width,
+                             "font_size": size, "rows": rows}, "blocks": blocks}
+
+    tail = ({}, [(0, "verification", {}), (0, "banner", {}), (0, "disclaimer", {})])
+    icons_all = ["linkedin", "twitter", "instagram", "youtube"]
+    caps = {"transform": "upper", "letter_spacing": 1, "size": 11, "bold": True}
+    glyphs = {"label_style": "icons", "color": INK}
+    soft_icons = {"style": "official", "frame": "circle", "tile": tint(A, 0.88), "variant": "colour", "px": 22,
+                  "linkedin_from": "person"}
+
+    if kind == "exec-classic":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}], "divider": True, "divider_color": LINE, "divider_px": 1},
+             [(0, "photo", {"size": 92, "ring": A}),
+              (1, "name", {"size": 20}), (1, "title", {**caps, "show_department": False}),
+              (1, "text", {"text": "{{company}}", "color": MUTED, "size": 12}), (1, "delegation", {}),
+              (1, "spacer", {"height": 6}),
+              (1, "contact", {**glyphs, "fields": ["phone", "mobile", "email", "website"]})]),
+            ({"top_rule": LINE, "top_rule_px": 1, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "logo", {"width": 120}), (1, "social", {**soft_icons, "networks": icons_all})]),
+            tail)
+    if kind == "exec-serif":
+        return design(
+            ({"top_rule": A, "top_rule_px": 2},
+             [(0, "name", {"size": 20, "bold": False, "letter_spacing": 0}),
+              (0, "title", {"italic": True, "show_department": False, "show_company": True, "color": MUTED}),
+              (0, "contact", {"fields": ["phone", "mobile", "email"], "inline": True, "separator": "bar",
+                              "label_color": A}),
+              (0, "address", {}), (0, "social", {"style": "text", "colors": "accent", "networks": ["linkedin", "twitter"]})]),
+            tail, font=SERIF)
+    if kind == "exec-letterhead":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}], "divider": True, "divider_color": LINE, "divider_px": 1},
+             [(0, "logo", {"width": 150}),
+              (1, "name", {"size": 18}), (1, "title", {"show_department": False, "color": A}), (1, "delegation", {}),
+              (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "email"], "label_color": MUTED})]),
+            ({"top_rule": A, "top_rule_px": 2, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "address", {}), (1, "text", {"text": "{{website_label}}", "link": "{{website}}", "color": A, "bold": True, "size": 12, "underline": False})]),
+            tail)
+    if kind == "corp-band":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}], "divider": True, "divider_color": A, "divider_px": 2, "padding": 2},
+             [(0, "logo", {"width": 140}),
+              (1, "name", {"size": 19}), (1, "title", {"show_department": False, "show_company": True}),
+              (1, "delegation", {}), (1, "spacer", {"height": 4}),
+              (1, "contact", {**glyphs, "fields": ["phone", "mobile", "email"]}), (1, "address", {"icon": True})]),
+            ({"background": A, "padding": 8, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "text", {"text": "{{website_label}}", "link": "{{website}}", "color": "#ffffff", "bold": True, "size": 13, "underline": False}),
+              (1, "social", {"style": "official", "variant": "white", "px": 22, "linkedin_from": "person", "networks": icons_all})]),
+            tail)
+    if kind == "corp-headshot":
+        return design(
+            ({"padding": 2, "columns": [{"valign": "middle"}, {"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "photo", {"size": 84}),
+              (1, "name", {"size": 19}), (1, "title", {"show_department": False, "show_company": True}),
+              (1, "delegation", {}), (1, "spacer", {"height": 4}),
+              (1, "contact", {**glyphs, "fields": ["phone", "email", "website"]}),
+              (2, "logo", {"width": 110})]),
+            ({"background": A, "padding": 7, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "address", {"color": "#ffffff"}),
+              (1, "social", {"style": "official", "variant": "white", "px": 20, "linkedin_from": "person", "networks": icons_all})]),
+            tail)
+    if kind == "corp-split":
+        return design(
+            ({"columns": [{"valign": "top"}, {"valign": "top"}], "divider": True, "divider_color": A, "divider_px": 2},
+             [(0, "name", {"size": 18}), (0, "title", {"show_department": False}), (0, "delegation", {}),
+              (0, "logo", {"width": 110, "space_above": 6}),
+              (1, "contact", {"fields": ["phone", "mobile", "email", "website"], "label_color": A}),
+              (1, "address", {}), (1, "social", {**soft_icons, "networks": ["linkedin", "twitter", "youtube"]})]),
+            tail)
+    if kind == "corp-logo-top":
+        return design(
+            ({}, [(0, "logo", {"width": 130})]),
+            ({"top_rule": LINE, "top_rule_px": 1, "columns": [{"valign": "top"}, {"valign": "top"}]},
+             [(0, "name", {"size": 18}), (0, "title", {"show_department": False, "show_company": True}),
+              (0, "delegation", {}), (0, "social", {**soft_icons, "networks": ["linkedin", "twitter", "youtube"]}),
+              (1, "contact", {**glyphs, "fields": ["phone", "mobile", "email", "website"]})]),
+            tail)
+    if kind == "min-line":
+        return design(
+            ({}, [(0, "name", {"size": 15}), (0, "title", {"show_department": False, "show_company": True, "color": MUTED}),
+                  (0, "delegation", {}),
+                  (0, "contact", {"fields": ["phone", "email", "website"], "inline": True, "separator": "dot", "show_labels": False})]),
+            tail, size=12)
+    if kind == "min-mono":
+        return design(
+            ({}, [(0, "name", {"size": 14, "transform": "upper", "letter_spacing": 2}),
+                  (0, "title", {"show_department": False, "show_company": True, "color": MUTED, "size": 11,
+                                "transform": "upper", "letter_spacing": 1}),
+                  (0, "delegation", {}), (0, "spacer", {"height": 4}),
+                  (0, "contact", {"fields": ["phone", "email", "website"], "inline": True, "separator": "slash",
+                                  "show_labels": False, "color": INK})]),
+            tail, size=12)
+    if kind == "min-reply":
+        return design(
+            ({}, [(0, "name", {"size": 13, "show_credentials": False, "show_pronouns": False}),
+                  (0, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "bar", "show_labels": False,
+                                  "color": MUTED})]),
+            ({}, [(0, "verification", {}), (0, "disclaimer", {})]), size=12)
+    if kind == "mod-accent-bar":
+        return design(
+            ({"columns": [{"valign": "top"}, {"valign": "top"}], "divider": True, "divider_color": A, "divider_px": 4},
+             [(0, "spacer", {"height": 40}),
+              (1, "name", {"size": 22, "color": INK}), (1, "title", {**caps, "show_department": False}),
+              (1, "delegation", {}), (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "email", "website"], "inline": True, "separator": "bar", "label_color": A}),
+              (1, "social", {**soft_icons, "networks": icons_all}),
+              (1, "logo", {"width": 110, "space_above": 4})]),
+            tail)
+    if kind == "mod-card":
+        return design(
+            ({"background": tint(A, 0.93), "padding": 14, "columns": [{"valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 88, "shape": "rounded"}),
+              (1, "name", {"size": 19}), (1, "title", {"show_department": False, "show_company": True}),
+              (1, "delegation", {}),
+              (1, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "dot", "label_color": A}),
+              (1, "button", {"label": "Visit our website", "link_to": "website", "style": "pill", "arrow": True})]),
+            tail)
+    if kind == "mod-header":
+        return design(
+            ({"background": A, "padding": 12},
+             [(0, "name", {"size": 19, "color": "#ffffff"}),
+              (0, "title", {"show_department": False, "show_company": True, "color": tint(A, 0.75)})]),
+            ({"padding": 10, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "delegation", {}), (0, "contact", {**glyphs, "fields": ["phone", "email", "website"]}),
+              (1, "logo", {"width": 110}), (1, "social", {**soft_icons, "networks": ["linkedin", "twitter", "youtube"]})]),
+            tail)
+    if kind == "mod-bold":
+        return design(
+            ({}, [(0, "name", {"size": 22, "transform": "upper", "letter_spacing": 1}),
+                  (0, "title", {"show_department": False, "show_company": True, "color": MUTED}),
+                  (0, "delegation", {}),
+                  (0, "divider", {"color": A, "thickness": 3}),
+                  (0, "contact", {**glyphs, "fields": ["phone", "email", "website"]}),
+                  (0, "social", {**soft_icons, "networks": icons_all})]),
+            tail, width=480)
+    if kind == "cre-dark":
+        return design(
+            ({"background": "#111827", "padding": 16, "columns": [{"valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 80, "ring": A}),
+              (1, "name", {"size": 19, "color": "#ffffff"}),
+              (1, "title", {**caps, "show_department": False, "color": tint(A, 0.45)}),
+              (1, "delegation", {}), (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "email", "website"], "color": "#e5e7eb", "label_color": tint(A, 0.45)}),
+              (1, "social", {"style": "official", "variant": "white", "px": 20, "linkedin_from": "person", "networks": icons_all})]),
+            tail)
+    if kind == "cre-block":
+        return design(
+            ({"background": A, "padding": 12, "columns": [{"valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 84, "shape": "square"}),
+              (1, "name", {"size": 20, "color": "#ffffff"}),
+              (1, "title", {**caps, "show_department": False, "color": tint(A, 0.7)}),
+              (1, "text", {"text": "{{company}}", "color": "#ffffff", "size": 12})]),
+            ({"padding": 10, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "delegation", {}), (0, "contact", {**glyphs, "fields": ["phone", "email", "website"]}),
+              (1, "social", {**soft_icons, "networks": icons_all})]),
+            tail)
+    if kind == "cre-centered":
+        return design(
+            ({"columns": [{"align": "center"}]},
+             [(0, "logo", {"width": 120, "align": "center"}), (0, "name", {"size": 18, "align": "center"}),
+              (0, "title", {"show_department": False, "show_company": True, "align": "center"}),
+              (0, "delegation", {"align": "center"}),
+              (0, "contact", {"fields": ["phone", "email", "website"], "inline": True, "separator": "dot",
+                              "show_labels": False, "align": "center"}),
+              (0, "social", {**soft_icons, "networks": icons_all, "align": "center"})]),
+            tail, width=480)
+    if kind == "lay-horizontal":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}, {"valign": "middle"}, {"valign": "middle"}],
+              "divider": True, "divider_color": LINE, "divider_px": 1},
+             [(0, "logo", {"width": 96}),
+              (1, "name", {"size": 15}), (1, "title", {"show_department": False, "size": 12}),
+              (2, "contact", {"fields": ["phone", "email"], "label_color": A, "show_labels": True}),
+              (3, "social", {**soft_icons, "px": 20, "networks": ["linkedin", "twitter"]})]),
+            ({}, [(0, "delegation", {})]), tail, width=640, size=12)
+    if kind == "lay-vertical":
+        return design(
+            ({}, [(0, "photo", {"size": 72}), (0, "name", {"size": 17}),
+                  (0, "title", {"show_department": False, "show_company": True}), (0, "delegation", {}),
+                  (0, "divider", {"color": LINE}),
+                  (0, "contact", {**glyphs, "fields": ["phone", "mobile", "email"]}),
+                  (0, "social", {**soft_icons, "networks": icons_all}), (0, "logo", {"width": 100, "space_above": 6})]),
+            tail, width=320)
+    if kind == "lay-compact":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}], "divider": True, "divider_color": A, "divider_px": 2},
+             [(0, "logo", {"width": 84}),
+              (1, "name", {"size": 14}), (1, "title", {"show_department": False, "show_company": True, "size": 12}),
+              (1, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "bar", "show_labels": False,
+                              "color": MUTED})]),
+            tail, size=12)
+    if kind == "dept-sales":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 86, "ring": A}),
+              (1, "name", {"size": 19}), (1, "title", {"show_department": False, "show_company": True}),
+              (1, "delegation", {}),
+              (1, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "bar", "label_color": A}),
+              (1, "button", {"label": "Book a meeting", "link_to": "booking", "style": "filled", "arrow": True}),
+              (1, "social", {**soft_icons, "networks": ["linkedin", "twitter"]})]),
+            ({"top_rule": LINE, "top_rule_px": 1}, [(0, "logo", {"width": 110})]),
+            tail)
+    if kind == "dept-support":
+        return design(
+            ({"columns": [{"valign": "top"}, {"valign": "top"}], "divider": True, "divider_color": LINE, "divider_px": 1},
+             [(0, "name", {"size": 17}), (0, "title", {"show_department": False}), (0, "delegation", {}),
+              (0, "contact", {**glyphs, "fields": ["phone", "email"]}),
+              (1, "text", {"text": "Support hours", "color": MUTED, "size": 11, "transform": "upper", "letter_spacing": 1, "bold": True}),
+              (1, "text", {"text": "Monday to Friday, 9:00 to 18:00 IST", "size": 12}),
+              (1, "button", {"label": "Get help", "link_to": "website", "style": "outline", "arrow": True}),
+              (1, "logo", {"width": 100, "space_above": 6})]),
+            tail)
+    if kind == "dept-hr":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}]},
+             [(0, "photo", {"size": 80}),
+              (1, "name", {"size": 18}), (1, "title", {"show_department": False}), (1, "delegation", {}),
+              (1, "contact", {"fields": ["email", "phone"], "inline": True, "separator": "dot", "label_color": A}),
+              (1, "social", {"style": "icons", "colors": "network", "size": "small", "linkedin_from": "person",
+                             "networks": ["linkedin"]}),
+              (1, "button", {"label": "We're hiring: see open roles", "link_to": "website", "style": "pill"})]),
+            tail)
+    if kind == "dept-legal":
+        return design(
+            ({}, [(0, "name", {"size": 17}), (0, "title", {"show_department": False, "show_company": True, "color": MUTED}),
+                  (0, "delegation", {}), (0, "divider", {"color": A, "thickness": 1}),
+                  (0, "contact", {"fields": ["phone", "mobile", "email", "website"], "label_color": A}),
+                  (0, "address", {}), (0, "logo", {"width": 120, "space_above": 6})]),
+            tail, font=SERIF)
+    return None
 
 
 # The gallery shown when making a new signature: (id, name, what it suits).
