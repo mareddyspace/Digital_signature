@@ -7,7 +7,10 @@ script and is refused). The type is taken from the file's own bytes, not from wh
 import base64
 import binascii
 import hashlib
+import io
 import secrets
+import threading
+from collections import OrderedDict
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -100,13 +103,53 @@ def list_assets(db: Session = Depends(get_db), _: Employee = Depends(require_rol
     return [asset_out(a) for a in db.scalars(select(Asset).order_by(Asset.created_at.desc()))]
 
 
+_RESIZED: "OrderedDict[tuple[str, int], bytes]" = OrderedDict()
+_RESIZED_LOCK = threading.Lock()
+
+
+def resized(asset_id: str, data: bytes, width: int) -> bytes | None:
+    """The PNG or JPEG scaled down to this width (never up), kept in memory. None when it can't be resized."""
+    key = (asset_id, width)
+    with _RESIZED_LOCK:
+        if key in _RESIZED:
+            _RESIZED.move_to_end(key)
+            return _RESIZED[key]
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(data))
+        if img.width <= width or getattr(img, "is_animated", False):
+            return None
+        fmt = "PNG" if img.format == "PNG" else "JPEG"
+        img = img.resize((width, max(1, round(img.height * width / img.width))), Image.LANCZOS)
+        out = io.BytesIO()
+        if fmt == "PNG":
+            img.save(out, "PNG", optimize=True)
+        else:
+            img.convert("RGB").save(out, "JPEG", quality=88, optimize=True)
+        body = out.getvalue()
+    except Exception:  # noqa: BLE001  anything unusual: serve the original
+        return None
+    if len(body) >= len(data):
+        return None
+    with _RESIZED_LOCK:
+        _RESIZED[key] = body
+        while len(_RESIZED) > 200:
+            _RESIZED.popitem(last=False)
+    return body
+
+
 @router.get("/img/{name}", include_in_schema=False)
-def serve(name: str, db: Session = Depends(get_db)):
+def serve(name: str, w: int | None = None, db: Session = Depends(get_db)):
     a = db.get(Asset, name.split(".", 1)[0])
     if a is None:
         raise HTTPException(404)
+    data = a.data
+    # ?w=256: a smaller copy for signatures (a 128 px logo doesn't need a 1,200 px file). Widths are limited
+    # to a few sizes so the cache stays small.
+    if w and a.content_type in ("image/png", "image/jpeg") and 16 <= w <= 1200 and w % 8 == 0:
+        data = resized(a.id, a.data, w) or a.data
     # An id never changes content, so caches may keep it for a year.
-    return Response(a.data, media_type=a.content_type, headers={
+    return Response(data, media_type=a.content_type, headers={
         "Cache-Control": "public, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": "inline",

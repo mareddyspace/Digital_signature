@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { copyFormatted, copyHtmlSource } from "../copySignature";
 import { api, fmt, type Delegation, type Employee, type Permission } from "../api";
 import { AdjustPhoto, Badge, ErrorNote, ImageUpload, Page, PERMISSION_TEXT, SignaturePreview, StateBadge, flagText, photoFile, useLoad } from "../ui";
 
@@ -93,34 +94,14 @@ const STEPS: Record<string, { name: string; steps: string[] }> = {
   ] },
 };
 
-/** Copy the signature (formatted) so a person can paste it into their mail app's signature settings once. */
+/** Copy the signature (formatted, or its HTML) so a person can paste it into their mail app's signature settings. */
 function InstallInOutlook({ html }: { html: string }) {
   const [app, setApp] = useState<keyof typeof STEPS>("web");
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  const copy = async () => {
-    const plain = new DOMParser().parseFromString(html, "text/html").body.innerText;
-    try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([plain], { type: "text/plain" }),
-      })]);
-      setState("copied");
-    } catch {
-      // Older browsers: copy the rendered signature through a hidden, selected element.
-      const box = document.createElement("div");
-      box.innerHTML = html;
-      box.style.cssText = "position:fixed;left:-9999px;top:0";
-      document.body.appendChild(box);
-      const range = document.createRange();
-      range.selectNodeContents(box);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      const ok = document.execCommand("copy");
-      sel?.removeAllRanges();
-      box.remove();
-      setState(ok ? "copied" : "failed");
-    }
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const copy = async (kind: "formatted" | "html") => {
+    const r = kind === "formatted" ? await copyFormatted(html) : await copyHtmlSource(html);
+    setMsg(r.ok ? { ok: true, text: kind === "formatted" ? "Copied with its formatting, logo, icons and links. Paste it into your mail app's signature box (Ctrl + V)." : "HTML copied." }
+      : { ok: false, text: r.error });
   };
   return (
     <div className="card install">
@@ -129,9 +110,12 @@ function InstallInOutlook({ html }: { html: string }) {
           <h2 className="section" style={{ margin: 0 }}>Use it in Outlook</h2>
           <p className="sub" style={{ margin: "4px 0 0" }}>Copy it into Outlook's signature settings.</p>
         </div>
-        <button onClick={copy}>{state === "copied" ? "✓ Copied" : "Copy signature"}</button>
+        <span className="row tight">
+          <button onClick={() => copy("formatted")}>Copy signature</button>
+          <button className="secondary" onClick={() => copy("html")} title="The signature's HTML source">Copy HTML</button>
+        </span>
       </div>
-      {state === "failed" && <div className="note bad" role="alert">Your browser blocked copying. Select the signature below with the mouse and press Ctrl + C.</div>}
+      {msg && <div className={`note ${msg.ok ? "good" : "bad"}`} role={msg.ok ? "status" : "alert"}>{msg.ok ? "✓ " : ""}{msg.text}</div>}
       <div className="seg" role="tablist" aria-label="Outlook version">
         {Object.entries(STEPS).map(([key, v]) => (
           <button key={key} role="tab" aria-selected={app === key} className={app === key ? "on" : ""} onClick={() => setApp(key as keyof typeof STEPS)}>{v.name}</button>

@@ -1,27 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from "react-router-dom";
 
 import { api, getDevUser, setDevUser, type Me } from "./api";
 import { signIn, signOut, type AuthState } from "./auth";
 
-import Home from "./pages/Home";
-import Signatures from "./pages/Signatures";
-import SignatureEditor from "./pages/SignatureEditor";
-import Rules from "./pages/Rules";
-import Campaigns from "./pages/Campaigns";
-import Disclaimers from "./pages/Disclaimers";
-import Analytics from "./pages/Analytics";
-import People from "./pages/People";
-import Delegations from "./pages/Delegations";
-import Permissions from "./pages/Permissions";
-import Integrity from "./pages/Integrity";
-import AuditLog from "./pages/AuditLog";
-import BrandKit from "./pages/BrandKit";
-import Integrations from "./pages/Integrations";
-import Automation from "./pages/Automation";
-import MyTrust from "./pages/MyTrust";
-import Compose from "./pages/Compose";
-import Occasions from "./pages/Occasions";
+// Each page is its own file, loaded the first time it's opened, so the first visit downloads only what it shows.
+const Home = lazy(() => import("./pages/Home"));
+const Signatures = lazy(() => import("./pages/Signatures"));
+const SignatureEditor = lazy(() => import("./pages/SignatureEditor"));
+const Rules = lazy(() => import("./pages/Rules"));
+const Campaigns = lazy(() => import("./pages/Campaigns"));
+const Disclaimers = lazy(() => import("./pages/Disclaimers"));
+const Analytics = lazy(() => import("./pages/Analytics"));
+const People = lazy(() => import("./pages/People"));
+const Delegations = lazy(() => import("./pages/Delegations"));
+const Permissions = lazy(() => import("./pages/Permissions"));
+const Integrity = lazy(() => import("./pages/Integrity"));
+const AuditLog = lazy(() => import("./pages/AuditLog"));
+const BrandKit = lazy(() => import("./pages/BrandKit"));
+const Integrations = lazy(() => import("./pages/Integrations"));
+const Automation = lazy(() => import("./pages/Automation"));
+const MyTrust = lazy(() => import("./pages/MyTrust"));
+const Compose = lazy(() => import("./pages/Compose"));
+const Occasions = lazy(() => import("./pages/Occasions"));
+
 
 type DevUser = { email: string; name: string; role: string };
 type Counts = { pending_template_approvals: number; pending_delegations: number; flagged_permissions: number };
@@ -315,6 +317,7 @@ function SignedIn({ auth }: { auth: AuthState }) {
             : <div className="note bad" role="alert">Can't reach SignGuard as {user}: {error}. Is the backend running on port 8000?</div>
         )}
         {me && (
+          <Suspense fallback={<div className="page-loading" role="status">Loading…</div>}>
           <Routes>
             <Route path="/" element={<Navigate to={home} replace />} />
             <Route path="/home" element={isStaff ? <Home me={me} /> : <Navigate to="/my-trust" replace />} />
@@ -346,6 +349,7 @@ function SignedIn({ auth }: { auth: AuthState }) {
             <Route path="/automation" element={<Navigate to="/settings/automation" replace />} />
             <Route path="*" element={<Navigate to={home} replace />} />
           </Routes>
+          </Suspense>
         )}
       </main>
     </div>

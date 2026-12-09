@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
+from . import timing
 from .config import settings
 
 
@@ -19,6 +20,7 @@ def make_engine(url: str):
 
 
 engine = make_engine(settings.database_url)
+timing.install(engine)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

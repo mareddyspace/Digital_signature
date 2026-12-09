@@ -5,7 +5,12 @@ Severity: critical (breaks or is unsafe), error (breaks a brand rule), warning, 
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import re
+import threading
+from collections import OrderedDict
 from typing import Any
 
 from .rendering import check_template
@@ -114,8 +119,31 @@ def _text_on_background(template_html: str) -> list[tuple[str, str]]:
     return pairs
 
 
+_CACHE: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_CACHE_SIZE = 512
+_LOCK = threading.Lock()  # requests run in a thread pool
+
+
 def check(template_html: str, brand: dict | None = None, *, external: bool | None = None) -> dict[str, Any]:
-    """Return {"score", "grade", "issues": [{severity, rule, message}], "passed": [rule names]}."""
+    """Return {"score", "grade", "issues": [{severity, rule, message}], "passed": [rule names]}.
+
+    Results are cached by the exact HTML, Brand kit and audience, so the same signature isn't parsed again on
+    every page (the free server has a fraction of a CPU); any change to either gives a new key. Callers get a copy."""
+    key = hashlib.sha256(json.dumps([template_html, brand or {}, external], sort_keys=True, default=str).encode()).hexdigest()
+    with _LOCK:
+        hit = _CACHE.get(key)
+        if hit is not None:
+            _CACHE.move_to_end(key)
+    if hit is None:
+        hit = _check(template_html, brand, external=external)
+        with _LOCK:
+            _CACHE[key] = hit
+            while len(_CACHE) > _CACHE_SIZE:
+                _CACHE.popitem(last=False)
+    return copy.deepcopy(hit)
+
+
+def _check(template_html: str, brand: dict | None = None, *, external: bool | None = None) -> dict[str, Any]:
     brand = brand or {}
     issues: list[dict[str, str]] = []
     passed: list[str] = []

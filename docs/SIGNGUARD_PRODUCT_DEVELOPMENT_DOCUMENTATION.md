@@ -1544,3 +1544,40 @@ Full review: claude.ai/artifact/JJFsVnV4kKJhERCdk5FDLo ("SignGuard: honest archi
 - a promotion from an HR record with the manager on Cc; prompt-library wording generated once a day;
 - validation; meeting reminders; the wake-up secret.
 Microsoft is faked; nothing is sent.
+
+### 4.64 Outlook signature picker, copy, rendering, speed (9 Dec)
+
+**Findings on live (measured 8–9 Dec, signed in as admin@vknowtech.ai):**
+- Outlook's own Insert → Signature list can't be filled by an app: Microsoft Graph has no signature API, and roaming signatures (the cloud list Outlook shows) have no supported API. Writing the old mailbox signature needs Exchange PowerShell and roaming signatures turned off for the whole organisation. So the picker lives in the SignGuard panel instead.
+- admin@vknowtech.ai got the basic "Finance external (copy)" for outside email because the rule "Everyone to outside" points to it. Fixed additively, at the owner's request, by adding the rule "VKnowTech to outside" (priority 80 → VKnowTech – Executive Card). Nothing was changed or removed.
+- "Contoso" in outside emails comes from the disclaimer "External confidentiality" (sample text). Left for the owner to edit (they asked that nothing existing be changed).
+- About 70 px of empty space under freeform signatures: the empty campaign-banner slot kept its fixed 64 px height.
+- The logo file is 120 KB but shown at 128 px wide.
+- Cloudflare doesn't cache SignGuard's images (`cf-cache-status: DYNAMIC`): while the free server sleeps, images in emails load slowly or appear broken.
+- Speed before (browser in India, server and Neon both in Oregon):
+  - About 270–400 ms of network time per request (`/api/auth/config`, no database work: 274 ms; `/api/health`: 405 ms).
+  - Home: `/api/automation` 1,178 ms, `/api/trust-center` 896 ms, `/api/assignments` 894 ms.
+  - Signatures: 27 separate `/api/templates/preview` requests queued up to 3,183 ms; `/api/templates` 1,160 ms (332 KB).
+  - Cold start: 19 s after the first 503 on 9 Dec, about 26 s on 8 Dec.
+  - Admin site script: one 1.1 MB file (Brotli-compressed by Cloudflare).
+
+**Built**
+- Outlook panel, "Your signatures": every signature assigned to the person (what their rules give them for new emails and replies, to colleagues and outside, plus the admin's Outlook choices). Each card has a live preview exactly as it would go in, badges (In this email, Rules' choice, Your default, Colleagues/Outside only), **Use in this email** (replaces SignGuard's signature, never stacks; kept at Send) and **Make default**. Plus search, a sync status line, refresh when recipients change, and a re-sync every 5 minutes.
+  - `POST /api/addin/signatures`, `PUT /api/addin/default`.
+  - `signature.allowed_ids`: picking (now or as a default) is limited to the person's assigned signatures.
+  - Defaults are applied in `signature.build` when nothing was picked for the email.
+- Copy: `copySignature.ts`, formatted (HTML + plain text on the clipboard, with a selection fallback) and HTML source. On My signature and in each signature's details.
+- Rendering:
+  - An empty banner or disclaimer slot loses its fixed height (`place_extras`); sealed templates are untouched.
+  - SignGuard-hosted pictures are requested at twice their shown width (`?w=`); `/img/` serves resized PNG/JPEG copies, cached in memory, never upscaled.
+- Speed:
+  - `Server-Timing` on every API response (`app`, `db`, query count).
+  - `/api/templates/previews`: one request for all previews on the Signatures page.
+  - `/api/templates` loads versions, designs and seals in four queries instead of 4–5 per signature.
+  - `/api/trust-center`: grouped audit counts and batch seal checks.
+  - Insights: batch seal checks.
+  - Brand-check results cached by exact HTML + Brand kit.
+  - `/assets/*` cached for a year (immutable).
+  - Every admin page loads on first use (React.lazy) instead of one 1.1 MB script.
+
+**Tests:** `tests/test_outlook_speed.py` (7). After numbers: to be measured on the deployed build.

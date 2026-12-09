@@ -51,11 +51,21 @@ def place_extras(rendered: str, banner_html: str = "", disclaimer_html: str = ""
     """
     out = rendered
     for mark, extra in ((BANNER_MARK, banner_html), (DISCLAIMER_MARK, disclaimer_html)):
+        if mark in out and not extra:
+            # Freeform layouts keep a fixed-height box for the banner or disclaimers. With nothing to show, drop
+            # the box's height so the email has no empty gap (the stored, sealed template stays as approved).
+            out = _empty_slot(mark).sub(lambda m: f'{m.group(1)}>{m.group(2)}', out)
         if mark in out:
             out = out.replace(mark, extra, 1).replace(mark, "")
         elif extra:
             out = f"{out}\n{extra}"
     return out
+
+
+def _empty_slot(mark: str) -> "re.Pattern[str]":
+    # <td valign="top" height="64" style="height:64px;"><table ...><tr><td><!--sg:banner-->
+    return re.compile(r'(<td\b[^>]*?)\s+height="\d+"\s+style="height:\d+px;"\s*>((?:\s*<table\b[^>]*>\s*<tr>\s*<td\b[^>]*>){1,3}\s*)'
+                      + re.escape(mark))
 
 
 def render(template_html: str, values: dict[str, str]) -> str:
@@ -71,7 +81,26 @@ def render(template_html: str, values: dict[str, str]) -> str:
         previous, out = out, INVERTED.sub(lambda m: "" if values.get(m.group(1)) else m.group(2), SECTION.sub(section, out))
     out = VARIABLE.sub(lambda m: html.escape(str(values.get(m.group(1), "") or "")), out)
     # Phone links with only digits and "+": "tel:+91 80 4000 1001" doesn't dial everywhere.
-    return TEL_LINK.sub(lambda m: f'href="tel:{re.sub(r"[^0-9+]", "", html.unescape(m.group(1)))}"', out)
+    out = TEL_LINK.sub(lambda m: f'href="tel:{re.sub(r"[^0-9+]", "", html.unescape(m.group(1)))}"', out)
+    return sized_images(out)
+
+
+_IMG = re.compile(r"<img\b[^>]*>", re.I)
+_OWN_SRC = re.compile(r'(src="[^"]*/img/[0-9a-f]{16,32}\.(?:png|jpe?g))(")', re.I)
+_WIDTH = re.compile(r'\bwidth="(\d+)"', re.I)
+
+
+def sized_images(out: str) -> str:
+    """Pictures uploaded to SignGuard are asked for at twice the width they're shown at (sharp on high-density
+    screens), not at their full size: a 128 px logo no longer downloads a 1,200 px file in every email."""
+    def fix(m: re.Match) -> str:
+        tag = m.group(0)
+        w = _WIDTH.search(tag)
+        if not w or "?" in (_OWN_SRC.search(tag).group(1) if _OWN_SRC.search(tag) else "?"):
+            return tag
+        want = min(1200, -(-int(w.group(1)) * 2 // 8) * 8)
+        return _OWN_SRC.sub(lambda s: f"{s.group(1)}?w={want}{s.group(2)}", tag, count=1)
+    return _IMG.sub(fix, out)
 
 
 def check_template(template_html: str) -> list[str]:

@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
 import { Badge, Drawer, ErrorNote, Page, ScoreBadge, SignaturePreview, SignatureThumb, StateBadge, useLoad } from "../ui";
 import AssignDialog from "./Assign";
+import { copyFormatted, copyHtmlSource } from "../copySignature";
 
 export interface TemplateRow {
   id: number;
@@ -37,15 +38,14 @@ export default function Signatures({ me }: { me: Employee }) {
   const creating = params.get("new");
   const navigate = useNavigate();
 
-  // Render each signature for the signed-in person (no banner or disclaimer, so the design is clear).
+  // Render every signature for the signed-in person (no banner or disclaimer, so the design is clear),
+  // all in one request: one request per signature used to queue up for several seconds.
   useEffect(() => {
-    templates.data?.forEach((t) => {
-      const html = t.live_html ?? t.latest?.html;
-      if (!html) return;
-      api<{ html: string }>("/templates/preview", { body: { html, employee_email: me.email, with_extras: false } })
-        .then((r) => setPreviews((p) => ({ ...p, [t.id]: r.html })))
-        .catch(() => undefined);
-    });
+    const ids = (templates.data ?? []).filter((t) => t.live_html ?? t.latest?.html).map((t) => t.id);
+    if (!ids.length) return;
+    api<{ previews: Record<string, string> }>("/templates/previews", { body: { employee_email: me.email, template_ids: ids } })
+      .then((r) => setPreviews(Object.fromEntries(Object.entries(r.previews).map(([k, v]) => [Number(k), v]))))
+      .catch(() => undefined);
   }, [templates.data, me.email]);
 
   const usedBy = useMemo(() => {
@@ -438,7 +438,10 @@ function SignatureDetails({ t, me, rules, score, canEdit, canAssign, onClose, on
 
       <div className="section">
         <h3>{draftNewer ? "Live now" : "Preview"} <span className="sub">as {me.name} would send it</span></h3>
-        {t.live_html ? (live === null ? <p className="sub">Loading…</p> : <SignaturePreview html={live} height={240} />) : <p className="sub">Not live yet: nobody gets this signature until it's approved.</p>}
+        {t.live_html ? (live === null ? <p className="sub">Loading…</p> : <>
+          <SignaturePreview html={live} height={240} />
+          <CopyButtons html={live} />
+        </>) : <p className="sub">Not live yet: nobody gets this signature until it's approved.</p>}
       </div>
       {draftNewer && (
         <div className="section">
@@ -524,6 +527,22 @@ function CompareVersions({ templateId, versions, value, onChange }: {
           </div>
         </>
       ))}
+    </div>
+  );
+}
+
+/** Copy a signature drawn for you: formatted (paste into Outlook or Gmail settings) or as HTML. */
+function CopyButtons({ html }: { html: string }) {
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async (kind: "formatted" | "html") => {
+    const r = kind === "formatted" ? await copyFormatted(html) : await copyHtmlSource(html);
+    setMsg(r.ok ? { ok: true, text: kind === "formatted" ? "Copied with formatting, logo, icons and links." : "HTML copied." } : { ok: false, text: r.error });
+  };
+  return (
+    <div className="row tight" style={{ marginTop: 8 }}>
+      <button className="secondary small" onClick={() => run("formatted")}>Copy signature</button>
+      <button className="ghost small" onClick={() => run("html")}>Copy HTML</button>
+      {msg && <span className={msg.ok ? "sub" : "note bad"} role={msg.ok ? "status" : "alert"}>{msg.ok ? "✓ " : ""}{msg.text}</span>}
     </div>
   );
 }

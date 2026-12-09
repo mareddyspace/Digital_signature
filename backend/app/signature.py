@@ -73,6 +73,40 @@ def choice_ids(db: Session) -> dict[str, list[int]]:
     return {k: [int(i) for i in data.get(k, []) if str(i).isdigit()] for k in ("internal", "external")}
 
 
+DEFAULTS_PREFIX = "addin.default."  # + email: {"internal": template id, "external": template id}
+
+
+def rule_template_ids(db: Session, sender: Employee, rtype: str) -> list[int]:
+    """The signatures the rules give this person for this kind of email (new emails and replies)."""
+    out: list[int] = []
+    for mtype in ("new", "reply"):
+        m = match_policy(db, sender.department, rtype, mtype, None, sender.email)
+        if m and m[1].template_id not in out:
+            out.append(m[1].template_id)
+    return out
+
+
+def allowed_ids(db: Session, sender: Employee, rtype: str) -> list[int]:
+    """Signatures this person may use for this kind of email: the ones their rules give them, plus the admin's
+    Outlook choices. Only live ones. Picking among these (in Outlook, or as a default) never goes outside
+    what an admin approved and assigned."""
+    out = []
+    for tid in rule_template_ids(db, sender, rtype) + choice_ids(db).get(rtype, []):
+        t = db.get(Template, tid)
+        if t and t.live_version_id and tid not in out:
+            out.append(tid)
+    return out
+
+
+def defaults(db: Session, email: str) -> dict[str, int | None]:
+    row = db.get(Setting, DEFAULTS_PREFIX + email.lower())
+    try:
+        data = json.loads(row.value) if row and row.value else {}
+    except ValueError:
+        data = {}
+    return {k: (int(data[k]) if str(data.get(k) or "").isdigit() else None) for k in ("internal", "external")}
+
+
 def outlook_choices(db: Session, rtype: str) -> list[dict]:
     """The live signatures someone may switch to for this kind of email."""
     out = []
@@ -318,15 +352,21 @@ def build(
             reason="No signature policy matches this email", warnings=warnings, recipient_checks=checks,
         )
     policy, version = matched
-    # The person switched to another signature in Outlook: allowed only among the admin's choices
-    # for this kind of email, and only a live version whose seal is intact.
-    if choice and choice != version.template_id and choice in choice_ids(db).get(rtype, []):
+    # Their own default for this kind of email (set in the Outlook panel), when they didn't pick one now.
+    picked_default = False
+    if not choice and not occasion_template_id:
+        mine = defaults(db, sender.email).get(rtype)
+        if mine and mine != version.template_id:
+            choice, picked_default = mine, True
+    # The person switched to another signature in Outlook: allowed only among the signatures assigned to them
+    # for this kind of email (their rules' and the admin's choices), and only a live version whose seal is intact.
+    if choice and choice != version.template_id and choice in allowed_ids(db, governing, rtype):
         chosen = db.get(Template, choice)
         if chosen and chosen.live_version_id:
             alt = db.get(TemplateVersion, chosen.live_version_id)
             if alt and integrity.version_intact(db, alt) is not False:
                 version = alt
-                reason_bits.append(f"chosen in Outlook: {chosen.name}")
+                reason_bits.append(f"your default: {chosen.name}" if picked_default else f"chosen in Outlook: {chosen.name}")
     # An approved occasion message names its own signature (checked by the caller): used in place of
     # the rule's, but only a live version whose seal is intact. Recipients, codes and banners stay as usual.
     if occasion_template_id:

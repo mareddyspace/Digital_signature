@@ -953,3 +953,4 @@ button.icon.star[aria-pressed="false"] { color: var(--quiet); }
 .sent-list-plain { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
 .drawer-h { margin: 18px 0 8px; font-size: 14px; }
 .drawer-h .sub { font-weight: 400; }
+.page-loading { padding: 32px; color: var(--quiet); }

@@ -1,15 +1,16 @@
 """The two endpoints the Outlook add-in (and the mock compose page) call."""
+import json
 import os
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import audit, signature, verification
 from ..auth import current_user
 from ..db import get_db
-from ..models import Employee, OccasionTemplate, TemplateVersion, VerificationCode, utcnow
+from ..models import Employee, OccasionTemplate, Setting, Template, TemplateVersion, VerificationCode, utcnow
 from .occasions import usable
 
 router = APIRouter(prefix="/api/addin", tags=["add-in"])
@@ -89,3 +90,58 @@ def mark_sent(
         audit.record(db, user.email, "email.sent_with_code", "code", row.code)
         db.commit()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- the signature picker in the Outlook panel
+
+@router.post("/signatures")
+def my_signatures(body: SignatureRequest, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Every signature assigned to this person, each drawn exactly as it would go into this email, with what's
+    in use now, their defaults, and which ones fit this email (colleague signatures don't go outside)."""
+    current = signature.build(db, user, body.recipients, body.message_type, body.from_email, dry_run=True,
+                              source="simulator", choice=body.choice)
+    in_use = None
+    if current.template_version_id:
+        v = db.get(TemplateVersion, current.template_version_id)
+        in_use = v.template_id if v else None
+    rtype = current.recipient_type
+    allowed = {"internal": signature.allowed_ids(db, user, "internal"), "external": signature.allowed_ids(db, user, "external")}
+    rule_picks = set(signature.rule_template_ids(db, user, rtype))
+    mine = signature.defaults(db, user.email)
+    out = []
+    for tid in dict.fromkeys(allowed["internal"] + allowed["external"]):
+        t = db.get(Template, tid)
+        fits = tid in allowed[rtype]
+        html = ""
+        if fits:
+            html = signature.build(db, user, body.recipients, body.message_type, body.from_email, dry_run=True,
+                                   source="simulator", choice=tid).html
+        out.append({"id": tid, "name": t.name if t else str(tid), "description": t.description if t else "",
+                    "audiences": [a for a in ("internal", "external") if tid in allowed[a]],
+                    "fits_this_email": fits, "in_use": tid == in_use, "rules_pick": tid in rule_picks,
+                    "default_for": [a for a in ("internal", "external") if mine.get(a) == tid], "html": html})
+    out.sort(key=lambda x: (not x["in_use"], not x["fits_this_email"], x["name"].lower()))
+    return {"recipient_type": rtype, "in_use": in_use, "defaults": mine, "signatures": out,
+            "synced_at": utcnow(), "build": (os.environ.get("RENDER_GIT_COMMIT") or "local")[:7]}
+
+
+class DefaultIn(BaseModel):
+    recipient_type: Literal["internal", "external"]
+    template_id: int | None = None
+
+
+@router.put("/default")
+def set_default(body: DefaultIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
+    """Your default signature for email to colleagues or to outside, among the ones assigned to you. None goes
+    back to what the rules choose."""
+    if body.template_id is not None and body.template_id not in signature.allowed_ids(db, user, body.recipient_type):
+        raise HTTPException(422, "That signature isn't assigned to you for this kind of email")
+    key = signature.DEFAULTS_PREFIX + user.email.lower()
+    current = signature.defaults(db, user.email)
+    current[body.recipient_type] = body.template_id
+    row = db.get(Setting, key) or Setting(key=key)
+    row.value, row.updated_by, row.updated_at = json.dumps(current), user.email, utcnow()
+    db.add(row)
+    audit.record(db, user.email, "signature.default_set", "setting", key, recipient_type=body.recipient_type, template_id=body.template_id)
+    db.commit()
+    return {"defaults": current}

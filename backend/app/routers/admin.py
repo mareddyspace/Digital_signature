@@ -25,6 +25,7 @@ from ..models import (
     SignaturePolicy,
     Template,
     TemplateDesign,
+    TemplateSeal,
     TemplateVersion,
     utcnow,
 )
@@ -269,7 +270,10 @@ def _save_design(db: Session, version_id: int, design: dict | None) -> None:
 
 
 def _design(db: Session, version_id: int | None) -> dict | None:
-    row = db.get(TemplateDesign, version_id) if version_id else None
+    return _design_from(db.get(TemplateDesign, version_id) if version_id else None)
+
+
+def _design_from(row: "TemplateDesign | None") -> dict | None:
     if not row:
         return None
     # Designs saved before rows and columns are converted on the way out; the stored JSON is untouched.
@@ -288,9 +292,18 @@ def latest_version(db: Session, template_id: int) -> TemplateVersion | None:
     )
 
 
-def template_out(db: Session, t: Template) -> dict:
-    latest = latest_version(db, t.id)
-    live = db.get(TemplateVersion, t.live_version_id) if t.live_version_id else None
+def template_out(db: Session, t: Template, pre: dict | None = None) -> dict:
+    """pre: what list_templates loaded for every signature at once (latest, live, design, seal), so the
+    list costs a handful of queries instead of several per signature. Without it, loaded here."""
+    if pre is not None:
+        latest, live = pre["latest"].get(t.id), pre["versions"].get(t.live_version_id) if t.live_version_id else None
+        design = _design_from(pre["designs"].get(latest.id)) if latest else None
+        intact = integrity.intact_with(pre["seals"].get(live.id), live) if live else None
+    else:
+        latest = latest_version(db, t.id)
+        live = db.get(TemplateVersion, t.live_version_id) if t.live_version_id else None
+        design = _design(db, latest.id) if latest else None
+        intact = integrity.version_intact(db, live) if live else None
     return {
         "id": t.id, "name": t.name, "description": t.description,
         "live_version": live.number if live else None,
@@ -299,15 +312,27 @@ def template_out(db: Session, t: Template) -> dict:
             "id": latest.id, "number": latest.number, "status": latest.status,
             "html": latest.html, "created_by": latest.created_by,
             "created_at": latest.created_at,
-            "design": _design(db, latest.id),
+            "design": design,
         } if latest else None,
-        "integrity": (integrity.version_intact(db, live) if live else None),
+        "integrity": intact,
     }
 
 
 @router.get("/templates")
 def list_templates(db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
-    return [template_out(db, t) for t in db.scalars(select(Template).order_by(Template.name))]
+    templates = db.scalars(select(Template).order_by(Template.name)).all()
+    ids = [t.id for t in templates]
+    versions = {v.id: v for v in db.scalars(select(TemplateVersion).where(TemplateVersion.template_id.in_(ids)))} if ids else {}
+    latest: dict[int, TemplateVersion] = {}
+    for v in versions.values():
+        if v.template_id not in latest or v.number > latest[v.template_id].number:
+            latest[v.template_id] = v
+    latest_ids = [v.id for v in latest.values()]
+    live_ids = [t.live_version_id for t in templates if t.live_version_id]
+    designs = {d.version_id: d for d in db.scalars(select(TemplateDesign).where(TemplateDesign.version_id.in_(latest_ids)))} if latest_ids else {}
+    seals = {x.version_id: x for x in db.scalars(select(TemplateSeal).where(TemplateSeal.version_id.in_(live_ids)))} if live_ids else {}
+    pre = {"latest": latest, "versions": versions, "designs": designs, "seals": seals}
+    return [template_out(db, t, pre) for t in templates]
 
 
 @router.post("/templates")
@@ -534,6 +559,36 @@ def preview_template(body: PreviewIn, db: Session = Depends(get_db), _: Employee
     e = db.scalar(select(Employee).where(Employee.email == body.employee_email.lower())) or _404()
     owner = db.scalar(select(Employee).where(Employee.email == (body.on_behalf_of_email or "").lower())) if body.on_behalf_of_email else None
     brand = extras.get_brand(db)
+    rendered = _render_preview(db, body, e, owner, brand)
+    return {"html": rendered, "problems": check_template(body.html),
+            "compliance": compliance.check(body.html, extras.brand_dict(brand))}
+
+
+class PreviewsIn(BaseModel):
+    employee_email: str
+    template_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/templates/previews")
+def preview_templates(body: PreviewsIn, db: Session = Depends(get_db), _: Employee = Depends(require_role(*READERS))):
+    """Every listed signature (its live version, else its latest) drawn for one person, in one request.
+    The Signatures page used to send one request per signature, which queued up for seconds."""
+    e = db.scalar(select(Employee).where(Employee.email == body.employee_email.lower())) or _404()
+    brand = extras.get_brand(db)
+    ids = list(dict.fromkeys(body.template_ids))
+    templates = {t.id: t for t in db.scalars(select(Template).where(Template.id.in_(ids)))} if ids else {}
+    versions: dict[int, TemplateVersion] = {}
+    for v in db.scalars(select(TemplateVersion).where(TemplateVersion.template_id.in_(ids)).order_by(TemplateVersion.number)) if ids else []:
+        t = templates.get(v.template_id)
+        if t and (v.id == t.live_version_id or (not t.live_version_id)):
+            versions[v.template_id] = v  # live one, or the newest when nothing is live yet
+    out = {}
+    for tid, v in versions.items():
+        out[str(tid)] = _render_preview(db, PreviewIn(html=v.html, employee_email=e.email, with_extras=False), e, None, brand)
+    return {"previews": out}
+
+
+def _render_preview(db: Session, body: "PreviewIn", e: Employee, owner: Employee | None, brand) -> str:
     values = {
         **extras.brand_values(brand),
         "name": e.name, "job_title": e.job_title, "department": e.department, "phone": e.phone,
@@ -558,8 +613,7 @@ def preview_template(body: PreviewIn, db: Session = Depends(get_db), _: Employee
                                 extras.disclaimer_html(extras.pick_disclaimers(db, e.department, "external"), width))
     else:
         rendered = place_extras(rendered)
-    return {"html": rendered, "problems": check_template(body.html),
-            "compliance": compliance.check(body.html, extras.brand_dict(brand))}
+    return rendered
 
 
 # ---------- who counts as a colleague ----------
@@ -929,8 +983,16 @@ def trust_center(db: Session = Depends(get_db), _: Employee = Depends(require_ro
     delegations = db.scalars(select(Delegation)).all()
     states = [trust.delegation_state(d) for d in delegations]
 
+    # Every audit count in two grouped queries (today, and the last 7 days) instead of one query each.
+    counted = ("verify.passed", "verify.failed", "verify.wrong_recipient", "signature.unapproved_send_as")
+    today_counts = dict(db.execute(select(AuditEvent.action, func.count(AuditEvent.id)).where(
+        AuditEvent.action.in_(counted), AuditEvent.created_at >= day_start).group_by(AuditEvent.action)).all())
+    week_counts = dict(db.execute(select(AuditEvent.action, func.count(AuditEvent.id)).where(
+        AuditEvent.action == "signature.unapproved_send_as", AuditEvent.created_at >= now - timedelta(days=7))
+        .group_by(AuditEvent.action)).all())
+
     def count(action: str, since=day_start) -> int:
-        return db.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.action == action, AuditEvent.created_at >= since)) or 0
+        return (today_counts if since == day_start else week_counts).get(action, 0)
 
     alert_actions = ("verify.failed", "verify.wrong_recipient", "signature.unapproved_send_as",
                      "integrity.template_tampered", "integrity.signature_mismatch")
@@ -938,15 +1000,14 @@ def trust_center(db: Session = Depends(get_db), _: Employee = Depends(require_ro
         select(AuditEvent).where(AuditEvent.action.in_(alert_actions)).order_by(AuditEvent.id.desc()).limit(10)
     )
     pending_templates = db.scalar(select(func.count(TemplateVersion.id)).where(TemplateVersion.status == "pending")) or 0
-    tampered = 0
-    for t in db.scalars(select(Template).where(Template.live_version_id.is_not(None))):
-        v = db.get(TemplateVersion, t.live_version_id)
-        if v and integrity.version_intact(db, v) is False:
-            tampered += 1
+    live_ids = list(db.scalars(select(Template.live_version_id).where(Template.live_version_id.is_not(None))))
+    live_versions = db.scalars(select(TemplateVersion).where(TemplateVersion.id.in_(live_ids))).all() if live_ids else []
+    seals = {x.version_id: x for x in db.scalars(select(TemplateSeal).where(TemplateSeal.version_id.in_(live_ids)))} if live_ids else {}
+    tampered = sum(1 for v in live_versions if integrity.intact_with(seals.get(v.id), v) is False)
     return {
         "employees": len(employees),
         "employees_with_data_issues": len(with_issues),
-        "live_templates": db.scalar(select(func.count(Template.id)).where(Template.live_version_id.is_not(None))) or 0,
+        "live_templates": len(live_ids),
         "pending_template_approvals": pending_templates,
         "pending_delegations": states.count("pending"),
         "active_delegations": states.count("active"),

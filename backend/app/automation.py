@@ -120,11 +120,18 @@ def insights(db: Session) -> list[dict[str, Any]]:
     enabled = [p for p in policies if p.enabled]
     templates = {t.id: t for t in db.scalars(select(Template))}
 
+    # Load every live version and its seal at once (later db.get calls are then served from memory).
+    from .models import TemplateSeal
+    live_ids = [t.live_version_id for t in templates.values() if t.live_version_id]
+    if live_ids:
+        db.scalars(select(TemplateVersion).where(TemplateVersion.id.in_(live_ids))).all()
+    seals = {x.version_id: x for x in db.scalars(select(TemplateSeal).where(TemplateSeal.version_id.in_(live_ids)))} if live_ids else {}
+
     # Integrity first: the most serious finding.
     for t in templates.values():
         if t.live_version_id:
             v = db.get(TemplateVersion, t.live_version_id)
-            if v and integrity.version_intact(db, v) is False:
+            if v and integrity.intact_with(seals.get(v.id), v) is False:
                 add("critical", f"Template \"{t.name}\" was changed outside the approval workflow",
                     "Its live HTML no longer matches the sealed, approved version. It is not being used. "
                     "Submit a new version for approval to restore it.", area="integrity")

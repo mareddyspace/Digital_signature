@@ -120,6 +120,14 @@ def version_intact(db, version) -> bool | None:
     return hmac.compare_digest(row.seal, mac("tpl", str(version.id), digest)) and row.html_sha256 == digest
 
 
+def intact_with(seal, version) -> bool | None:
+    """version_intact with the seal row already loaded (None when there is none)."""
+    if seal is None:
+        return None
+    digest = sha256(version.html)
+    return hmac.compare_digest(seal.seal, mac("tpl", str(version.id), digest)) and seal.html_sha256 == digest
+
+
 def seal_unsealed_live_versions(db) -> int:
     """Trust-on-first-use for versions that went live before sealing existed."""
     from sqlalchemy import select

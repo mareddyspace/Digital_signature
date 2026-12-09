@@ -1,4 +1,4 @@
-/* global Office, sgPost, sgGet, sgRequest, sgRecipients, sgInsert, sgSessionSet, sgKey, sgAsync */
+/* global Office, sgPost, sgGet, sgRequest, sgRecipients, sgInsert, sgSessionSet, sgKey, sgAsync, sgHeaders, SIGNGUARD_API */
 
 function show(id, text) {
   document.getElementById(id).textContent = text || "–";
@@ -28,7 +28,7 @@ function refresh() {
       // Signatures this person may switch to for this email (set by an admin). Text only: names are data.
       var ch = document.getElementById("choices");
       ch.innerHTML = "";
-      if (sig.choices && sig.choices.length > 1) {
+      if (false && sig.choices && sig.choices.length > 1) {  // superseded by "Your signatures" below
         var label = document.createElement("div");
         label.className = "label";
         label.textContent = "Use a different signature";
@@ -60,15 +60,140 @@ function refresh() {
       // Sandboxed so template HTML can never run script inside the add-in.
       document.getElementById("preview").srcdoc = sig.html || "";
       show("status", "");
-      return sgInsert(item, sig);
+      return sgInsert(item, sig).then(function () { return loadPicker(); });
     })
     .catch(function (err) {
       show("status", "Could not get your signature from SignGuard: " + (err && err.message ? err.message : err));
     });
 }
 
+// ---------------------------------------------------------------- your signatures (picker)
+
+var picker = { list: [], rtype: "", timer: null };
+
+/** PUT to the SignGuard API (setting a default). */
+function sgPut(path, body) {
+  return sgHeaders(true).then(function (headers) {
+    return fetch(SIGNGUARD_API + path, { method: "PUT", headers: headers, body: JSON.stringify(body) }).then(function (res) {
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (b) { throw new Error(b.detail || ("SignGuard API " + res.status)); });
+      return res.json();
+    });
+  });
+}
+
+function sync(text, kind) {
+  var el = document.getElementById("sync");
+  el.textContent = text;
+  el.className = kind || "muted";
+}
+
+/** Every signature assigned to you, drawn exactly as it would go into this email. */
+function loadPicker() {
+  var item = Office.context.mailbox.item;
+  sync("Syncing your signatures…");
+  return sgRequest(item)
+    .then(function (body) { return sgPost("/addin/signatures", body, true, 2); })
+    .then(function (r) {
+      picker.list = r.signatures || [];
+      picker.rtype = r.recipient_type;
+      var t = new Date(r.synced_at + "Z");
+      sync("Synced " + t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · " + picker.list.length + " signature" +
+        (picker.list.length === 1 ? "" : "s") + " assigned to you", "muted");
+      renderPicker();
+    })
+    .catch(function (err) { sync("Couldn't sync your signatures: " + (err && err.message ? err.message : err) + ". Press Refresh signature to try again.", "warn"); });
+}
+
+function renderPicker() {
+  var box = document.getElementById("sigList");
+  var q = document.getElementById("sigSearch").value.trim().toLowerCase();
+  box.innerHTML = "";
+  var audience = picker.rtype === "internal" ? "colleagues" : "outside";
+  picker.list.filter(function (s) { return !q || (s.name + " " + (s.description || "")).toLowerCase().indexOf(q) !== -1; }).forEach(function (s) {
+    var card = document.createElement("div");
+    card.className = "sigcard" + (s.in_use ? " inuse" : "");
+    var name = document.createElement("div");
+    name.className = "name";
+    name.textContent = s.name;  // text only: names are data
+    card.appendChild(name);
+    var badges = document.createElement("div");
+    badges.className = "badges";
+    (s.in_use ? ["In this email"] : []).concat(s.rules_pick ? ["Rules' choice"] : [])
+      .concat((s.default_for || []).map(function (a) { return "Your default for " + (a === "internal" ? "colleagues" : "outside"); }))
+      .concat(s.fits_this_email ? [] : ["For " + (s.audiences.indexOf("internal") !== -1 ? "colleagues" : "outside") + " only"])
+      .forEach(function (b) { var x = document.createElement("span"); x.textContent = b; badges.appendChild(x); });
+    card.appendChild(badges);
+    if (s.html) {
+      var frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "");  // signature HTML can never run script here
+      frame.title = "Preview of " + s.name;
+      frame.srcdoc = s.html;
+      card.appendChild(frame);
+    }
+    var acts = document.createElement("div");
+    acts.className = "acts";
+    if (s.fits_this_email && !s.in_use) {
+      var use = document.createElement("button");
+      use.type = "button";
+      use.textContent = "Use in this email";
+      use.addEventListener("click", function () { useSignature(s); });
+      acts.appendChild(use);
+    }
+    if (s.fits_this_email) {
+      var isDefault = (s.default_for || []).indexOf(picker.rtype) !== -1;
+      var def = document.createElement("button");
+      def.type = "button";
+      def.className = "secondary";
+      def.textContent = isDefault ? "Stop using as default" : "Make default for " + audience;
+      def.addEventListener("click", function () { setDefault(isDefault ? null : s.id); });
+      acts.appendChild(def);
+    }
+    if (acts.childNodes.length) card.appendChild(acts);
+    box.appendChild(card);
+  });
+  if (!box.childNodes.length) {
+    var none = document.createElement("div");
+    none.className = "muted";
+    none.textContent = q ? "No signature matches." : "No signatures are assigned to you yet.";
+    box.appendChild(none);
+  }
+}
+
+/** Put this signature in the email, replacing SignGuard's current one (never stacking), and keep it at Send. */
+function useSignature(s) {
+  var item = Office.context.mailbox.item;
+  sync("Switching to " + s.name + "…");
+  sgSessionSet(item, "sgChoice", String(s.id))
+    .then(function () { return sgSessionSet(item, "sgOccasion", ""); })
+    .then(refresh)
+    .catch(function (err) { sync("Couldn't switch: " + (err && err.message ? err.message : err), "warn"); });
+}
+
+function setDefault(id) {
+  var item = Office.context.mailbox.item;
+  sync("Saving your default…");
+  sgPut("/addin/default", { recipient_type: picker.rtype, template_id: id })
+    // A new default applies to this email too, unless you picked one for it.
+    .then(function () { return sgSessionSet(item, "sgChoice", ""); })
+    .then(refresh)
+    .catch(function (err) { sync("Couldn't save your default: " + (err && err.message ? err.message : err), "warn"); });
+}
+
+/** Recipients changed (colleagues vs outside may change which signatures fit): refresh, a moment after typing stops. */
+function onRecipientsChanged() {
+  clearTimeout(picker.timer);
+  picker.timer = setTimeout(refresh, 1500);
+}
+
 Office.onReady(function () {
   document.getElementById("refresh").addEventListener("click", refresh);
+  document.getElementById("sigSearch").addEventListener("input", renderPicker);
+  var item = Office.context.mailbox.item;
+  if (item && item.addHandlerAsync && Office.EventType.RecipientsChanged) {
+    item.addHandlerAsync(Office.EventType.RecipientsChanged, onRecipientsChanged, function () {});
+  }
+  // Admin changes (a new signature approved, a rule changed) show without reopening the panel.
+  setInterval(loadPicker, 5 * 60 * 1000);
   refresh();
 });
 

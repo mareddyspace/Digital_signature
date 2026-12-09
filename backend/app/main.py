@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import trust
 from .config import settings
 from .db import SessionLocal, engine
-from . import automation, migrate
+
+from . import automation, migrate, timing
 from .routers import addin, admin, assets, blocks, integrations, outlook_files, platform, trust_routes, verify
 from .routers import feedback as feedback_routes
 from .routers import media
@@ -85,6 +86,17 @@ DEMO_ALLOWED_WRITES = {
 
 
 @app.middleware("http")
+async def server_timing(request: Request, call_next):
+    """Server time and database queries for each API call, in the Server-Timing header (see timing.py)."""
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    stats = timing.start()
+    response = await call_next(request)
+    response.headers["Server-Timing"] = timing.header(stats)
+    return response
+
+
+@app.middleware("http")
 async def demo_read_only(request: Request, call_next):
     if (
         settings.demo_read_only
@@ -142,6 +154,9 @@ if (_static / "index.html").is_file():
         if path and target.is_file() and target.is_relative_to(_root):
             # MSAL's redirect bridge page must never be cached (Microsoft's MSAL v5 guidance).
             headers = {"Cache-Control": "no-store"} if target.name == "redirect.html" else None
+            if path.startswith("assets/"):
+                # Vite names these by their content, so a file never changes: cache it for a year.
+                headers = {"Cache-Control": "public, max-age=31536000, immutable"}
             return FileResponse(target, headers=headers)
         # The page itself is never cached, so a new deploy shows on the next load (its scripts have
         # content hashes in their names and can be cached).
