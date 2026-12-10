@@ -126,9 +126,11 @@ function renderPicker() {
     card.appendChild(name);
     var badges = document.createElement("div");
     badges.className = "badges";
-    (s.in_use ? ["In this email"] : []).concat(s.rules_pick ? ["Rules' choice"] : [])
+    var kinds = { plain: "Plain text", basic: "Basic corporate", full: "Full professional", client: "Client-specific" };
+    [kinds[s.kind] || kinds.full].concat(s.client ? [s.client.name + (s.client.designation ? " · " + s.client.designation : "")] : [])
+      .concat(s.in_use ? ["In this email"] : []).concat(s.rules_pick ? ["Rules' choice"] : [])
       .concat((s.default_for || []).map(function (a) { return "Your default for " + (a === "internal" ? "colleagues" : "outside"); }))
-      .concat(s.fits_this_email ? [] : ["For " + (s.audiences.indexOf("internal") !== -1 ? "colleagues" : "outside") + " only"])
+      .concat(s.fits_this_email ? [] : [s.why_not || ("For " + (s.audiences.indexOf("internal") !== -1 ? "colleagues" : "outside") + " only")])
       .forEach(function (b) { var x = document.createElement("span"); x.textContent = b; badges.appendChild(x); });
     card.appendChild(badges);
     if (s.html) {

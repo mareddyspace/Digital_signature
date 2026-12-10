@@ -23,6 +23,7 @@ const Automation = lazy(() => import("./pages/Automation"));
 const MyTrust = lazy(() => import("./pages/MyTrust"));
 const Compose = lazy(() => import("./pages/Compose"));
 const Occasions = lazy(() => import("./pages/Occasions"));
+const Clients = lazy(() => import("./pages/Clients"));
 
 
 type DevUser = { email: string; name: string; role: string };
@@ -48,6 +49,7 @@ const ICONS: Record<string, string> = {
   integrations: "M9 7V2M15 7V2M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
   automation: "M21 12a9 9 0 0 1-15.4 6.4M3 12A9 9 0 0 1 18.4 5.6M18 2v4h-4M6 22v-4h4",
   mysig: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
+  clients: "M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6M9 10h.01M15 10h.01",
   occasions: "M20 12v9H4v-9M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z",
   compose: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
@@ -76,6 +78,7 @@ const NAV: { title?: string; items: Item[] }[] = [
     items: [
       { to: "/signatures", label: "Signatures", icon: "signatures", roles: READ, count: "pending_template_approvals" },
       { to: "/rules", label: "Rules", icon: "rules", roles: READ },
+      { to: "/clients", label: "Clients", icon: "clients", roles: READ },
       { to: "/campaigns", label: "Campaigns", icon: "campaigns", roles: READ },
       { to: "/disclaimers", label: "Disclaimers", icon: "disclaimers", roles: READ },
     ],
@@ -109,7 +112,7 @@ const TITLES: [string, string][] = [
   ["/disclaimers", "Disclaimers"], ["/analytics", "Analytics"], ["/people", "People"], ["/delegations", "Delegations"],
   ["/permissions", "Mailbox access"], ["/integrity", "Integrity"], ["/audit", "Audit log"], ["/settings/brand", "Brand kit"],
   ["/settings/integrations", "Integrations"], ["/settings/automation", "Automation & approvals"], ["/my-trust", "My signature"],
-  ["/compose", "Outlook simulator"], ["/occasions", "Occasions"],
+  ["/compose", "Outlook simulator"], ["/occasions", "Occasions"], ["/clients", "Clients"],
 ];
 
 const ROLE_TEXT: Record<string, string> = { admin: "Administrator", dept_admin: "Department admin", auditor: "Auditor", employee: "Employee" };
@@ -338,6 +341,7 @@ function SignedIn({ auth }: { auth: AuthState }) {
             <Route path="/my-trust" element={<MyTrust />} />
             <Route path="/compose" element={<Compose me={me} />} />
             <Route path="/occasions" element={<Occasions me={me} />} />
+            <Route path="/clients" element={<Clients me={me} />} />
             {/* Earlier addresses keep working */}
             <Route path="/trust-center" element={<Navigate to="/home" replace />} />
             <Route path="/templates" element={<Navigate to="/signatures" replace />} />

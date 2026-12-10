@@ -1676,3 +1676,60 @@ Microsoft is faked; nothing is sent.
 **Limits**
 - **Classic Outlook for Windows:** draws rounded corners and round photos as square, and ignores the 1 px frame's rounding.
 - **Photo Split** needs people's photos. Without one, the photo is hidden and the panel shows only the company name.
+
+### 4.68 Four signature profiles and client-specific signatures (10 Dec)
+
+**Manager's requirement:** four profiles. Plain Text (text only), Basic Corporate (logo, no social icons), Full Professional (everything), and Client-Specific (an authorised client logo and an approved client designation, e.g. "AI Data Engineer" for a client while the employee record says "AI Engineer").
+
+**Owner's decisions (10 Dec)**
+- **Leak rule:** a client signature is used only when every outside recipient is at that client.
+- **Approval:** admins approve assignments.
+- **Profiles:** existing signatures are tagged with a profile rather than kept in a separate system.
+
+**Built**
+- **Migration `0020_profiles_clients`:**
+  - `templates.kind` (`plain`, `basic`, `full`, `client`; existing signatures are `full`).
+  - `clients`: name, email domains, logo, colour, website, active.
+  - `client_assignments`: person, client, client signature, project, designation, optional email/phone shown, start/end dates, auto-use, status `pending`/`approved`/`rejected`/`revoked`, and who decided.
+- **`app/clients.py`:**
+  - The profiles and their rules: plain has no logo, pictures or icons; basic has the logo and no social icons; client must show the client; client placeholders only in client signatures.
+  - `usable()`: approved, current today, client active, signature live.
+  - `fits()`: every outside recipient at the client's domains, subdomains included, colleagues allowed.
+  - `pick()` and `values()`: the designation and contact details replace the person's own in that signature only.
+- **`signature.build`:**
+  - Client signatures are applied only through `clients.pick`. Picking one for the wrong recipients gives the usual signature and a reason.
+  - A client signature reached any other way (a rule, an old default) gives no signature and a reason, never a half-filled one.
+  - Not applied when sending on someone else's behalf.
+  - Plain-text signatures get no campaign banner.
+  - The result carries `kind` and `client`.
+- **Rules and assignments:** `_not_client` refuses client signatures in rules, named-people assignments and the everyone-default.
+- **Profile type:** set on create (from the gallery starter's `kind`); kept on duplicate; changed with `PUT /api/templates/{id}/profile`. That route refuses to make a rule's signature client-specific, or a client signature with assignments anything else.
+- **Submit checks:** each profile's rules are checked on submit.
+- **Four starter designs:** in a Profiles group.
+  - **Client-Specific** shows the client logo, name, project and the approved designation, plus "On assignment from {company}", so the client designation is never presented as employment at the client.
+  - **Plain Text** has no picture at all.
+- **API (`routers/clients.py`):**
+  - Clients: create, change and delete are admin-only; delete only when the client has no assignments.
+  - Assignments: request (admins, or department admins for their own department); change (back to waiting); approve or reject (admins; nobody approves their own in two-admin mode; reject needs a reason; the signature must be live); revoke; duplicate.
+  - Preview before approval; `GET /api/me/client-assignments`.
+  - Everything is audited.
+- **Outlook add-in:**
+  - `/api/addin/signature` returns `kind` and `client`. Plain-text signatures have no Send lock and go in as ordinary editable text (no `contenteditable=false` wrapper).
+  - `/api/addin/signatures` lists the person's client signatures with whether they fit this email, and why not. They are drawn as for an email to the client.
+  - A client signature can be the person's default for outside email; it's then used only when the email fits.
+- **Admin web:**
+  - New **Clients** page: assignments with state (active, waiting, starts later, ended, rejected, revoked), real vs. client designation, approve/reject/change/duplicate/revoke, and a request form with live preview. A clients tab covers logo upload, domains, colour and active.
+  - Signatures: a profile filter and badge, a profile picker in details, and new signatures taking the starter's profile.
+  - My signature: "Your signatures in Outlook" grouped by profile, client designation, domains and end date shown, and "Your client assignments".
+  - Copy toolbar: **Copy text** everywhere. **Copy HTML** is shown by default. Plain-text signatures offer Copy text first and no picture options.
+
+**Native Outlook Signature dropdown:** unchanged and still not possible for new Outlook or Outlook on the web (no Microsoft API). Classic Outlook uses the zip (4.66). Client signatures are deliberately left out of that zip: a fixed file in Outlook's list could be inserted for any recipient, which the leak rule forbids. They're available through the add-in, which enforces the rule, and by copying.
+
+**Checked here**
+- **Migration:** SQLite, Postgres 16 and a copy of the local database (9 signatures kept as `full`); upgrade, downgrade, upgrade; no difference from the models.
+- **Starter designs:** the four compile cleanly. Plain has 0 pictures, Basic 1 (logo), Full 10, Client 1 (the client logo).
+- **Profile rules:** catch every mismatch tried.
+- **Code checks:** `tsc` passes; `py_compile` and `node --check` pass.
+- **Tests:** `tests/test_clients.py` has 9 tests. The owner runs pytest.
+
+**Not yet tested:** real Outlook, the browser click-through, and the deployed build (after push).

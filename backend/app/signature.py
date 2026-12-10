@@ -8,7 +8,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, extras, integrity, verification, feedback, qr
+from . import audit, clients, extras, integrity, verification, feedback, qr
 from .config import settings
 from .models import (
     Delegation,
@@ -41,6 +41,9 @@ class SignatureResult:
     recipient_checks: list[dict] = field(default_factory=list)
     # Other signatures the person may switch to for this email (from the admin's choices).
     choices: list[dict] = field(default_factory=list)
+    # The signature's profile (plain, basic, full, client) and, for a client signature, the client's name.
+    kind: str = "full"
+    client: str | None = None
 
 
 def person_values(e: Employee) -> dict[str, str]:
@@ -93,7 +96,8 @@ def allowed_ids(db: Session, sender: Employee, rtype: str) -> list[int]:
     out = []
     for tid in rule_template_ids(db, sender, rtype) + choice_ids(db).get(rtype, []):
         t = db.get(Template, tid)
-        if t and t.live_version_id and tid not in out:
+        # Client-specific signatures are never picked this way: only through an approved client assignment.
+        if t and t.live_version_id and tid not in out and t.kind != "client":
             out.append(tid)
     return out
 
@@ -377,7 +381,30 @@ def build(
             reason_bits.append(f"occasion signature: {chosen.name}")
         else:
             warnings.append("The occasion's signature isn't live, so your usual signature is used.")
+    # A client-specific signature: only with an approved assignment that's current today, and only when every
+    # outside recipient is at that client (clients.py). Not when sending on someone else's behalf.
+    client_pick = None
+    if not occasion_template_id and not delegation:
+        client_pick, client_note = clients.pick(db, sender, recipients, rules, own, choice)
+        if client_pick:
+            a, c, t = client_pick
+            alt = db.get(TemplateVersion, t.live_version_id)
+            if alt and integrity.version_intact(db, alt) is not False:
+                version = alt
+                reason_bits.append(f"client signature for {c.name}" + (f", project {a.project}" if a.project else ""))
+            else:
+                client_pick = None
+                warnings.append(f"The signature for {c.name} failed its integrity check, so your usual signature is used.")
+        elif client_note:
+            warnings.append(client_note)
     template = db.get(Template, version.template_id)
+    if template is not None and template.kind == "client" and client_pick is None:
+        # A rule or an old default pointing at a client signature, without an approved assignment for this email.
+        return SignatureResult(
+            html="", template_name=None, policy_name=policy.name, recipient_type=rtype, warnings=warnings,
+            reason=f"\"{template.name}\" is a client-specific signature and needs an approved client assignment",
+            recipient_checks=checks,
+        )
 
     code_row = None
     real_recipients = [r for r in recipients if r.strip()]
@@ -410,6 +437,8 @@ def build(
     }
     if not brand.company_name:
         values["company"] = settings.company_name
+    if client_pick:
+        values.update(clients.values(client_pick[0], client_pick[1]))
     if delegation and owner:
         values.update(
             on_behalf_of=owner.name,
@@ -420,7 +449,8 @@ def build(
     reason_bits.insert(0, f"policy \"{policy.name}\" ({rtype}, {message_type}, {department or 'no department'})")
 
     width = min(brand.max_width or 600, 600) - 40
-    campaign = extras.pick_campaign(db, department, rtype)
+    # Plain-text signatures stay text only: no campaign banner (banners can be pictures).
+    campaign = None if template is not None and template.kind == "plain" else extras.pick_campaign(db, department, rtype)
     disclaimers = extras.pick_disclaimers(db, department, rtype)
     html_out = place_extras(
         render(version.html, values),
@@ -460,6 +490,8 @@ def build(
         disclaimers=[d.name for d in disclaimers],
         template_version_id=version.id,
         choices=outlook_choices(db, rtype),
+        kind=template.kind if template else "full",
+        client=client_pick[1].name if client_pick else None,
     )
 
 

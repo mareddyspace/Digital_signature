@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmt, type AiVariant, type Design, type Employee } from "../api";
 import { Badge, Drawer, ErrorNote, Page, ScoreBadge, SignaturePreview, SignatureThumb, StateBadge, useLoad } from "../ui";
 import AssignDialog from "./Assign";
+import { KINDS, KindBadge, type Kind } from "../profiles";
 import { CopyActions, CopyMenu } from "../CopyActions";
 import { DownloadMenu, ImportDialog, LiveCheck } from "../signatureFiles";
 import { download } from "../api";
@@ -15,7 +16,11 @@ export interface TemplateRow {
   live_html: string | null;
   integrity: boolean | null;
   latest: { id: number; number: number; status: string; html: string; created_by: string; created_at: string; design: Design | null } | null;
+  /** Which of the four signature profiles this is. */
+  kind?: Kind;
+  kind_label?: string;
 }
+
 interface Policy { id: number; name: string; template_id: number; enabled: boolean; priority: number; recipient_type: string; people: string; assignment?: boolean }
 interface Score { template_id: number; score: number; grade: string }
 
@@ -28,6 +33,7 @@ export default function Signatures({ me }: { me: Employee }) {
   const [previews, setPreviews] = useState<Record<number, string>>({});
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [profile, setProfile] = useState<Kind | "all">("all");
   const [view, setView] = useState<"large" | "compact">("large");
   const [params, setParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +65,7 @@ export default function Signatures({ me }: { me: Employee }) {
   const scoreOf = (id: number) => scores.data?.find((s) => s.template_id === id);
 
   const rows = (templates.data ?? []).filter((t) => {
+    if (profile !== "all" && (t.kind ?? "full") !== profile) return false;
     const q = query.trim().toLowerCase();
     if (q && !`${t.name} ${t.description}`.toLowerCase().includes(q)) return false;
     const status = t.latest?.status;
@@ -106,6 +113,10 @@ export default function Signatures({ me }: { me: Employee }) {
             </button>
           ))}
         </div>
+        <select value={profile} onChange={(e) => setProfile(e.target.value as Kind | "all")} aria-label="Profile">
+          <option value="all">All profiles</option>
+          {KINDS.map(([k, label]) => <option key={k} value={k}>{label} ({(templates.data ?? []).filter((t) => (t.kind ?? "full") === k).length})</option>)}
+        </select>
         <span className="spacer" />
         <div className="seg" role="group" aria-label="View">
           <button className={view === "large" ? "on" : ""} onClick={() => setView("large")}>Large</button>
@@ -127,6 +138,7 @@ export default function Signatures({ me }: { me: Employee }) {
                 <div className="sig-row-main">
                   <div className="sig-row-title">
                     <Link to={`/signatures/${t.id}`}><h2>{t.name}</h2></Link>
+                    <KindBadge kind={t.kind} />
                     <Status t={t} />
                   </div>
                   {t.description && <p className="sub">{t.description}</p>}
@@ -166,7 +178,7 @@ export default function Signatures({ me }: { me: Employee }) {
               const sc = scoreOf(t.id);
               return (
                 <tr key={t.id} className="clickable" onClick={() => navigate(`/signatures/${t.id}`)}>
-                  <td><strong>{t.name}</strong><div className="sub">{t.latest?.design ? "Designer" : "Older HTML (preview only)"}</div></td>
+                  <td><strong>{t.name}</strong> <KindBadge kind={t.kind} /><div className="sub">{t.latest?.design ? "Designer" : "Older HTML (preview only)"}</div></td>
                   <td><Status t={t} /></td>
                   <td>{(usedBy[t.id] ?? []).length || <span className="sub">None</span>}</td>
                   <td>{sc ? <ScoreBadge score={sc.score} grade={sc.grade} /> : "–"}</td>
@@ -218,7 +230,7 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
 }) {
   const [mode, setMode] = useState<Start>(start);
   const [name, setName] = useState("");
-  const [starters, setStarters] = useState<{ id: string; name: string; description?: string; group?: string; category?: string; design: Design; html?: string; preview?: string }[]>([]);
+  const [starters, setStarters] = useState<{ id: string; name: string; description?: string; group?: string; category?: string; kind?: Kind; design: Design; html?: string; preview?: string }[]>([]);
   const [picked, setPicked] = useState<string>("modern-corporate");
   const [category, setCategory] = useState("All");
   const [large, setLarge] = useState<string | null>(null);
@@ -272,18 +284,18 @@ function NewSignature({ me, start, templates, onClose, onCreated }: {
     setBusy(true);
     setError(null);
     try {
-      let body: { name: string; html: string; design?: Design; description?: string };
+      let body: { name: string; html: string; design?: Design; description?: string; kind?: Kind };
       if (mode === "layout") {
         const s = starters.find((x) => x.id === (starterId ?? picked)) ?? starters[0];
         if (!s?.html) throw new Error("That design couldn't be loaded. Pick another, or reopen this window.");
         // Your own copy: the gallery design itself never changes.
-        body = { name: unique(name.trim() || s.name), html: s.html!, design: s.design, description: `From the ${s.name} design` };
+        body = { name: unique(name.trim() || s.name), html: s.html!, design: s.design, description: `From the ${s.name} design`, kind: s.kind ?? "full" };
       } else if (mode === "ai") {
         const v = variants[pickedAi];
         body = { name: unique(name.trim() || "AI signature"), html: v.html, design: v.design, description: `Created from: ${prompt.slice(0, 200)}` };
       } else {
         const t = copyable.find((x) => x.id === copyFrom)!;
-        body = { name: unique(name.trim() || `${t.name} (copy)`), html: (t.latest?.html ?? t.live_html)!, design: t.latest?.design ?? undefined, description: t.description };
+        body = { name: unique(name.trim() || `${t.name} (copy)`), html: (t.latest?.html ?? t.live_html)!, design: t.latest?.design ?? undefined, description: t.description, kind: t.kind ?? "full" };
       }
       const t = await api<TemplateRow>("/templates", { body });
       onCreated(t.id);
@@ -416,6 +428,29 @@ interface Usage { people: { email: string; name: string; department: string; cas
 interface Version { id: number; number: number; status: string; created_by: string; created_at: string; decided_by: string | null; decided_at: string | null; note?: string }
 const CASE_LABEL: Record<string, string> = { external_new: "Outside · new", external_reply: "Outside · reply", internal_new: "Colleagues · new", internal_reply: "Colleagues · reply" };
 
+/** Which of the four profiles a signature is; editors can change it (the server refuses changes that would break rules or client assignments). */
+function ProfilePicker({ t, canEdit }: { t: TemplateRow; canEdit: boolean }) {
+  const [kind, setKind] = useState<Kind>(t.kind ?? "full");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (!canEdit) return <KindBadge kind={kind} />;
+  const change = async (k: Kind) => {
+    setMsg(null);
+    try {
+      const r = await api<TemplateRow>(`/templates/${t.id}/profile`, { method: "PUT", body: { kind: k } });
+      setKind(r.kind ?? k);
+      setMsg({ ok: true, text: "Saved. Its checks apply from the next submit." });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+  };
+  return (
+    <span className="profile-pick">
+      <select value={kind} onChange={(e) => change(e.target.value as Kind)} aria-label="Profile">
+        {KINDS.map(([k, label, hint]) => <option key={k} value={k} title={hint}>{label}</option>)}
+      </select>
+      {msg && <span className={msg.ok ? "sub" : "note bad"} role={msg.ok ? "status" : "alert"}>{msg.text}</span>}
+    </span>
+  );
+}
+
 function SignatureDetails({ t, me, people: everyone, rules, score, canEdit, canAssign, onClose, onAssign, onDuplicate }: {
   t: TemplateRow; me: Employee; people: Employee[]; rules: Policy[]; score?: Score; canEdit: boolean; canAssign: boolean;
   onClose: () => void; onAssign: () => void; onDuplicate: () => void;
@@ -442,6 +477,7 @@ function SignatureDetails({ t, me, people: everyone, rules, score, canEdit, canA
       </div>}>
       {t.description && <p className="sub" style={{ marginTop: 0 }}>{t.description}</p>}
       <dl className="facts">
+        <div><dt>Profile</dt><dd><ProfilePicker t={t} canEdit={canEdit} /></dd></div>
         <div><dt>Status</dt><dd><Status t={t} /></dd></div>
         <div><dt>Live version</dt><dd>{t.live_version ? `v${t.live_version}` : "Not live yet"}</dd></div>
         <div><dt>Checks</dt><dd>{score ? <ScoreBadge score={score.score} grade={score.grade} /> : <span className="sub">Scored once live</span>}
@@ -453,7 +489,7 @@ function SignatureDetails({ t, me, people: everyone, rules, score, canEdit, canA
         <h3>{draftNewer ? "Live now" : "Preview"} <span className="sub">as {me.name} would send it</span></h3>
         {t.live_html ? (live === null ? <p className="sub">Loading…</p> : <>
           <SignaturePreview html={live} height={240} />
-          <CopyActions signatureHtml={live} name={t.name} small showSource />
+          <CopyActions signatureHtml={live} name={t.name} small plain={t.kind === "plain"} />
           <div className="row tight" style={{ marginTop: 8 }}>
             <DownloadMenu name={t.name} formats={["htm", "outlook", "html", "txt", "json"]}
               path={(f) => `/templates/${t.id}/export?format=${f}${f === "json" ? "" : `&person=${encodeURIComponent(me.email)}`}`} />

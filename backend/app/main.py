@@ -18,6 +18,7 @@ from .routers import feedback as feedback_routes
 from .routers import media
 from .routers import sigio as sigio_routes
 from .routers import occasions as occasions_routes
+from .routers import clients as clients_routes
 from .routers import quality as quality_routes
 from .routers import mail as mail_routes
 from .routers import autosend as autosend_routes
@@ -123,6 +124,7 @@ app.include_router(assets.router)
 app.include_router(feedback_routes.router)
 app.include_router(media.router)
 app.include_router(occasions_routes.router)
+app.include_router(clients_routes.router)
 app.include_router(blocks.router)
 app.include_router(quality_routes.router)
 app.include_router(mail_routes.router)

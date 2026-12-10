@@ -1030,7 +1030,14 @@ PREMIUM = (
     ("card-photo", "Photo Split", "Cards", "Your photo in a tinted panel, details and a small logo beside it"),
     ("card-edge", "Edge Card", "Cards", "A brand-colour edge, spaced-caps title, logo and icons on the right"),
     ("card-reply", "Reply Card", "Cards", "A slim one-line card for replies and forwards"),
+    # The four signature profiles (10 Dec 2026). Their Template.kind is set from PROFILE_KIND when created.
+    ("profile-plain", "Plain Text", "Profiles", "Only text: name, designation, company and contact details"),
+    ("profile-basic", "Basic Corporate", "Profiles", "Company logo and essential details, no social icons"),
+    ("profile-full", "Full Professional", "Profiles", "Logo, details, contact, social icons and branding"),
+    ("profile-client", "Client-Specific", "Profiles", "Client logo and approved client designation, for that client only"),
 )
+# Which signature profile each starter makes (everything else is "full").
+PROFILE_KIND = {"profile-plain": "plain", "profile-basic": "basic", "profile-full": "full", "profile-client": "client"}
 
 
 def premium(kind: str, brand: dict | None = None) -> dict | None:
@@ -1296,6 +1303,48 @@ def premium(kind: str, brand: dict | None = None) -> dict | None:
               (1, "name", {"size": 14}), (1, "title", {"show_department": False, "color": MUTED, "size": 12}), (1, "delegation", {}),
               (1, "contact", {"fields": ["phone", "email"], "inline": True, "separator": "dot", "label_color": A})]),
             tail)
+    # ---- The four profiles (10 Dec 2026).
+    if kind == "profile-plain":
+        # Text only, so it stays editable text everywhere: no logo, pictures or icons.
+        return design(
+            ({}, [(0, "name", {"size": 16}), (0, "title", {"show_department": False, "show_company": True, "color": MUTED}),
+                  (0, "delegation", {}),
+                  (0, "contact", {"fields": ["phone", "mobile", "email", "website"], "inline": True, "separator": "bar", "label_color": A})]),
+            ({}, [(0, "verification", {}), (0, "disclaimer", {})]))
+    if kind == "profile-basic":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}], "divider": True, "divider_color": LINE, "divider_px": 1},
+             [(0, "logo", {"width": 130}),
+              (1, "name", {"size": 18}), (1, "title", {"show_department": False, "show_company": True, "color": A}),
+              (1, "delegation", {}), (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "email", "website"], "label_color": A})]),
+            tail)
+    if kind == "profile-full":
+        return design(
+            ({"columns": [{"valign": "middle"}, {"valign": "middle"}], "divider": True, "divider_color": A, "divider_px": 2},
+             [(0, "logo", {"width": 140}),
+              (1, "name", {"size": 19}), (1, "title", {**caps, "show_department": False, "color": A}),
+              (1, "text", {"text": "{{company}}", "color": MUTED, "size": 12}), (1, "delegation", {}),
+              (1, "spacer", {"height": 4}),
+              (1, "contact", {**glyphs, "fields": ["phone", "mobile", "email", "website"]}), (1, "address", {"icon": True})]),
+            ({"top_rule": LINE, "top_rule_px": 1, "columns": [{"valign": "middle"}, {"valign": "middle", "align": "right"}]},
+             [(0, "button", {"label": "Book a meeting", "link_to": "booking", "style": "pill"}),
+              (1, "social", {**soft_icons, "networks": icons_all})]),
+            tail)
+    if kind == "profile-client":
+        # The client's logo and the designation approved for this client. The employer is always named
+        # ("On assignment from …"), so the client designation can't be mistaken for employment at the client.
+        return design(
+            ({"frame": LINE, "radius": 8, "columns": [{"valign": "middle", "align": "center", "padding": 16, "width": 30},
+                                                      {"valign": "middle", "padding": 16}],
+              "divider": True, "divider_color": LINE, "divider_px": 1},
+             [(0, "image", {"src": "{{client_logo_url}}", "alt": "{{client_name}}", "width": 130}),
+              (1, "name", {"size": 18}), (1, "title", {"show_department": False, "color": A}),
+              (1, "text", {"text": "{{client_name}}{{#project}} · {{project}}{{/project}}", "color": MUTED, "size": 12}),
+              (1, "spacer", {"height": 4}),
+              (1, "contact", {"fields": ["phone", "email"], "label_color": A}),
+              (1, "text", {"text": "On assignment from {{company}}", "color": MUTED, "size": 11, "italic": True, "space_above": 6})]),
+            ({}, [(0, "verification", {}), (0, "disclaimer", {})]))
     if kind == "dept-sales":
         return design(
             ({"columns": [{"valign": "middle"}, {"valign": "middle"}]},

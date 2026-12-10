@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CopyActions } from "../CopyActions";
+import { KINDS, KindBadge, type Kind } from "../profiles";
 import { DownloadMenu } from "../signatureFiles";
 import { api, download, fmt, type Delegation, type Employee, type Permission } from "../api";
 import { AdjustPhoto, Badge, ErrorNote, ImageUpload, Page, PERMISSION_TEXT, SignaturePreview, SignatureThumb, StateBadge, flagText, photoFile, useLoad } from "../ui";
@@ -96,7 +97,12 @@ const STEPS: Record<string, { name: string; steps: string[] }> = {
   ] },
 };
 
-interface Assigned { id: number; name: string; description: string; audiences: string[]; fits_this_email: boolean; html: string }
+interface Assigned {
+  id: number; name: string; description: string; audiences: string[]; fits_this_email: boolean; html: string;
+  kind?: Kind; client?: { name: string; project: string; designation: string; domains: string[]; ends_on: string | null } | null; why_not?: string;
+}
+interface MyAssignment { id: number; client_name: string; client_logo_url: string; project: string; designation: string; employee_title: string;
+  starts_on: string; ends_on: string | null; state: string; status: string; decision_note: string; client_domains: string[] }
 
 const OUTLOOK_STEPS = {
   classic: { name: "Classic Outlook (Windows)", steps: [
@@ -156,21 +162,46 @@ function OutlookSignatures({ email }: { email: string }) {
       <ol className="steps">{OUTLOOK_STEPS[app].steps.map((s) => <li key={s}>{s}</li>)}</ol>
       {list.data === null ? <p className="sub">Loading your signatures…</p> : list.data.length === 0 ? (
         <p className="sub">No live signature is assigned to you yet. Ask your admin.</p>
-      ) : (
-        <div className="outlook-sig-list">
-          {list.data.map((s) => (
-            <article key={s.id} className="outlook-sig">
-              <div className="row between" style={{ margin: 0 }}>
-                <strong>{s.name}</strong>
-                <span className="row tight" style={{ margin: 0 }}>{s.audiences.map((a) => <Badge key={a}>{a === "internal" ? "Colleagues" : "Outside"}</Badge>)}</span>
-              </div>
-              <SignatureThumb html={s.html} height={130} />
-              <CopyActions signatureHtml={s.html} name={s.name} small />
-            </article>
-          ))}
-        </div>
-      )}
+      ) : KINDS.filter(([k]) => list.data!.some((s) => (s.kind ?? "full") === k)).map(([k, label, hint]) => (
+        <section key={k}>
+          <h3 className="kind-group">{label} <span className="sub" style={{ textTransform: "none", letterSpacing: 0 }}>· {hint}</span></h3>
+          <div className="outlook-sig-list">
+            {list.data!.filter((s) => (s.kind ?? "full") === k).map((s) => (
+              <article key={s.id} className="outlook-sig">
+                <div className="row between" style={{ margin: 0 }}>
+                  <strong>{s.name}</strong>
+                  <span className="row tight" style={{ margin: 0 }}><KindBadge kind={s.kind} />
+                    {s.client ? <Badge tone="warn">{s.client.name}</Badge> : s.audiences.map((a) => <Badge key={a}>{a === "internal" ? "Colleagues" : "Outside"}</Badge>)}</span>
+                </div>
+                {s.client && <p className="sub" style={{ margin: 0 }}>As <b>{s.client.designation || "your title"}</b>{s.client.project ? ` on ${s.client.project}` : ""} · only for email to {s.client.domains.join(", ")}{s.client.ends_on ? ` · until ${fmt(s.client.ends_on).split(",")[0]}` : ""}</p>}
+                <SignatureThumb html={s.html} height={130} />
+                <CopyActions signatureHtml={s.html} name={s.name} small plain={s.kind === "plain"} />
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+      <MyClientAssignments />
       <p className="sub">The SignGuard button in a new Outlook email also lists all of these and puts the one you pick into that email.</p>
+    </div>
+  );
+}
+
+/** My own client assignments, every status: what's approved, waiting or ended. */
+function MyClientAssignments() {
+  const list = useLoad(() => api<MyAssignment[]>("/me/client-assignments"));
+  if (!list.data?.length) return null;
+  const text: Record<string, string> = { active: "Active", pending: "Waiting for approval", scheduled: "Starts later", ended: "Ended", rejected: "Rejected", revoked: "Revoked" };
+  return (
+    <div className="my-assignments">
+      <h3 className="kind-group">Your client assignments</h3>
+      <ul className="tight-list">
+        {list.data.map((a) => (
+          <li key={a.id}><b>{a.client_name}</b>{a.project ? ` · ${a.project}` : ""} · as <b>{a.designation || a.employee_title}</b> · {text[a.state] ?? a.state}
+            {a.decision_note && a.status === "rejected" ? ` (${a.decision_note})` : ""}</li>
+        ))}
+      </ul>
+      <p className="sub">Your employee profile isn't changed by these. Client signatures are used only for email to that client.</p>
     </div>
   );
 }
