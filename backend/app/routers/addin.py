@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import audit, signature, verification
+from .. import audit, clients, signature, verification
 from ..auth import current_user
 from ..db import get_db
 from ..models import Employee, OccasionTemplate, Setting, Template, TemplateVersion, VerificationCode, utcnow
@@ -48,6 +48,9 @@ class SignatureResponse(BaseModel):
     lock: dict = {}
     # Which SignGuard build answered, so the Outlook panel can show it.
     build: str = ""
+    # The signature's profile (plain, basic, full, client) and, for a client signature, the client.
+    kind: str = "full"
+    client: str | None = None
 
 
 @router.post("/signature", response_model=SignatureResponse)
@@ -66,8 +69,9 @@ def get_signature(
     if result.template_version_id:
         v = db.get(TemplateVersion, result.template_version_id)
         out["template_id"] = v.template_id if v else None
-    return SignatureResponse(**out, lock=signature.fingerprint(out.get("html") or ""),
-                             build=(os.environ.get("RENDER_GIT_COMMIT") or "local")[:7])
+    # A plain-text signature stays ordinary, editable text: it isn't locked at Send.
+    lock = {} if result.kind == "plain" else signature.fingerprint(out.get("html") or "")
+    return SignatureResponse(**out, lock=lock, build=(os.environ.get("RENDER_GIT_COMMIT") or "local")[:7])
 
 
 class SentRequest(BaseModel):
@@ -121,7 +125,26 @@ def my_signatures(body: SignatureRequest, db: Session = Depends(get_db), user: E
                     "audiences": [a for a in ("internal", "external") if tid in allowed[a]],
                     "fits_this_email": fits, "in_use": tid == in_use, "rules_pick": tid in rule_picks,
                     "default_for": [a for a in ("internal", "external") if mine.get(a) == tid], "html": html,
-                    "favourite": tid in stars})
+                    "favourite": tid in stars, "kind": t.kind if t else "full", "client": None})
+    # Client-specific signatures from approved, current assignments. Usable only when every outside recipient is
+    # at that client; otherwise shown (drawn as for an email to the client) with the reason.
+    rules = signature.recipient_rules(db)
+    own = {user.email.lower(), *(user.aliases or "").split()}
+    outside = clients.outside_recipients(body.recipients, rules, own)
+    for a, c, t in clients.usable(db, user):
+        if any(x["id"] == t.id for x in out):
+            continue
+        ok = clients.fits(c, outside)
+        sample = body.recipients if ok else [f"someone@{clients.domain_list(c.domains)[0]}"]
+        html = signature.build(db, user, sample, body.message_type, body.from_email, dry_run=True,
+                               source="simulator", choice=t.id).html
+        out.append({"id": t.id, "name": t.name, "description": t.description, "audiences": ["external"],
+                    "fits_this_email": ok, "in_use": t.id == in_use, "rules_pick": False,
+                    "default_for": [x for x in ("internal", "external") if mine.get(x) == t.id], "html": html,
+                    "favourite": t.id in stars, "kind": "client",
+                    "client": {"name": c.name, "project": a.project, "designation": a.designation,
+                               "domains": clients.domain_list(c.domains), "ends_on": a.ends_on, "auto": a.auto_use},
+                    "why_not": "" if ok else f"Only for email to {c.name} ({', '.join(clients.domain_list(c.domains))})"})
     out.sort(key=lambda x: (not x["in_use"], not x["favourite"], not x["fits_this_email"], x["name"].lower()))
     return {"recipient_type": rtype, "in_use": in_use, "defaults": mine, "signatures": out,
             "synced_at": utcnow(), "build": (os.environ.get("RENDER_GIT_COMMIT") or "local")[:7]}
@@ -136,7 +159,8 @@ class DefaultIn(BaseModel):
 def set_default(body: DefaultIn, db: Session = Depends(get_db), user: Employee = Depends(current_user)):
     """Your default signature for email to colleagues or to outside, among the ones assigned to you. None goes
     back to what the rules choose."""
-    if body.template_id is not None and body.template_id not in signature.allowed_ids(db, user, body.recipient_type):
+    mine_client = [t.id for _, _, t in clients.usable(db, user)] if body.recipient_type == "external" else []
+    if body.template_id is not None and body.template_id not in signature.allowed_ids(db, user, body.recipient_type) + mine_client:
         raise HTTPException(422, "That signature isn't assigned to you for this kind of email")
     key = signature.DEFAULTS_PREFIX + user.email.lower()
     current = signature.defaults(db, user.email)

@@ -284,6 +284,26 @@ export async function copyAsImage(html: string): Promise<CopyResult> {
   return { ok: true, how: "clipboard", note: missing ? `${missing} picture(s) couldn't be included: their website doesn't allow it.` : undefined };
 }
 
+/** Copy text: the signature as plain text only (name, designation, company, contact details and link addresses). */
+export async function copyText(html: string): Promise<CopyResult> {
+  if (!html.trim()) return { ok: false, error: "There's no signature to copy yet." };
+  const text = plainText(sanitize(html));
+  try {
+    await navigator.clipboard.writeText(text);
+    return { ok: true, how: "clipboard" };
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;left:-10000px;top:0;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok ? { ok: true, how: "selection" } : { ok: false, error: "Your browser blocked copying the text." };
+  }
+}
+
 /** The HTML source: for tools that take signature HTML (e.g. an admin console). */
 export async function copyHtmlSource(html: string): Promise<CopyResult> {
   if (!html.trim()) return { ok: false, error: "There's no signature to copy yet." };

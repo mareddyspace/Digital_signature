@@ -69,6 +69,9 @@ class Template(Base):
     live_version_id: Mapped[int | None] = mapped_column(Integer)
     created_by: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # The signature profile (10 Dec 2026): plain (text only), basic (logo, no social icons), full, or client
+    # (a client's logo and an approved client designation; used only through an approved client assignment).
+    kind: Mapped[str] = mapped_column(String(10), default="full", server_default="full")
 
 
 class TemplateVersion(Base):
@@ -633,3 +636,50 @@ class PersonEvent(Base):
     note: Mapped[str] = mapped_column(String(300), default="")
     created_by: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Client(Base):
+    """A client or partner whose branding approved people may use in a client-specific signature. Only admins
+    manage clients and their logos."""
+
+    __tablename__ = "clients"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    # Comma-separated email domains of the client (subdomains count). A client signature is used only when
+    # every outside recipient is at one of them.
+    domains: Mapped[str] = mapped_column(String(1000), default="")
+    logo_url: Mapped[str] = mapped_column(String(500), default="")
+    color: Mapped[str] = mapped_column(String(9), default="")
+    website: Mapped[str] = mapped_column(String(300), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ClientAssignment(Base):
+    """A person working for a client: project, the designation approved for that client, optional contact
+    details, dates and the client-specific signature. Changes nothing in their employee profile. Usable only
+    once approved, and only between its dates."""
+
+    __tablename__ = "client_assignments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("clients.id"), index=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("templates.id"))
+    project: Mapped[str] = mapped_column(String(200), default="")
+    designation: Mapped[str] = mapped_column(String(200), default="")
+    # Shown instead of the person's own, for this client only (e.g. a client mailbox or project phone).
+    email: Mapped[str] = mapped_column(String(320), default="")
+    phone: Mapped[str] = mapped_column(String(50), default="")
+    starts_on: Mapped[date] = mapped_column(Date)
+    ends_on: Mapped[date | None] = mapped_column(Date)
+    # Used by itself whenever every outside recipient is at the client (otherwise only when picked).
+    auto_use: Mapped[bool] = mapped_column(Boolean, default=True)
+    # pending | approved | rejected | revoked
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_by: Mapped[str] = mapped_column(String(320), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)

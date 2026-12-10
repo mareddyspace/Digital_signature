@@ -230,6 +230,7 @@ def _starters(db: Session) -> list[dict]:
     from .. import freeform
     # The premium library (Dec 2026): table layouts that size to their content, grouped by style.
     library = [{"id": k, "name": n, "description": d, "group": "Premium", "category": g,
+                "kind": designer.PROFILE_KIND.get(k, "full"),
                 "design": designer.normalize(designer.starter(k, brand))} for k, n, g, d in designer.PREMIUM]
     # Freeform designs: elements placed anywhere on a canvas (freeform.py).
     placed = [{"id": k, "name": n, "description": d, "group": "Freeform designs", "category": freeform.CATEGORIES.get(k, "Corporate"),

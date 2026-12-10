@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit, automation, compliance, deployments, designer, directory, extras, feedback, integrity, qr, signature, trust
+from .. import audit, automation, clients, compliance, deployments, designer, directory, extras, feedback, integrity, qr, signature, trust
 from ..auth import ADMIN, ADMIN_OR_DEPT, APP_ROLES, CAN_READ_AUDIT, current_user, require_role
 from ..db import get_db
 from ..models import (
@@ -245,12 +245,15 @@ class TemplateIn(BaseModel):
     html: str = Field(min_length=1)
     # Optional designer layout; when given, html must be what the designer compiled from it.
     design: dict | None = None
+    # The signature profile: plain, basic, full or client (clients.KINDS).
+    kind: Literal["plain", "basic", "full", "client"] = "full"
 
 
 class TemplateUpdate(BaseModel):
     html: str = Field(min_length=1)
     description: str | None = None
     design: dict | None = None
+    kind: Literal["plain", "basic", "full", "client"] | None = None
 
 
 def _save_design(db: Session, version_id: int, design: dict | None) -> None:
@@ -306,6 +309,7 @@ def template_out(db: Session, t: Template, pre: dict | None = None) -> dict:
         intact = integrity.version_intact(db, live) if live else None
     return {
         "id": t.id, "name": t.name, "description": t.description,
+        "kind": t.kind, "kind_label": clients.KINDS.get(t.kind, t.kind),
         "live_version": live.number if live else None,
         "live_html": live.html if live else None,
         "latest": {
@@ -339,7 +343,7 @@ def list_templates(db: Session = Depends(get_db), _: Employee = Depends(require_
 def create_template(body: TemplateIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN_OR_DEPT))):
     if db.scalar(select(Template).where(Template.name == body.name)):
         raise HTTPException(409, "A template with this name already exists")
-    t = Template(name=body.name, description=body.description, created_by=user.email)
+    t = Template(name=body.name, description=body.description, created_by=user.email, kind=body.kind)
     db.add(t)
     db.flush()
     v = TemplateVersion(template_id=t.id, number=1, html=body.html, created_by=user.email)
@@ -372,6 +376,8 @@ def update_template(template_id: int, body: TemplateUpdate, db: Session = Depend
     _save_design(db, target.id, body.design)
     if body.description is not None:
         t.description = body.description
+    if body.kind and body.kind != t.kind:
+        _change_kind(db, t, body.kind, user.email)
     audit.record(db, user.email, "template.edited", "template", t.id, name=t.name)
     db.commit()
     return template_out(db, t)
@@ -435,6 +441,31 @@ def reset_to_approved(template_id: int, db: Session = Depends(get_db), user: Emp
     return template_out(db, t)
 
 
+def _change_kind(db: Session, t: Template, kind: str, actor: str) -> None:
+    from ..models import ClientAssignment
+    if kind == "client" and db.scalar(select(func.count()).select_from(SignaturePolicy).where(SignaturePolicy.template_id == t.id)):
+        raise HTTPException(422, {"problems": ["Rules use this signature, so it can't become client-specific. Remove it from the rules first."]})
+    if t.kind == "client" and db.scalar(select(func.count()).select_from(ClientAssignment).where(ClientAssignment.template_id == t.id)):
+        raise HTTPException(422, {"problems": ["Client assignments use this signature, so it must stay client-specific."]})
+    audit.record(db, actor, "template.profile_changed", "template", t.id, before=t.kind, after=kind)
+    t.kind = kind
+
+
+class ProfileIn(BaseModel):
+    kind: Literal["plain", "basic", "full", "client"]
+
+
+@router.put("/templates/{template_id}/profile")
+def set_profile(template_id: int, body: ProfileIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN_OR_DEPT))):
+    """Change which of the four profiles a signature is. Its checks apply from the next submit; a live version
+    keeps working (a client one only through client assignments)."""
+    t = db.get(Template, template_id) or _404()
+    if body.kind != t.kind:
+        _change_kind(db, t, body.kind, user.email)
+        db.commit()
+    return template_out(db, t)
+
+
 class DuplicateIn(BaseModel):
     name: str | None = Field(default=None, max_length=200)
 
@@ -458,7 +489,7 @@ def duplicate_template(template_id: int, body: DuplicateIn | None = None, db: Se
     name = (body.name.strip() if body and body.name else "") or _copy_name(db, src.name)
     if db.scalar(select(Template).where(Template.name == name)):
         raise HTTPException(409, "A template with this name already exists")
-    t = Template(name=name, description=src.description, created_by=user.email)
+    t = Template(name=name, description=src.description, created_by=user.email, kind=src.kind)
     db.add(t)
     db.flush()
     v = TemplateVersion(template_id=t.id, number=1, html=source.html, created_by=user.email)
@@ -481,6 +512,8 @@ def submit_template(template_id: int, db: Session = Depends(get_db), user: Emplo
     if design and design.get("mode") == "freeform":
         from .. import freeform  # what email can't lay out as drawn (overlaps)
         problems += freeform.problems(design)
+    # Each profile's own rules: plain has no pictures, basic no social icons, client shows the client.
+    problems += clients.profile_problems(t.kind, latest.html, design)
     if problems:
         raise HTTPException(422, {"problems": problems})
     brand = extras.get_brand(db)
@@ -856,7 +889,7 @@ def list_policies(db: Session = Depends(get_db), _: Employee = Depends(require_r
 
 @router.post("/policies")
 def create_policy(body: PolicyIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
-    db.get(Template, body.template_id) or _404()
+    _not_client(db.get(Template, body.template_id) or _404())
     p = SignaturePolicy(**body.model_dump())
     db.add(p)
     db.flush()
@@ -868,7 +901,7 @@ def create_policy(body: PolicyIn, db: Session = Depends(get_db), user: Employee 
 @router.put("/policies/{policy_id}")
 def update_policy(policy_id: int, body: PolicyIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
     p = db.get(SignaturePolicy, policy_id) or _404()
-    db.get(Template, body.template_id) or _404()
+    _not_client(db.get(Template, body.template_id) or _404())
     for k, v in body.model_dump().items():
         setattr(p, k, v)
     audit.record(db, user.email, "policy.updated", "policy", p.id, **body.model_dump(mode="json"))
@@ -899,6 +932,14 @@ def _people(value: str) -> list[str]:
     return [x.strip().lower() for x in (value or "").split(",") if x.strip()]
 
 
+def _not_client(t: Template) -> Template:
+    """Client-specific signatures reach people only through approved client assignments, never through rules."""
+    if t.kind == "client":
+        raise HTTPException(422, {"problems": [f"\"{t.name}\" is a client-specific signature. Give it to people with a client "
+                                               "assignment (Clients page), not with a rule."]})
+    return t
+
+
 @router.post("/policies/assign")
 def assign_signature(body: AssignIn, db: Session = Depends(get_db), user: Employee = Depends(require_role(*ADMIN))):
     """Give named people a signature, as a rule above the department rules.
@@ -912,7 +953,7 @@ def assign_signature(body: AssignIn, db: Session = Depends(get_db), user: Employ
     unknown = [e for e in emails if e not in known]
     if unknown:
         raise HTTPException(422, f"Not an active SignGuard user: {', '.join(unknown[:5])}")
-    template = (db.get(Template, body.template_id) or _404()) if body.template_id else None
+    template = _not_client(db.get(Template, body.template_id) or _404()) if body.template_id else None
 
     overlapping = lambda rt: rt == body.recipient_type or "any" in (rt, body.recipient_type)  # noqa: E731
     removed_from: list[str] = []
@@ -971,7 +1012,7 @@ def set_default_signature(body: DefaultIn, db: Session = Depends(get_db), user: 
     Sets the catch-all rule for that kind of email (no departments, people or domains), or adds one.
     Department rules and named-people assignments above it still win for the people they cover.
     """
-    t = db.get(Template, body.template_id) or _404()
+    t = _not_client(db.get(Template, body.template_id) or _404())
     if not t.live_version_id:
         raise HTTPException(422, f"\"{t.name}\" isn't live yet: approve it first")
     rule = next((p for p in db.scalars(select(SignaturePolicy).where(

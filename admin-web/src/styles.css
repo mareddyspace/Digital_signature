@@ -989,3 +989,23 @@ label.block { display: flex; flex-direction: column; gap: 4px; margin-top: 10px;
 .outlook-sig-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
 .outlook-sig { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .outlook-sig .copy-actions .row { flex-wrap: wrap; }
+
+/* ---- Clients and client assignments; profile picker ---- */
+.assign-list { display: grid; gap: 12px; }
+.assign-card { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 18px; align-items: start; margin: 0; }
+.assign-logo, .client-logo { display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-lg); height: 72px; padding: 8px; }
+.assign-logo img, .client-logo img { max-width: 100%; max-height: 56px; object-fit: contain; }
+.assign-logo span { font-weight: 700; color: var(--quiet); text-transform: uppercase; }
+.assign-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 8px 0; font-size: 13px; }
+.assign-facts div { display: contents; }
+.assign-facts dt { color: var(--quiet); }
+.assign-facts dd { margin: 0; }
+.assign-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 130px; }
+@media (max-width: 760px) { .assign-card { grid-template-columns: minmax(0, 1fr); } .assign-actions { flex-direction: row; flex-wrap: wrap; } }
+.client-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-top: 12px; }
+.client-card { margin: 0; border-top: 4px solid var(--client); }
+.client-card.off { opacity: .65; }
+.client-logo.big { height: 96px; }
+.client-logo.big img { max-height: 80px; }
+.profile-pick { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kind-group { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--quiet); }

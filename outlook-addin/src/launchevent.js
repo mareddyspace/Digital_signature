@@ -236,7 +236,8 @@ function sgInsert(item, sig) {
     // Only now that SignGuard has a signature is the user's own Outlook signature switched off.
     steps.push(sgDisableClientSignature(item).then(function () {
       return sgAsync(function (cb) {
-        item.body.setSignatureAsync(sgFixed(sig.html), { coercionType: Office.CoercionType.Html }, cb);
+        // A plain-text signature goes in as ordinary, editable text; graphical ones as one locked block.
+        item.body.setSignatureAsync(sig.kind === "plain" ? sig.html : sgFixed(sig.html), { coercionType: Office.CoercionType.Html }, cb);
       });
     }));
   } else {

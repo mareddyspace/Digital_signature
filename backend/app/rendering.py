@@ -37,6 +37,9 @@ FIELDS = (
     "initials",
     # Changes whenever Brand kit icons change, so email apps fetch the new official icons (?v=...).
     "icon_v",
+    # Client-specific signatures (10 Dec 2026): filled in only through an approved client assignment.
+    "client_name", "client_logo_url", "client_color", "client_website", "client_website_label", "project",
+    "client_designation",
 )
 TEL_LINK = re.compile(r'href="tel:([^"]*)"', re.I)
 
