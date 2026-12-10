@@ -210,3 +210,23 @@ def test_profile_can_be_changed_but_not_into_trouble(client, setup):
     _request(client, setup)
     r = client.put(f"/api/templates/{setup['sig']['id']}/profile", headers=ADMIN, json={"kind": "full"})
     assert r.status_code == 422 and "must stay client-specific" in r.text
+
+
+def test_four_profile_signatures_are_ready_in_signatures(client):
+    """Added once at startup as drafts (never approved or assigned), one per profile."""
+    t = {x["name"]: x for x in client.get("/api/templates", headers=ADMIN).json()}
+    for name, kind in (("Plain Text", "plain"), ("Basic Corporate", "basic"), ("Full Professional", "full"), ("Client-Specific", "client")):
+        assert name in t, name
+        assert t[name]["kind"] == kind and t[name]["latest"]["status"] == "draft" and t[name]["live_version"] is None
+    assert "<img" not in t["Plain Text"]["latest"]["html"]
+    from app.db import SessionLocal
+    from app.seed import seed_profiles
+    with SessionLocal() as db:
+        assert seed_profiles(db) == []  # never twice
+
+
+def test_public_signature_pictures_can_be_read_by_any_page(client):
+    r = client.get("/icons/o/linkedin/colour/circle/eef4ff/40.png", headers={"Origin": "https://demo.example"})
+    assert r.status_code == 200 and r.headers.get("access-control-allow-origin") == "*"
+    api = client.get("/api/templates", headers={**ADMIN, "Origin": "https://evil.example"})
+    assert api.headers.get("access-control-allow-origin") is None  # the API itself stays closed to other sites

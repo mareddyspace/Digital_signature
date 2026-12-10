@@ -22,7 +22,7 @@ from .routers import clients as clients_routes
 from .routers import quality as quality_routes
 from .routers import mail as mail_routes
 from .routers import autosend as autosend_routes
-from .seed import seed, seed_platform
+from .seed import seed, seed_platform, seed_profiles
 
 log = logging.getLogger("signguard")
 
@@ -57,6 +57,7 @@ async def lifespan(_: FastAPI):
     with SessionLocal() as db:
         seed(db)
         seed_platform(db)
+        seed_profiles(db)
         trust.expire_due(db)
         automation.run_scheduled(db)
     task = asyncio.create_task(_expiry_loop())
@@ -95,6 +96,19 @@ async def server_timing(request: Request, call_next):
     stats = timing.start()
     response = await call_next(request)
     response.headers["Server-Timing"] = timing.header(stats)
+    return response
+
+
+PUBLIC_IMAGES = ("/img/", "/icons/", "/greetings/", "/qr/")
+
+
+@app.middleware("http")
+async def public_images_cors(request: Request, call_next):
+    """Signature pictures are public anyway (every email loads them). Allowing any page to read them lets "Copy as
+    image" and "Download PNG" include them wherever SignGuard's copy runs, e.g. a demo page or a local dev server."""
+    response = await call_next(request)
+    if request.url.path.startswith(PUBLIC_IMAGES) and request.method in ("GET", "HEAD"):
+        response.headers["Access-Control-Allow-Origin"] = "*"
     return response
 
 

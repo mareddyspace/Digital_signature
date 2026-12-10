@@ -159,3 +159,39 @@ def seed_platform(db: Session) -> None:
     db.add(Setting(key=PLATFORM_SEED_KEY, value="done", updated_by="seed"))
     db.commit()
     integrity.seal_unsealed_live_versions(db)
+
+
+PROFILES_SEED_KEY = "seed.profiles_v1"
+PROFILE_SIGNATURES = (
+    ("profile-plain", "Plain Text", "Profile: only text (name, designation, company, contact details); no logo or icons"),
+    ("profile-basic", "Basic Corporate", "Profile: company logo and essential details; no social media icons"),
+    ("profile-full", "Full Professional", "Profile: logo, details, contact, social icons and approved branding"),
+    ("profile-client", "Client-Specific", "Profile: a client's logo and approved client designation, for that client only"),
+)
+
+
+def seed_profiles(db: Session) -> list[str]:
+    """Once per database (10 Dec 2026): one draft signature for each of the four profiles, from the Brand kit, so
+    they're in Signatures to preview, copy, edit and approve. Never approved or assigned here; a name already in
+    use is skipped. Returns the names added."""
+    if db.get(Setting, PROFILES_SEED_KEY) is not None:
+        return []
+    from . import audit, extras
+    brand = extras.brand_dict(extras.get_brand(db))
+    added = []
+    for starter, name, description in PROFILE_SIGNATURES:
+        if db.scalar(select(Template.id).where(Template.name == name)) is not None:
+            continue
+        design = designer.normalize(designer.starter(starter, brand))
+        t = Template(name=name, description=description, created_by="system", kind=designer.PROFILE_KIND[starter])
+        db.add(t)
+        db.flush()
+        v = TemplateVersion(template_id=t.id, number=1, html=designer.compile_design(design), status="draft", created_by="system")
+        db.add(v)
+        db.flush()
+        db.add(TemplateDesign(version_id=v.id, design_json=json.dumps(design)))
+        audit.record(db, "system", "template.created", "template", t.id, name=name, profile=t.kind, note="profile starter")
+        added.append(name)
+    db.add(Setting(key=PROFILES_SEED_KEY, value=",".join(added), updated_by="system", updated_at=utcnow()))
+    db.commit()
+    return added
